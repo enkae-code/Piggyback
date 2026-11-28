@@ -82,9 +82,53 @@ def _file_hash(path):
     return digest.hexdigest()
 
 
+class _Unverified(Exception):
+    """A fixed identity refusal reason, distinct from filesystem and parse failures."""
+
+
+def _impeccable_identity(path, pin, key, arch):
+    pkg = _find_package(path, "impeccable")
+    package = _read_package(pkg) if pkg else None
+    if package is None or package.get("version") != pin["version"]:
+        raise _Unverified("package version does not match the pin")
+    engine = next(
+        (
+            candidate
+            for parent in (pkg, *pkg.parents)
+            if (
+                candidate := parent
+                / "node_modules"
+                / "@impeccable"
+                / f"cli-{key}-{arch}"
+                / "bin"
+                / "impeccable"
+            ).is_file()
+        ),
+        None,
+    )
+    if engine is None:
+        raise _Unverified("pinned engine package is missing")
+    return pin["hashes"].get(f"{key}-{arch}"), engine
+
+
+def _rea_identity(path, pin):
+    pkg = _find_package(path, "rea")
+    package = _read_package(pkg) if pkg else None
+    if package is None or package.get("version") != pin["version"]:
+        raise _Unverified("package version does not match the pin")
+    entry = pkg / "scripts" / "rea.mjs"
+    if not entry.is_file():
+        raise _Unverified("pinned entry point is missing")
+    return pin["sha256"], entry
+
+
+def _craft_identity(path, pin, key, arch):
+    expected = pin["hashes"].get(f"{key}-{('universal' if key == 'darwin' else arch)}")
+    return expected, path
+
+
 def tool_identity(name, executable):
     """Return (identity, reason); never invoke the executable to discover its identity."""
-    pin = PINS[name]
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
     machine = platform.machine().lower()
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
@@ -92,49 +136,21 @@ def tool_identity(name, executable):
         return None, "add-on tools aren't verified on Windows yet"
     if key is None or arch is None:
         return None, "platform isn't verified"
-    path = Path(os.path.realpath(executable))
+    path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
-        if name == "impeccable":
-            pkg = _find_package(path, name)
-            if pkg is None:
-                return None, "package version does not match the pin"
-            package = _read_package(pkg)
-            if package is None or package.get("version") != pin["version"]:
-                return None, "package version does not match the pin"
-            engine = None
-            for parent in (pkg, *pkg.parents):
-                candidate = (
-                    parent
-                    / "node_modules"
-                    / "@impeccable"
-                    / f"cli-{key}-{arch}"
-                    / "bin"
-                    / "impeccable"
-                )
-                if candidate.is_file():
-                    engine = candidate
-                    break
-            if engine is None:
-                return None, "pinned engine package is missing"
-            expected = pin["hashes"].get(f"{key}-{arch}")
-            actual = _file_hash(engine)
-        elif name == "rea":
-            pkg = _find_package(path, name)
-            package = _read_package(pkg) if pkg else None
-            if package is None or package.get("version") != pin["version"]:
-                return None, "package version does not match the pin"
-            entry = pkg / "scripts" / "rea.mjs"
-            if not entry.is_file():
-                return None, "pinned entry point is missing"
-            expected, actual = pin["sha256"], _file_hash(entry)
-        else:
-            expected = pin["hashes"].get(f"{key}-{('universal' if key == 'darwin' else arch)}")
-            actual = _file_hash(path)
+        expected, file_to_hash = {
+            "impeccable": lambda: _impeccable_identity(path, pin, key, arch),
+            "rea": lambda: _rea_identity(path, pin),
+            "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
+        }[name]()
+        actual = _file_hash(file_to_hash)
         if expected is None:
             return None, "platform isn't verified"
         if actual != expected:
             return None, "SHA-256 does not match the pin"
         return {"version": pin["version"], "sha256": actual}, None
+    except _Unverified as exc:
+        return None, str(exc)
     except (OSError, ValueError, json.JSONDecodeError):
         return None, "installation identity could not be read"
 

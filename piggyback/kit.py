@@ -191,9 +191,7 @@ def _impeccable_stage():
     return {"state": "missing"}
 
 
-def _build(url, folder, text, allow_loopback):
-    """Every stage, into folder. A failed stage raises; the caller removes folder."""
-    rea_binary = tools.find("PIGGYBACK_REA", "rea")
+def _rea_reference(url, folder, allow_loopback, rea_binary):
     rea_identity, rea_reason = (
         tools.tool_identity("rea", rea_binary) if rea_binary else (None, None)
     )
@@ -208,6 +206,13 @@ def _build(url, folder, text, allow_loopback):
     if rea_binary and not rea_identity:
         fp["rea"] = {"tool": "rea", "state": "skipped", "reason": f"unverified: {rea_reason}"}
         publish_json(folder / "fingerprint.json", fp)
+    return fp, rea_identity
+
+
+def _build(url, folder, text, allow_loopback):
+    """Every stage, into folder. A failed stage raises; the caller removes folder."""
+    rea_binary = tools.find("PIGGYBACK_REA", "rea")
+    fp, rea_identity = _rea_reference(url, folder, allow_loopback, rea_binary)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
     write_new(folder / "DESIGN.md", brief_mod.design_md(fp))
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))

@@ -232,6 +232,22 @@ def _unwind_on_stop():
             signal.signal(sig, signal.SIG_DFL if old is None else old)
 
 
+def _doctor_tool(name, env):
+    found = tools.find(env, name)
+    if found:
+        identity, reason = tools.tool_identity(name, found)
+        if identity:
+            print(f"{name}: found at {found}, verified ({identity['version']})")
+            return
+        install = tools.PINS[name]["install"]
+        print(
+            f"{name}: found at {found}, unverified: {reason}; "
+            f"Piggyback won't run it. Install the pinned version with: {install}"
+        )
+        return
+    print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
+
+
 def doctor():
     print(
         f"python: {sys.version.split()[0]}",
@@ -244,19 +260,7 @@ def doctor():
         ("rea", "PIGGYBACK_REA"),
         ("craft-anything-cli", "PIGGYBACK_CRAFT"),
     ):
-        found = tools.find(env, name)
-        if found:
-            identity, reason = tools.tool_identity(name, found)
-            if identity:
-                print(f"{name}: found at {found}, verified ({identity['version']})")
-            else:
-                install = tools.PINS[name]["install"]
-                print(
-                    f"{name}: found at {found}, unverified: {reason}; "
-                    f"Piggyback won't run it. Install the pinned version with: {install}"
-                )
-        else:
-            print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
+        _doctor_tool(name, env)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
