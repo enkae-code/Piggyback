@@ -18,6 +18,7 @@ from piggyback import measure as measure_mod
 from piggyback.cli import main
 from tests.test_mcp import call
 from tests.test_mcp_kit import write_kit
+from tests.test_tool_fakes import verify_fake
 from tests.test_tools import ENV_OK
 
 URL = "https://93.184.216.34/"
@@ -380,16 +381,26 @@ FAKE_IMPECCABLE = (
 class KitMotionSkillTests(KitCase):
     def make(self, skill=None, version="4.10.0"):
         out = self.root / "kit"
-        binary = self.root / "impeccable"
+        package = self.root / "node_modules" / "impeccable"
+        package.mkdir(parents=True)
+        (package / "package.json").write_text(
+            json.dumps({"name": "impeccable", "version": "4.11.1"})
+        )
+        binary = package / "cli.js"
         binary.write_text(
             FAKE_IMPECCABLE.format(py=sys.executable, version=version), encoding="utf-8"
         )
         binary.chmod(0o755)
+        engine = package / "node_modules" / "@impeccable" / "cli-linux-x64" / "bin" / "impeccable"
+        engine.parent.mkdir(parents=True)
+        engine.write_bytes(b"fake engine")
+        identity_patch = verify_fake("impeccable", binary, engine=engine)
         env = {**os.environ, "PIGGYBACK_IMPECCABLE": str(binary)}
         env.pop("PIGGYBACK_IMPECCABLE_SKILL", None)  # the operator's own setting must not leak in
         if skill is not None:
             env["PIGGYBACK_IMPECCABLE_SKILL"] = str(skill)
         with (
+            identity_patch,
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
@@ -404,16 +415,30 @@ class KitMotionSkillTests(KitCase):
         self.assertEqual(data["stages"]["motion"], "done")
         self.assertIn("MOTION.md", data["artifacts"])
 
-    def test_impeccable_records_only_the_version_even_with_a_legacy_skill(self):
+    def test_impeccable_records_the_pinned_identity_with_a_legacy_skill(self):
         skill = self.root / "SKILL.md"
         skill.write_bytes(b"legacy skill")
         data, out = self.make(skill=skill)
-        self.assertEqual(data["stages"]["impeccable"], {"state": "done", "version": "4.10.0"})
+        self.assertEqual(
+            data["stages"]["impeccable"],
+            {
+                "state": "done",
+                "version": "4.11.1",
+                "identity": {
+                    "version": "4.11.1",
+                    "sha256": sha256(
+                        self.root
+                        / "node_modules/impeccable/node_modules/@impeccable/"
+                        / "cli-linux-x64/bin/impeccable"
+                    ),
+                },
+            },
+        )
         self.assertFalse((out / "impeccable").exists())
 
-    def test_an_unversioned_tool_is_missing(self):
+    def test_identity_uses_pinned_package_version_not_executable_output(self):
         data, _ = self.make(version="garbage text")
-        self.assertEqual(data["stages"]["impeccable"], {"state": "missing"})
+        self.assertEqual(data["stages"]["impeccable"]["state"], "done")
 
     def test_check_md_is_not_an_immutable_artifact(self):
         _, out = self.make()
@@ -1061,21 +1086,61 @@ class ReaTargetTests(KitCase):
 
 
 class KitReaTests(KitCase):
+    def test_rea_wrong_package_version_skips_without_running_the_shim(self):
+        package = self.root / "node_modules/rea-agents"
+        entry = package / "scripts/rea.mjs"
+        entry.parent.mkdir(parents=True)
+        marker = self.root / "rea-marker"
+        entry.write_text(
+            f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n",
+            encoding="utf-8",
+        )
+        entry.chmod(0o755)
+        (package / "package.json").write_text(
+            json.dumps({"name": "rea-agents", "version": "9.9.9"}), encoding="utf-8"
+        )
+        with (
+            mock.patch.dict(os.environ, {"PIGGYBACK_REA": str(entry)}),
+            mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+            mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
+            mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
+        ):
+            path = kit.make(URL, self.root / "kit", "a landing page")
+        stage = json.loads(path.read_text(encoding="utf-8"))["stages"]["rea"]
+        self.assertEqual(stage["state"], "skipped")
+        self.assertTrue(stage["reason"].startswith("unverified:"))
+        self.assertFalse(marker.exists())
+
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
     def test_rea_source_text_never_lands_in_the_kit(self):
-        rea = write_script(self.root, "rea", "print('6.7.0')\n")
+        package = self.root / "node_modules/rea-agents"
+        entry = package / "scripts/rea.mjs"
+        entry.parent.mkdir(parents=True)
+        entry.write_text(f"#!{sys.executable}\nprint('6.7.0')\n", encoding="utf-8")
+        entry.chmod(0o755)
+        (package / "package.json").write_text(
+            json.dumps({"name": "rea-agents", "version": "6.10.1"}), encoding="utf-8"
+        )
         out = self.root / "kit"
         with (
-            mock.patch.dict(os.environ, {"PIGGYBACK_REA": rea}),
+            verify_fake("rea", entry),
+            mock.patch.dict(os.environ, {"PIGGYBACK_REA": str(entry)}),
             mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
             mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
         ):
             path = kit.make(URL, out, "a landing page")
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(data["stages"]["rea"], {"state": "captured", "version": "6.7.0"})
+        self.assertEqual(
+            data["stages"]["rea"],
+            {
+                "state": "captured",
+                "version": "6.10.1",
+                "identity": {"version": "6.10.1", "sha256": sha256(entry)},
+            },
+        )
         holders = sorted(
             p.relative_to(out).as_posix()
             for p in out.rglob("*")
@@ -1103,12 +1168,22 @@ def calls_of(log):
     return out
 
 
+def failed_craft(data, reason):
+    return {
+        "state": "failed",
+        "reason": reason,
+        "version": "0.6.1",
+        "identity": data["stages"]["craft"]["identity"],
+    }
+
+
 class CraftStageTests(KitCase):
     def make(self, craft=None, out_name="kit", **settings):
         log = self.root / "craft.log"
         binary = craft or fake_craft(self.root, LOG=str(log), **settings)
         out = self.root / out_name
         with (
+            verify_fake("craft-anything-cli", binary),
             mock.patch.dict(os.environ, {"PIGGYBACK_CRAFT": binary}),
             mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
@@ -1124,7 +1199,13 @@ class CraftStageTests(KitCase):
     def test_each_stop_is_compared_and_the_changed_stop_gets_a_hypothesis(self):
         data, _, calls = self.make()
         self.assertEqual(
-            data["stages"]["craft"], {"state": "done", "version": "0.6.1", "changed_steps": [1]}
+            data["stages"]["craft"],
+            {
+                "state": "done",
+                "version": "0.6.1",
+                "identity": data["stages"]["craft"]["identity"],
+                "changed_steps": [1],
+            },
         )
         names = [name for name, _ in calls]
         self.assertEqual(names.count("web_pixels_compare"), 6)
@@ -1159,7 +1240,7 @@ class CraftStageTests(KitCase):
         data, out, _ = self.make(
             COMPARE={"id": "not-an-evidence-id", "result": {"comparable": True}}
         )
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "bad output"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
         self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1192,7 +1273,7 @@ class CraftStageTests(KitCase):
             },
         }
         data, _, _ = self.make(COMPARE=bad)
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "bad output"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
 
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
@@ -1200,14 +1281,14 @@ class CraftStageTests(KitCase):
     def test_a_pair_that_cannot_be_compared_fails_the_stage(self):
         bad = {"id": EVIDENCE, "result": {"comparable": False}}
         data, _, _ = self.make(COMPARE=bad)
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "not comparable"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "not comparable"))
 
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
     def test_a_deep_reply_publishes_the_kit_with_craft_failed(self):
         data, out, _ = self.make(MODE="deep")
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "bad output"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
         self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1217,9 +1298,7 @@ class CraftStageTests(KitCase):
         for mode in ("text5", "textdict"):
             with self.subTest(mode=mode):
                 data, out, _ = self.make(out_name=mode, MODE=mode)
-                self.assertEqual(
-                    data["stages"]["craft"], {"state": "failed", "reason": "bad output"}
-                )
+                self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
                 self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1237,7 +1316,7 @@ class CraftStageTests(KitCase):
     )
     def test_a_symlink_left_by_a_failed_craft_is_removed_and_the_kit_publishes(self):
         data, out, _ = self.make(MODE="link")
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "craft error"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "craft error"))
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
         self.assertFalse(any(name.startswith("craft/") for name in data["artifacts"]))
@@ -1247,7 +1326,7 @@ class CraftStageTests(KitCase):
     )
     def test_a_symlink_left_by_a_successful_craft_fails_the_craft_stage(self):
         data, out, _ = self.make(MODE="linkok")
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "unsafe output"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "unsafe output"))
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
 
@@ -1375,6 +1454,7 @@ class KitUnsafeStageTests(KitCase):
         log = self.root / f"{out_name}.log"
         binary = craft or fake_craft(self.root, LOG=str(log))
         with (
+            verify_fake("craft-anything-cli", binary),
             mock.patch.dict(os.environ, {"PIGGYBACK_CRAFT": binary}),
             mock.patch("piggyback.kit.write_measure", side_effect=write or fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
@@ -1393,7 +1473,7 @@ class KitUnsafeStageTests(KitCase):
         outside.write_bytes(b"outside original\n")
         craft = fake_craft(self.root, MODE="link_handoff", OUTSIDE=str(outside))
         data, out = self.run_kit("kit", craft=craft)
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "unsafe output"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "unsafe output"))
         self.assertEqual(outside.read_bytes(), b"outside original\n")
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
@@ -1433,7 +1513,7 @@ class KitUnsafeStageTests(KitCase):
             return out / "fingerprint.json", out / "screenshot.png"
 
         data, out = self.run_kit("kit", write=write)
-        self.assertEqual(data["stages"]["craft"], {"state": "failed", "reason": "cannot start"})
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "cannot start"))
         self.assertFalse(os.path.lexists(out / "craft"))
         self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "keep")
 

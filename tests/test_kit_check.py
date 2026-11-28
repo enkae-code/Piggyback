@@ -15,6 +15,7 @@ from unittest import mock
 from piggyback import kit
 from piggyback.cli import main
 from piggyback.measure import MeasureError
+from tests.test_tool_fakes import verify_fake
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 URL = "https://93.184.216.34/"
@@ -86,10 +87,20 @@ class KitCheckTests(unittest.TestCase):
         self.workspace = self.root / "site"
         self.workspace.mkdir()
         (self.workspace / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
-        self.fake = self.root / "impeccable"
+        self.fake = self.root / "node_modules" / "impeccable" / "cli.js"
+        self.fake.parent.mkdir(parents=True)
+        (self.fake.parent / "package.json").write_text(
+            json.dumps({"name": "impeccable", "version": "4.11.1"}), encoding="utf-8"
+        )
+        engine = self.fake.parent / "node_modules/@impeccable/cli-linux-x64/bin/impeccable"
+        engine.parent.mkdir(parents=True)
+        engine.write_bytes(b"verified test engine")
+        identity_patch = verify_fake("impeccable", self.fake, engine=engine)
+        identity_patch.start()
+        self.addCleanup(identity_patch.stop)
         self.fake.write_text(f"#!{sys.executable}\n{FAKE_DETECT}", encoding="utf-8")
         self.fake.chmod(0o755)
-        (self.root / "count").write_text("1", encoding="utf-8")
+        (self.fake.parent / "count").write_text("1", encoding="utf-8")
         env = mock.patch.dict(os.environ, {"PIGGYBACK_IMPECCABLE": str(self.fake)})
         env.start()
         self.addCleanup(env.stop)
@@ -286,7 +297,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("Impeccable: skipped: workspace too large", text)
 
     def test_detect_lists_at_most_detect_max_findings(self):
-        (self.root / "count").write_text("5", encoding="utf-8")
+        (self.fake.parent / "count").write_text("5", encoding="utf-8")
         with mock.patch.object(kit, "DETECT_MAX", 2):
             text, _ = self.make_build(load("build.json"), workspace=self.workspace)
         self.assertEqual(text.count("```page-data\nSide-tab accent border"), 2)

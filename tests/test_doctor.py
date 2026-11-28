@@ -54,12 +54,12 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(
             "impeccable: missing (optional stage); install with: "
-            "npm install --global --ignore-scripts impeccable@4.10.0",
+            "npm install --global --ignore-scripts impeccable@4.11.1",
             output,
         )
         self.assertIn(
             "rea: missing (optional stage); install with: "
-            "npm install --global --ignore-scripts rea-agents@6.7.0",
+            "npm install --global --ignore-scripts rea-agents@6.10.1",
             output,
         )
         self.assertIn(
@@ -85,6 +85,35 @@ class DoctorTests(unittest.TestCase):
         for name in names:
             self.assertIn(f"{name}: found at ", output)
             self.assertIn(str(bindir / name), output)
+            self.assertIn("unverified:", output)
+
+    def test_doctor_reports_verified_unverified_and_missing_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                patch(
+                    "piggyback.cli.tools.find",
+                    side_effect=["/verified/impeccable", "/bad/rea", None],
+                ),
+                patch(
+                    "piggyback.cli.tools.tool_identity",
+                    side_effect=[
+                        ({"version": "4.11.1", "sha256": "a" * 64}, None),
+                        (None, "wrong hash"),
+                    ],
+                ),
+            ):
+                code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        self.assertIn("impeccable: found at /verified/impeccable, verified (4.11.1)", output)
+        self.assertIn(
+            "rea: found at /bad/rea, unverified: wrong hash; Piggyback won't run it.", output
+        )
+        self.assertIn(
+            "craft-anything-cli: missing (optional stage); install with: release v0.6.1:",
+            output,
+        )
+        print(output)
 
     def test_missing_playwright_reports_pinned_install_command(self):
         with tempfile.TemporaryDirectory() as tmp:

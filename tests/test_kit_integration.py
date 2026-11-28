@@ -126,10 +126,19 @@ def check_kit_file(test, path):
 
 class KitScrollIntegration(unittest.TestCase):
     def require_plug(self, env, binary):
-        if tools.find(env, binary) is None:
+        found = tools.find(env, binary)
+        identity, reason = (
+            tools.tool_identity(binary if binary != "rea" else "rea", found)
+            if found
+            else (None, None)
+        )
+        if found is None or identity is None:
             if os.environ.get("PIGGYBACK_REQUIRE_PLUGS") == "1":
-                self.fail(f"required plug missing: {binary} ({env})")
-            self.skipTest(f"{binary} is not installed")
+                self.fail(
+                    f"required plug missing or unverified: {binary} ({env}): "
+                    f"{reason or 'not installed'}"
+                )
+            self.skipTest(f"{binary} is missing or unverified: {reason or 'not installed'}")
 
     @classmethod
     def setUpClass(cls):

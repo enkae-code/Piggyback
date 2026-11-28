@@ -143,6 +143,9 @@ def _craft_stage(folder, host, samples):
     binary = tools.find("PIGGYBACK_CRAFT", "craft-anything-cli")
     if binary is None:
         return {"state": "missing"}
+    identity, reason = tools.tool_identity("craft-anything-cli", binary)
+    if identity is None:
+        return {"tool": "craft-anything-cli", "state": "skipped", "reason": f"unverified: {reason}"}
     stops = [
         (
             step["step"],
@@ -158,8 +161,13 @@ def _craft_stage(folder, host, samples):
         changed = tools.craft_steps(binary, stage, host, stops)
     except tools.ToolError as exc:
         tools.remove_tree(stage)
-        return {"state": "failed", "reason": exc.reason}
-    return {"state": "done", "version": version, "changed_steps": changed}
+        return {
+            "state": "failed",
+            "reason": exc.reason,
+            "version": identity["version"],
+            "identity": identity,
+        }
+    return {"state": "done", "version": version, "identity": identity, "changed_steps": changed}
 
 
 def _rea_stage(folder, rea):
@@ -176,23 +184,30 @@ def _rea_stage(folder, rea):
 def _impeccable_stage():
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is not None:
-        try:
-            return {"state": "done", "version": tools.impeccable_version(binary)}
-        except tools.ToolError:
-            pass
+        identity, reason = tools.tool_identity("impeccable", binary)
+        if identity is not None:
+            return {"state": "done", "version": identity["version"], "identity": identity}
+        return {"tool": "impeccable", "state": "skipped", "reason": f"unverified: {reason}"}
     return {"state": "missing"}
 
 
 def _build(url, folder, text, allow_loopback):
     """Every stage, into folder. A failed stage raises; the caller removes folder."""
+    rea_binary = tools.find("PIGGYBACK_REA", "rea")
+    rea_identity, rea_reason = (
+        tools.tool_identity("rea", rea_binary) if rea_binary else (None, None)
+    )
     write_measure(
         url,
         folder,
         allow_loopback=allow_loopback,
         scroll=True,
-        rea_binary=tools.find("PIGGYBACK_REA", "rea"),
+        rea_binary=rea_binary if rea_identity else None,
     )
     fp = fingerprints.load(folder / "fingerprint.json")
+    if rea_binary and not rea_identity:
+        fp["rea"] = {"tool": "rea", "state": "skipped", "reason": f"unverified: {rea_reason}"}
+        publish_json(folder / "fingerprint.json", fp)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
     write_new(folder / "DESIGN.md", brief_mod.design_md(fp))
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))
@@ -200,7 +215,11 @@ def _build(url, folder, text, allow_loopback):
     write_new(folder / "MOTION.md", motion_mod.build(samples))
     write_new(folder / "CHECK.md", CHECK_NOT_RUN)
     craft = _craft_stage(folder, urlsplit(fp["url"]).hostname or "", samples)
-    rea = _rea_stage(folder, fp.get("rea", {"state": "missing"}))
+    rea = fp.get("rea", {"state": "missing"})
+    rea = _rea_stage(folder, rea)
+    if rea_identity is not None and rea.get("state") not in ("missing", "skipped"):
+        rea["version"] = rea_identity["version"]
+        rea["identity"] = rea_identity
     impeccable = _impeccable_stage()
     if tools.unsafe_tree(folder):  # a link outside the optional stages: the whole kit is refused
         raise MeasureError("the kit folder holds a symbolic link or a special file")
@@ -553,6 +572,9 @@ def _detect(stage, workspace, skipped):
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is None:
         return {"impeccable": "not run: impeccable not found", "warnings": []}
+    identity, reason = tools.tool_identity("impeccable", binary)
+    if identity is None:
+        return {"impeccable": f"skipped: unverified: {reason}", "warnings": []}
     try:
         raw = tools.run(
             [binary, "detect", "--json", str(stage)],

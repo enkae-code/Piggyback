@@ -10,10 +10,12 @@ import contextlib
 import hashlib
 import json
 import os
+import platform
 import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +25,119 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .measure import _host, kill_tree, publish_json
+
+PINS = {
+    "impeccable": {
+        "version": "4.11.1",
+        "install": "npm install --global --ignore-scripts impeccable@4.11.1",
+        "hashes": {
+            "linux-x64": "01c642862b0e505277bb8810b1a74aacc42b2b38eb24bc69bc0bcf324089be77",
+            "linux-arm64": "fd488471ae6df728e260bb54c26d0f7fa9235765777f8ee2ff28e9d3dba0dc6b",
+            "darwin-arm64": "0d96cf802af6c52f3ed0925a409c7f4a1eda6a4c4b8274ff545b1d23e8dd6ae6",
+            "darwin-x64": "af28d77242fc345f11ade5075c304beef2e938a3df70905a95f9864708ee0a2a",
+        },
+    },
+    "rea": {
+        "version": "6.10.1",
+        "install": "npm install --global --ignore-scripts rea-agents@6.10.1",
+        "sha256": "029dbe9918c9af46f724915f255c94712b53afb8707a829fea35527a4d6a5576",
+    },
+    "craft-anything-cli": {
+        "version": "0.6.1",
+        "install": "release v0.6.1: https://github.com/storytold/craft-anything/releases/tag/v0.6.1",
+        "hashes": {
+            "linux-x64": "48272fc45ba816c773eaf3d4bf82105d3157c3a61f53be640d949d95ddccf99b",
+            "darwin-universal": "025da1b7ca4c7e63b0d845ffab744131cc3c92dbea799b1ddd23cee4033f0091",
+        },
+    },
+}
+
+
+def _read_package(directory):
+    package = directory / "package.json"
+    try:
+        if package.stat().st_size > 1024 * 1024:
+            return None
+        data = json.loads(package.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
+def _find_package(path, name):
+    for directory in (path.parent, *path.parents):
+        data = _read_package(directory)
+        if data and data.get("name") == ("rea-agents" if name == "rea" else name):
+            return directory
+    return None
+
+
+def _file_hash(path):
+    if os.path.getsize(path) > 512 * 1024 * 1024:
+        raise ValueError("file exceeds identity hash limit")
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def tool_identity(name, executable):
+    """Return (identity, reason); never invoke the executable to discover its identity."""
+    pin = PINS[name]
+    key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
+    machine = platform.machine().lower()
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
+    if sys.platform == "win32":
+        return None, "add-on tools aren't verified on Windows yet"
+    if key is None or arch is None:
+        return None, "platform isn't verified"
+    path = Path(os.path.realpath(executable))
+    try:
+        if name == "impeccable":
+            pkg = _find_package(path, name)
+            if pkg is None:
+                return None, "package version does not match the pin"
+            package = _read_package(pkg)
+            if package is None or package.get("version") != pin["version"]:
+                return None, "package version does not match the pin"
+            engine = None
+            for parent in (pkg, *pkg.parents):
+                candidate = (
+                    parent
+                    / "node_modules"
+                    / "@impeccable"
+                    / f"cli-{key}-{arch}"
+                    / "bin"
+                    / "impeccable"
+                )
+                if candidate.is_file():
+                    engine = candidate
+                    break
+            if engine is None:
+                return None, "pinned engine package is missing"
+            expected = pin["hashes"].get(f"{key}-{arch}")
+            actual = _file_hash(engine)
+        elif name == "rea":
+            pkg = _find_package(path, name)
+            package = _read_package(pkg) if pkg else None
+            if package is None or package.get("version") != pin["version"]:
+                return None, "package version does not match the pin"
+            entry = pkg / "scripts" / "rea.mjs"
+            if not entry.is_file():
+                return None, "pinned entry point is missing"
+            expected, actual = pin["sha256"], _file_hash(entry)
+        else:
+            expected = pin["hashes"].get(f"{key}-{('universal' if key == 'darwin' else arch)}")
+            actual = _file_hash(path)
+        if expected is None:
+            return None, "platform isn't verified"
+        if actual != expected:
+            return None, "SHA-256 does not match the pin"
+        return {"version": pin["version"], "sha256": actual}, None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None, "installation identity could not be read"
+
 
 ENV_KEYS = ("PATH", "HOME")
 CRAFT_TIMEOUT_S = 60
