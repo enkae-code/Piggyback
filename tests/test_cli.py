@@ -3,11 +3,26 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from piggyback import format as ref_format
-from piggyback.cli import check_refs
+from piggyback.cli import check_refs, run_measure
+from piggyback.measure import MeasureError
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
+
+
+class StderrErrorTests(unittest.TestCase):
+    def test_measure_error_is_plain_single_line_without_controls(self):
+        error = "net::ERR_HTTP_RESPONSE_CODE_FAILURE\x1b[31m\nsecond line\x00"
+        stderr = io.StringIO()
+        with patch("piggyback.cli.write_measure", side_effect=MeasureError(error)):
+            with contextlib.redirect_stderr(stderr):
+                code = run_measure("https://example.com", ".", (1440, 900), False)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            stderr.getvalue(), "measure failed: net::ERR_HTTP_RESPONSE_CODE_FAILURE second line\n"
+        )
 
 
 class CheckRefsTests(unittest.TestCase):

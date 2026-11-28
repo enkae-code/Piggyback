@@ -1,0 +1,133 @@
+import contextlib
+import io
+import os
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from piggyback.cli import doctor
+
+
+class DoctorTests(unittest.TestCase):
+    def run_doctor(self, path, *, env=None, launch_error=None):
+        fake_playwright = types.ModuleType("playwright")
+        fake_sync_api = types.ModuleType("playwright.sync_api")
+
+        class PlaywrightContext:
+            def __enter__(self):
+                return object()
+
+            def __exit__(self, *_):
+                return False
+
+        fake_sync_api.sync_playwright = PlaywrightContext
+        fake_playwright.sync_api = fake_sync_api
+        out = io.StringIO()
+        with (
+            patch.dict(os.environ, {"PATH": str(path), **(env or {})}),
+            patch.dict(
+                "sys.modules", {"playwright": fake_playwright, "playwright.sync_api": fake_sync_api}
+            ),
+            patch(
+                "piggyback.cli.launch",
+                side_effect=launch_error,
+                return_value=(
+                    types.SimpleNamespace(
+                        close=lambda: None,
+                        browser_type=types.SimpleNamespace(name="chromium"),
+                        version="test",
+                    ),
+                    "fake",
+                ),
+            ),
+            contextlib.redirect_stdout(out),
+        ):
+            code = doctor()
+        return code, out.getvalue()
+
+    def test_missing_optional_plugs_print_pinned_commands_without_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "impeccable: missing (optional stage); install with: "
+            "npm install --global --ignore-scripts impeccable@4.10.0",
+            output,
+        )
+        self.assertIn(
+            "rea: missing (optional stage); install with: "
+            "npm install --global --ignore-scripts rea-agents@6.7.0",
+            output,
+        )
+        self.assertIn(
+            "craft-anything-cli: missing (optional stage); install with: release v0.6.1: https://github.com/storytold/craft-anything/releases/tag/v0.6.1",
+            output,
+        )
+
+    def test_found_optional_plugs_are_reported_from_isolated_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp)
+            names = {
+                "impeccable": "PIGGYBACK_IMPECCABLE",
+                "rea": "PIGGYBACK_REA",
+                "craft-anything-cli": "PIGGYBACK_CRAFT",
+            }
+            for name in names:
+                executable = bindir / name
+                executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                executable.chmod(0o755)
+            code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        for name in names:
+            self.assertIn(f"{name}: found at ", output)
+            self.assertIn(str(bindir / name), output)
+
+    def test_missing_playwright_reports_pinned_install_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with (
+                patch.dict(os.environ, {"PATH": tmp}),
+                # Block the submodule too: once an earlier test has imported it, Python finds it
+                # in sys.modules before looking at the parent.
+                patch.dict("sys.modules", {"playwright": None, "playwright.sync_api": None}),
+                contextlib.redirect_stdout(out),
+            ):
+                code = doctor()
+
+        self.assertEqual(code, 1)
+        self.assertIn('pip install "piggyback-design[measure]==0.2.1"', out.getvalue())
+
+    def test_missing_browser_prints_pinned_install_command_not_sandbox_help(self):
+        from piggyback.browser import BrowserUnavailable
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(
+                tmp, launch_error=BrowserUnavailable("executable doesn't exist")
+            )
+
+        self.assertEqual(code, 1)
+        self.assertIn(
+            'uvx --from "piggyback-design[measure]==0.2.1" playwright install chromium',
+            output,
+        )
+        self.assertNotIn("sandbox.", output)
+
+    def test_sandbox_failure_retains_sandbox_help_without_install_command(self):
+        from piggyback.browser import BrowserUnavailable
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(tmp, launch_error=BrowserUnavailable("sandbox denied"))
+
+        self.assertEqual(code, 1)
+        self.assertIn("Chromium would not start with its sandbox", output)
+        self.assertIn(
+            'uvx --from "piggyback-design[measure]==0.2.1" playwright install chromium', output
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,7 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import batch, mcp, server, tools
+from . import __version__, batch, mcp, server, tools
 from . import brief as brief_mod
 from . import defaults as defaults_mod
 from . import fingerprint as fingerprints
@@ -19,13 +19,31 @@ from . import kit as kit_mod
 from .browser import BrowserUnavailable, launch
 from .measure import MeasureError, write_measure
 
+PINS = {
+    "impeccable": "npm install --global --ignore-scripts impeccable@4.10.0",
+    "rea": "npm install --global --ignore-scripts rea-agents@6.7.0",
+    "craft-anything-cli": "release v0.6.1: https://github.com/storytold/craft-anything/releases/tag/v0.6.1",
+}
+INSTALL_SPEC = f"piggyback-design[measure]=={__version__}"
+
+
+def clean_terminal(value, limit=200):
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(value))
+    value = "".join(char if char.isprintable() else " " if char.isspace() else "" for char in value)
+    return " ".join(value.split())[:limit]
+
+
+def _stderr(message):
+    print(clean_terminal(message), file=sys.stderr)
+
+
 SANDBOX_HELP = (
     "Chromium would not start with its sandbox. Install Google Chrome, or run "
     "`python -m playwright install chromium`. On Linux, check unprivileged user "
     "namespaces (AppArmor can block them). Piggyback never falls back to --no-sandbox.\n"
     "Ubuntu 23.10+: install Google Chrome (its package ships an AppArmor profile), or add an "
     "AppArmor profile that allows unprivileged user namespaces for Playwright's chromium.\n"
-    "With a uvx install, fetch the browser with: uvx --from 'piggyback-design[measure]' "
+    f'With a uvx install, fetch the browser with: uvx --from "{INSTALL_SPEC}" '
     "playwright install chromium"
 )
 
@@ -67,7 +85,7 @@ def run_measure(url, out, viewport, allow_loopback):
             url, out, viewport=viewport, allow_loopback=allow_loopback
         )
     except MeasureError as exc:
-        print(f"measure failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"measure failed: {exc}")
         return 1
     print(f"wrote {fingerprint} and {shot}")
     return 0
@@ -77,7 +95,7 @@ def run_kit(url, out, request, allow_loopback):
     try:
         kit_path = kit_mod.make(url, out, request, allow_loopback=allow_loopback)
     except (MeasureError, ValueError, OSError) as exc:
-        print(f"kit failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"kit failed: {exc}")
         return 1
     print(f"wrote {kit_path}")
     stages = json.loads(kit_path.read_text(encoding="utf-8"))["stages"]
@@ -88,12 +106,12 @@ def run_kit(url, out, request, allow_loopback):
     }
     for name, hint in hints.items():
         if stages[name]["state"] == "missing":
-            print(f"piggyback: {hint}", file=sys.stderr)
+            _stderr(f"piggyback: {hint}")
     return 0
 
 
 def run_kit_check(argv):
-    """`piggyback kit check`: operator-only. Measure a build against a kit and write CHECK.md."""
+    """Measure an agent's build against a kit and write CHECK.md."""
     parser = argparse.ArgumentParser(prog="piggyback kit check")
     parser.add_argument("--kit", required=True, metavar="DIR", help="a folder from piggyback kit")
     parser.add_argument(
@@ -113,7 +131,7 @@ def run_kit_check(argv):
             args.kit, args.build, workspace=args.workspace, allow_loopback=args.allow_loopback
         )
     except (MeasureError, ValueError, OSError, tools.ToolError) as exc:
-        print(f"kit check failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"kit check failed: {exc}")
         return 1
     print(f"wrote {path}")
     return 0
@@ -124,7 +142,7 @@ def run_measure_list(list_path, out, viewport, allow_loopback):
         entries = batch.plan(list_path, out)
         return batch.run(entries, out, viewport=viewport, allow_loopback=allow_loopback)
     except (OSError, ValueError, MeasureError) as exc:
-        print(f"measure-list failed: {batch.shown(exc)}", file=sys.stderr)
+        _stderr(f"measure-list failed: {exc}")
         return 1
 
 
@@ -148,26 +166,20 @@ def run_brief(paths, build_path, out, design_path=None):
         text = brief_mod.brief(refs)
         if build_path:
             if len(refs) != 1:
-                print(
-                    "brief failed: --build compares one reference; pass exactly one",
-                    file=sys.stderr,
-                )
+                _stderr("brief failed: --build compares one reference; pass exactly one")
                 return 1
             build = fingerprints.load(build_path)
             text += "\n" + gap_mod.render(gap_mod.gap(refs[0], build)) + f"\n{server.NOTE}\n"
         _write_outputs(text, out, design_path, refs[0])
     except (OSError, ValueError) as exc:
-        print(f"brief failed: {exc}", file=sys.stderr)
+        _stderr(f"brief failed: {exc}")
         return 1
     if out:
         print(f"wrote {out}")
     else:
         print(text, end="")
     if design_path:
-        print(
-            f"wrote {design_path} (DESIGN.md for {brief_mod.source_title(refs[0])})",
-            file=sys.stderr,
-        )
+        _stderr(f"wrote {design_path} (DESIGN.md for {brief_mod.source_title(refs[0])})")
     return 0
 
 
@@ -175,7 +187,7 @@ def run_defaults(path):
     try:
         hits = defaults_mod.find(fingerprints.load(path))
     except (OSError, ValueError) as exc:
-        print(f"defaults failed: {exc}", file=sys.stderr)
+        _stderr(f"defaults failed: {exc}")
         return 1
     print(defaults_mod.render(hits), end="")
     return 0
@@ -185,7 +197,7 @@ def run_open(port, out):
     try:
         server.serve(port, out)
     except OSError as exc:
-        print(f"piggyback: could not start the local screen: {exc.strerror}", file=sys.stderr)
+        _stderr(f"piggyback: could not start the local screen: {exc.strerror}")
         return 1
     return 0
 
@@ -199,7 +211,7 @@ def run_mcp(refs, build, kit=None):
             refs = []
         session = mcp.Session(refs, build, kit=kit)  # a kit is checked and pinned here
     except (ValueError, MeasureError, OSError) as exc:
-        print(f"mcp failed: {exc}", file=sys.stderr)
+        _stderr(f"mcp failed: {exc}")
         return 1
     with _unwind_on_stop():  # a SIGTERM during a check reaps the measure worker, as kit does
         return mcp.serve(sys.stdin.buffer, sys.stdout.buffer, session)
@@ -232,10 +244,20 @@ def doctor():
     )
     if sys.version_info < (3, 11):
         return 1
+    for name, env in (
+        ("impeccable", "PIGGYBACK_IMPECCABLE"),
+        ("rea", "PIGGYBACK_REA"),
+        ("craft-anything-cli", "PIGGYBACK_CRAFT"),
+    ):
+        found = tools.find(env, name)
+        if found:
+            print(f"{name}: found at {found} (not verified)")
+        else:
+            print(f"{name}: missing (optional stage); install with: {PINS[name]}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print("playwright: not installed; run: pip install 'piggyback-design[measure]'")
+        print(f'playwright: not installed; run: pip install "{INSTALL_SPEC}"')
         return 1
     print("playwright: installed")
     try:
@@ -243,8 +265,15 @@ def doctor():
             try:
                 browser, label = launch(p)
             except BrowserUnavailable as exc:
-                print(f"browser: FAILED {exc}")
-                print(SANDBOX_HELP)
+                message = str(exc)
+                print(f"browser: FAILED {message}")
+                if "executable doesn't exist" in message.lower():
+                    print(
+                        f'Install the browser with: uvx --from "{INSTALL_SPEC}" '
+                        "playwright install chromium"
+                    )
+                else:
+                    print(SANDBOX_HELP)
                 return 1
             print(
                 f"browser: starts with sandbox ({label}, "
