@@ -26,6 +26,17 @@ PINS = {
 }
 INSTALL_SPEC = f"piggyback-design[measure]=={__version__}"
 
+
+def clean_terminal(value, limit=200):
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(value))
+    value = "".join(char if char.isprintable() else " " if char.isspace() else "" for char in value)
+    return " ".join(value.split())[:limit]
+
+
+def _stderr(message):
+    print(clean_terminal(message), file=sys.stderr)
+
+
 SANDBOX_HELP = (
     "Chromium would not start with its sandbox. Install Google Chrome, or run "
     "`python -m playwright install chromium`. On Linux, check unprivileged user "
@@ -74,7 +85,7 @@ def run_measure(url, out, viewport, allow_loopback):
             url, out, viewport=viewport, allow_loopback=allow_loopback
         )
     except MeasureError as exc:
-        print(f"measure failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"measure failed: {exc}")
         return 1
     print(f"wrote {fingerprint} and {shot}")
     return 0
@@ -84,7 +95,7 @@ def run_kit(url, out, request, allow_loopback):
     try:
         kit_path = kit_mod.make(url, out, request, allow_loopback=allow_loopback)
     except (MeasureError, ValueError, OSError) as exc:
-        print(f"kit failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"kit failed: {exc}")
         return 1
     print(f"wrote {kit_path}")
     stages = json.loads(kit_path.read_text(encoding="utf-8"))["stages"]
@@ -96,7 +107,7 @@ def run_kit(url, out, request, allow_loopback):
     }
     for name, hint in hints.items():
         if stages[name]["state"] == "missing":
-            print(f"piggyback: {hint}", file=sys.stderr)
+            _stderr(f"piggyback: {hint}")
     return 0
 
 
@@ -121,7 +132,7 @@ def run_kit_check(argv):
             args.kit, args.build, workspace=args.workspace, allow_loopback=args.allow_loopback
         )
     except (MeasureError, ValueError, OSError, tools.ToolError) as exc:
-        print(f"kit check failed: {fingerprints.clean(exc, 200)}", file=sys.stderr)
+        _stderr(f"kit check failed: {exc}")
         return 1
     print(f"wrote {path}")
     return 0
@@ -132,7 +143,7 @@ def run_measure_list(list_path, out, viewport, allow_loopback):
         entries = batch.plan(list_path, out)
         return batch.run(entries, out, viewport=viewport, allow_loopback=allow_loopback)
     except (OSError, ValueError, MeasureError) as exc:
-        print(f"measure-list failed: {batch.shown(exc)}", file=sys.stderr)
+        _stderr(f"measure-list failed: {exc}")
         return 1
 
 
@@ -156,26 +167,20 @@ def run_brief(paths, build_path, out, design_path=None):
         text = brief_mod.brief(refs)
         if build_path:
             if len(refs) != 1:
-                print(
-                    "brief failed: --build compares one reference; pass exactly one",
-                    file=sys.stderr,
-                )
+                _stderr("brief failed: --build compares one reference; pass exactly one")
                 return 1
             build = fingerprints.load(build_path)
             text += "\n" + gap_mod.render(gap_mod.gap(refs[0], build)) + f"\n{server.NOTE}\n"
         _write_outputs(text, out, design_path, refs[0])
     except (OSError, ValueError) as exc:
-        print(f"brief failed: {exc}", file=sys.stderr)
+        _stderr(f"brief failed: {exc}")
         return 1
     if out:
         print(f"wrote {out}")
     else:
         print(text, end="")
     if design_path:
-        print(
-            f"wrote {design_path} (DESIGN.md for {brief_mod.source_title(refs[0])})",
-            file=sys.stderr,
-        )
+        _stderr(f"wrote {design_path} (DESIGN.md for {brief_mod.source_title(refs[0])})")
     return 0
 
 
@@ -183,7 +188,7 @@ def run_defaults(path):
     try:
         hits = defaults_mod.find(fingerprints.load(path))
     except (OSError, ValueError) as exc:
-        print(f"defaults failed: {exc}", file=sys.stderr)
+        _stderr(f"defaults failed: {exc}")
         return 1
     print(defaults_mod.render(hits), end="")
     return 0
@@ -193,7 +198,7 @@ def run_open(port, out):
     try:
         server.serve(port, out)
     except OSError as exc:
-        print(f"piggyback: could not start the local screen: {exc.strerror}", file=sys.stderr)
+        _stderr(f"piggyback: could not start the local screen: {exc.strerror}")
         return 1
     return 0
 
@@ -207,7 +212,7 @@ def run_mcp(refs, build, kit=None):
             refs = []
         session = mcp.Session(refs, build, kit=kit)  # a kit is checked and pinned here
     except (ValueError, MeasureError, OSError) as exc:
-        print(f"mcp failed: {exc}", file=sys.stderr)
+        _stderr(f"mcp failed: {exc}")
         return 1
     with _unwind_on_stop():  # a SIGTERM during a check reaps the measure worker, as kit does
         return mcp.serve(sys.stdin.buffer, sys.stdout.buffer, session)

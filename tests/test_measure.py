@@ -364,7 +364,8 @@ class SingleMeasureErrorTests(unittest.TestCase):
                 code = main(["measure", URL, "--out", tmp])
         self.assertEqual(code, 1)
         self.assertNotIn("\x1b", err.getvalue())
-        self.assertIn(r"\*bold\*", err.getvalue())
+        self.assertIn("*bold*", err.getvalue())
+        self.assertNotIn(r"\*bold\*", err.getvalue())
 
 
 class PublishTests(unittest.TestCase):
