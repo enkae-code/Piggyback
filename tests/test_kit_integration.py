@@ -399,9 +399,15 @@ class KitScrollIntegration(unittest.TestCase):
             self.assertFalse((out / "impeccable").exists())
             self.assertIn("Impeccable: ran", (out / "CHECK.md").read_text())
             fingerprint = json.loads((out / "fingerprint.json").read_text())
-            heading = (FIXTURES / name).read_text().split("<h1>")[1].split("</h1>")[0]
+            heading = (
+                "pb7f3a-heading This owned fixture deliberately has more than eighty characters "
+                "in its heading to exercise the text cap."
+            )
             self.assertGreater(len(heading), 80)
             self.assertEqual(fingerprint["anchors"]["heading"]["text"], heading[:80])
+            kit_bytes = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
+            self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
+            self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
             blocks = {}
             for path in out.rglob("*"):
                 if path.is_file():
