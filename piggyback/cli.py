@@ -9,7 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import batch, mcp, server, tools
+from . import __version__, batch, mcp, server, tools
 from . import brief as brief_mod
 from . import defaults as defaults_mod
 from . import fingerprint as fingerprints
@@ -19,13 +19,20 @@ from . import kit as kit_mod
 from .browser import BrowserUnavailable, launch
 from .measure import MeasureError, write_measure
 
+PINS = {
+    "impeccable": "npm install --global --ignore-scripts impeccable@4.10.0",
+    "rea": "npm install --global --ignore-scripts rea-agents@6.7.0",
+    "craft-anything-cli": "release v0.6.1: https://github.com/storytold/craft-anything/releases/tag/v0.6.1",
+}
+INSTALL_SPEC = f"piggyback-design[measure]=={__version__}"
+
 SANDBOX_HELP = (
     "Chromium would not start with its sandbox. Install Google Chrome, or run "
     "`python -m playwright install chromium`. On Linux, check unprivileged user "
     "namespaces (AppArmor can block them). Piggyback never falls back to --no-sandbox.\n"
     "Ubuntu 23.10+: install Google Chrome (its package ships an AppArmor profile), or add an "
     "AppArmor profile that allows unprivileged user namespaces for Playwright's chromium.\n"
-    "With a uvx install, fetch the browser with: uvx --from 'piggyback-design[measure]' "
+    f'With a uvx install, fetch the browser with: uvx --from "{INSTALL_SPEC}" '
     "playwright install chromium"
 )
 
@@ -94,7 +101,7 @@ def run_kit(url, out, request, allow_loopback):
 
 
 def run_kit_check(argv):
-    """`piggyback kit check`: operator-only. Measure a build against a kit and write CHECK.md."""
+    """Measure an agent's build against a kit and write CHECK.md."""
     parser = argparse.ArgumentParser(prog="piggyback kit check")
     parser.add_argument("--kit", required=True, metavar="DIR", help="a folder from piggyback kit")
     parser.add_argument(
@@ -233,10 +240,20 @@ def doctor():
     )
     if sys.version_info < (3, 11):
         return 1
+    for name, env in (
+        ("impeccable", "PIGGYBACK_IMPECCABLE"),
+        ("rea", "PIGGYBACK_REA"),
+        ("craft-anything-cli", "PIGGYBACK_CRAFT"),
+    ):
+        found = tools.find(env, name)
+        if found:
+            print(f"{name}: found at {found} (not verified)")
+        else:
+            print(f"{name}: missing (optional stage); install with: {PINS[name]}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print("playwright: not installed; run: pip install 'piggyback-design[measure]'")
+        print(f'playwright: not installed; run: pip install "{INSTALL_SPEC}"')
         return 1
     print("playwright: installed")
     try:
@@ -244,8 +261,15 @@ def doctor():
             try:
                 browser, label = launch(p)
             except BrowserUnavailable as exc:
-                print(f"browser: FAILED {exc}")
-                print(SANDBOX_HELP)
+                message = str(exc)
+                print(f"browser: FAILED {message}")
+                if "executable doesn't exist" in message.lower():
+                    print(
+                        f'Install the browser with: uvx --from "{INSTALL_SPEC}" '
+                        "playwright install chromium"
+                    )
+                else:
+                    print(SANDBOX_HELP)
                 return 1
             print(
                 f"browser: starts with sandbox ({label}, "
