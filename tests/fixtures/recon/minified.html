@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><main id="intro"><div id="x"></div></main>
+<script>const t=document.body,e={to(){},from(){},fromTo(){},timeline(){return this}},gsap=e,ScrollTrigger={create(){}},m={div(){}},Lenis=class{};function animate(){}</script>
+<script data-library="gsap">/* 🌱 */e.to(t,{duration:.8,ease:"power2.out"});e.from("#intro",{delay:.2});e.timeline().fromTo("main",{duration:.4},{stagger:.1});</script>
+<script data-library="scrolltrigger">/* 🌱 */e.to("#x",{scrollTrigger:{start:"top bottom",end:"center top",scrub:.6}});</script>
+<script data-library="motion">/* 🌱 */m.div({transition:{type:"spring",stiffness:120,damping:15,mass:.7,ease:"easeInOut"}});</script>
+<script data-library="lenis">/* 🌱 */new Lenis({duration:.9,lerp:.08});</script>
+<script data-library="css">/* 🌱 */Object.assign(t.style,{animation:"rise .6s cubic-bezier(.2,0,.8,1) 80ms both"});</script>

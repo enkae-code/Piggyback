@@ -2,8 +2,7 @@
 
 Each tool is a child process: argv list, no shell, stdin closed, a minimal environment, a deadline
 and capped stdout, killed and reaped on every path. Tool output is untrusted and is validated here.
-Only fixed fields, numbers and the text of scripts REA saw running leave this module; that text is
-kept as inert files and is never executed or rendered.
+Only execution metadata, validated motion values and receipts leave capture. No source is published.
 """
 
 import contextlib
@@ -18,10 +17,12 @@ import tempfile
 import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import __version__
+from .fingerprint import page_text
 from .measure import _host, kill_tree, publish_json
 
 ENV_KEYS = ("PATH", "HOME")
@@ -247,16 +248,17 @@ def _script(raw):
     }
 
 
-def _receipts_by_script(normalized):
-    receipts = {}
+def _sources_by_script(normalized):
+    sources = {}
     for entry in _list(normalized.get("sources", [])):
         entry = _dict(entry)
         source = _dict(entry.get("source", {}))
         script_id = _script_id(entry)
         text = source.pop("text", None)
-        if script_id is not None and script_id not in receipts and isinstance(text, str):
-            receipts[script_id] = _source_receipt(text)
-    return receipts
+        if script_id is not None and isinstance(text, str):
+            complete = not (source.get("truncated") or entry.get("truncated"))
+            sources.setdefault(script_id, (text, complete))
+    return sources
 
 
 def _source_receipt(text):
@@ -266,19 +268,23 @@ def _source_receipt(text):
     }
 
 
-def clean_rea(raw, version, window_ms):
+def clean_rea(raw, version, window_ms, pending=None):
     """Keep only execution metadata and receipts; never publish a page script."""
     normalized = _dict(_json(raw).get("normalized_result"))
-    receipts = _receipts_by_script(normalized)
+    sources = _sources_by_script(normalized)
     scripts = [_script(s) for s in _list(_dict(normalized.get("coverage")).get("scripts"))]
     scripts = [s for s in scripts if s["functions"]]
     scripts.sort(key=lambda s: -sum(f["count"] for f in s["functions"]))
     truncated = len(scripts) > MAX_SCRIPTS
     observed = scripts[:MAX_SCRIPTS]
+    texts = []
     for script in observed:
         truncated |= script.pop("truncated")
-        script["source"] = receipts.get(script.pop("script_id"), {"dropped": "no text"})
-    return {
+        text, complete = sources.get(script.pop("script_id"), (None, False))
+        script["source"] = _source_receipt(text) if text is not None else {"dropped": "no text"}
+        if complete:
+            texts.append(text)
+    observation = {
         "tool": "rea",
         "version": version,
         "state": "captured",
@@ -287,9 +293,18 @@ def clean_rea(raw, version, window_ms):
         "requests": len(_list(normalized.get("requests"))),
         "truncated": truncated,
     }
+    if pending is not None:
+        from .recon import recover
+
+        # Keep candidates separate from publishable observations until the page thread confirms.
+        pending.update(recover(texts, uuid.uuid4().hex))
+        pending["unmeasured_scripts"] += len(scripts) - len(texts)
+    return observation
 
 
 def publish_rea(folder, observation):
+    for row in observation.get("recon", {}).get("values", []):
+        row["target"] = page_text(row["target"])
     publish_json(Path(folder) / "rea-observation.json", observation)
     return {"state": "captured", "version": observation["version"]}
 

@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><main id="intro" class="hero"><div class="pin card"></div></main>
+<script>const t=document.body,e={to(){},from(){},fromTo(){},timeline(){return this}},gsap=e,ScrollTrigger={create(){}},m={div(){}},Lenis=class{};function animate(){}</script>
+<script data-library="gsap">/* 🌱 */gsap.to(".hero", {duration: 0.8, delay: 0.1, ease: "power2.out", stagger: 0.05});
+gsap.from("#intro", {duration: 1.4});
+gsap.timeline().fromTo("main", {delay: 0.2}, {duration: 0.7});</script>
+<script data-library="scrolltrigger">/* 🌱 */ScrollTrigger.create({trigger: ".pin", start: "top center", end: "bottom top", scrub: true});</script>
+<script data-library="motion">/* 🌱 */animate(".card", {opacity: 1}, {duration: 1.2, delay: 0.3, ease: [0.2, 0, 0.8, 1]});</script>
+<script data-library="lenis">/* 🌱 */new Lenis({lerp: 0.12, duration: 1.6});</script>
+<script data-library="css">/* 🌱 */t.style.transition = "opacity 250ms ease-in 50ms";</script>

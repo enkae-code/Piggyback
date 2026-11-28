@@ -1,0 +1,438 @@
+"""Inert literal matcher, not a JS interpreter. Ambiguous lexical goals abstain."""
+
+import math
+import re
+
+MAX_ROWS = 256
+MAX_SOURCE = 1024 * 1024
+MAX_REPLY = 96 * 1024
+_TIME = {"duration", "delay", "stagger"}
+_SPRING = {"stiffness", "mass", "damping"}
+_GSAP = _TIME | {"ease"}
+_SCROLL = {"start", "end", "scrub"}
+_MOTION = {"duration", "delay", "ease"} | _SPRING
+_EDGE = {"top", "center", "bottom"}
+_POSITION = {f"{a} {b}" for a in _EDGE for b in _EDGE}
+_EASE = set(
+    "none linear ease ease-in ease-out ease-in-out easeIn easeOut easeInOut "
+    "circIn circOut circInOut backIn backOut backInOut anticipate".split()
+)
+_EASE.update(
+    f"{a}.{b}"
+    for a in "power1 power2 power3 power4 sine expo circ back bounce elastic".split()
+    for b in ("in", "out", "inOut")
+)
+_SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
+_NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
+_VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
+_TOKEN = re.compile(
+    r"""(?P<skip>\s+|//[^\n\r\u2028\u2029]*|/\*[\s\S]*?\*/)|(?P<bad><!--|-->|\#!|[/`<\\])|"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'|(?P<quote>["'])|[\w$]+|.""",
+    re.S,
+)
+_CLOSE = {"(": ")", "[": "]", "{": "}"}
+_REGEX_LITERAL = re.compile(
+    r"/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\]|[^/\\\[\r\n])+/[dgimsuy]*"
+)
+_STATIC_TEMPLATE = re.compile(r"`(?:\\[\s\S]|\$(?!\{)|[^$`\\])*`")
+
+
+def _finite(x):
+    if type(x) is int:
+        return x.bit_length() < 1024
+    return type(x) is float and math.isfinite(x)
+
+
+def valid_target(target):
+    return type(target) is str and bool(_SELECTOR.fullmatch(target))
+
+
+def _valid_ease(value, unit):
+    if unit == "name":
+        return type(value) is str and value in _EASE
+    return unit == "bezier" and type(value) is list and len(value) == 4 and all(map(_finite, value))
+
+
+def _valid_position(value, unit):
+    if unit == "position":
+        return type(value) is str and value in _POSITION
+    return unit in ("px", "relative-px") and _finite(value)
+
+
+def valid_value(property, value, unit):
+    """Parent-side schema only: no coercion and no source text required."""
+    if type(property) is not str or type(unit) is not str:
+        return False
+    if property == "ease":
+        return _valid_ease(value, unit)
+    if property in ("start", "end"):
+        return _valid_position(value, unit)
+    if property == "scrub" and unit == "boolean":
+        return type(value) is bool
+    return unit == _NUM_UNITS.get(property) and _finite(value)
+
+
+_NUM_UNITS = {
+    **dict.fromkeys(_TIME | {"scrub"}, "s"),
+    **dict.fromkeys(_SPRING | {"lerp"}, "number"),
+}
+
+
+def _lex(text):
+    pos = 0
+    prev = ""
+    while pos < len(text):
+        m = _TOKEN.match(text, pos)
+        tok = m[0]
+        start, pos = pos, m.end()
+        if m.lastgroup == "skip":
+            continue
+        if m.lastgroup in ("bad", "quote"):
+            tok, pos = _opaque(text, start, pos, tok, prev)
+        yield tok, start
+        prev = tok
+
+
+def _opaque(text, start, end, tok, prev):
+    # Slash after a control head can open a regexp; never guess its lexical goal.
+    if tok == "/" and prev.isdecimal() or tok == "<" and text[end : end + 1].isdecimal():
+        return tok, end
+    pattern = _STATIC_TEMPLATE if tok == "`" else None
+    if tok == "/" and prev in ("", "=", ":", ",", "(", "[", "return"):
+        pattern = _REGEX_LITERAL
+    if pattern and (m := pattern.match(text, start)):
+        return text[start : m.end()], m.end()
+    raise ValueError("unsupported JS lexical context")
+
+
+def _tokens(text):
+    words, offsets, ends, stack = [], [], {}, []
+    owners = {}
+    for tok, offset in _lex(text):
+        i = len(words)
+        if stack and (_string(tok) or tok) in ("transition", "animation"):
+            owners[i] = stack[-1]
+        if tok in _CLOSE:
+            stack.append(i)
+        elif tok in (")", "]", "}"):
+            if not stack or _CLOSE[words[stack[-1]]] != tok:
+                raise ValueError("unbalanced JS delimiter")
+            ends[stack.pop()] = i
+        words.append(tok)
+        offsets.append(offset)
+    if stack:
+        raise ValueError("unclosed JS delimiter")
+    return words, offsets, ends, owners
+
+
+def _string(word):
+    return word[1:-1] if word.startswith(('"', "'")) else None
+
+
+def _vector(raw):
+    m = _VECTOR.fullmatch(raw)
+    if m:
+        return list(map(float, m.groups()))
+    return None
+
+
+def _ease(raw):
+    quoted = _string(raw)
+    if quoted is None:
+        return _vector(raw[1:-1]) if raw.startswith("[") and raw.endswith("]") else None, "bezier"
+    if quoted.startswith("cubic-bezier(") and quoted.endswith(")"):
+        return _vector(quoted[13:-1]), "bezier"
+    return quoted, "name"
+
+
+def _position(raw):
+    if re.fullmatch(_NUM, raw):
+        return float(raw), "px"
+    quoted = _string(raw)
+    if quoted and re.fullmatch(r"[+-]=[0-9]+", quoted):
+        return float(quoted[0] + quoted[2:]), "relative-px"
+    return quoted, "position"
+
+
+def _literal(p, raw):
+    if p == "ease":
+        return _ease(raw)
+    if p in ("start", "end"):
+        return _position(raw)
+    if p == "scrub" and raw in ("true", "false"):
+        return raw == "true", "boolean"
+    if re.fullmatch(_NUM, raw):
+        return float(raw), _NUM_UNITS[p]
+    return None, None
+
+
+_CSS_EASE = set("linear ease ease-in ease-out ease-in-out".split())
+_ANIM_FLAGS = {
+    word: group
+    for group in (
+        "both forwards backwards",
+        "alternate reverse alternate-reverse",
+        "infinite",
+        "running paused",
+    )
+    for word in group.split()
+}
+_CSS_WORD = re.compile(r"cubic-bezier\([^()]*\)(?=\s|$)|\S+")
+
+
+def _keyword_group(key, word):
+    if key == "animation" and word in _ANIM_FLAGS:
+        return _ANIM_FLAGS[word]
+    if word in ("inherit", "unset", "initial", "revert", "revert-layer", "default"):
+        return None
+    return "name" if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]*", word) else None
+
+
+def _css_ease(word):
+    v, u = _ease('"' + word + '"')
+    if u == "bezier" and not (v and 0 <= v[0] <= 1 and 0 <= v[2] <= 1):
+        return None, u
+    return v, u
+
+
+def _css_time(m, index):
+    value = float(m[1]) / (1000 if m[2] == "ms" else 1)
+    return value if index or value >= 0 else None
+
+
+def _css_parts(raw, key):
+    # ponytail: a single shorthand; reject lists and ambiguous tokens as a unit.
+    times = 0
+    keywords = set()
+    ease = False
+    parts = []
+    for m in _CSS_WORD.finditer(raw):
+        word = m[0]
+        time = _TIME_TOKEN.fullmatch(word)
+        if time and times < 2:
+            p = ("duration", "delay")[times]
+            v, u = _css_time(time, times), "s"
+            times += 1
+        elif word in _CSS_EASE or word.startswith("cubic-bezier("):
+            if ease:
+                return []
+            ease = True
+            p = "ease"
+            v, u = _css_ease(word)
+        else:
+            group = _keyword_group(key, word)
+            if not group or group in keywords:
+                return []
+            keywords.add(group)
+            continue
+        parts.append((p, v, u, m.start(), m.end()))
+    return parts
+
+
+class _Scan:
+    def __init__(self, text):
+        self.text = text
+        self.w, self.at, self.ends, self.owners = _tokens(text)
+        self.rows = []
+        self.missed = 0
+        self.objects = {}
+
+    def fields(self, group):
+        first = i = group + 1
+        end = self.ends[group]
+        while i < end:
+            if self.w[i] == ",":
+                yield first, i
+                first = i + 1
+            i = self.ends.get(i, i) + 1
+        if first < end:
+            yield first, end
+
+    def object(self, a, b):
+        return a < b and self.w[a] == "{" and self.ends[a] == b - 1
+
+    def target(self, a, b):
+        t = _string(self.w[a]) if b == a + 1 else None
+        return t if valid_target(t) else "unknown"
+
+    def items(self, g):
+        if g in self.objects:
+            return self.objects[g]
+        items = {}
+        for a, b in self.fields(g):
+            key = _string(self.w[a]) or self.w[a]
+            if not (a + 2 < b and self.w[a + 1] == ":" and key.isidentifier() and key not in items):
+                # Spreads/computed/duplicate keys can replace even an earlier literal value.
+                self.missed += 1
+                items.clear()
+                break
+            items[key] = (key, a + 2, b)
+        self.objects[g] = items.values()
+        return self.objects[g]
+
+    def emit(self, t, p, v, u, a, b):
+        if not valid_value(p, v, u):
+            self.missed += 1
+            return
+        self.rows.append([t, p, v, u, a, b])
+        if len(self.rows) >= MAX_ROWS:
+            raise ValueError("motion row limit")
+
+    def props(self, g, t, allowed):
+        for p, a, b in self.items(g):
+            if p not in allowed:
+                continue
+            start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+            raw = self.text[start:end] if end - start <= 256 else ""
+            v, u = _literal(p, raw)
+            self.emit(t, p, v, u, start, end)
+
+    def scroll(self, g, t):
+        for key, a, b in self.items(g):
+            if key == "trigger":
+                t = self.target(a, b)
+        self.props(g, t, _SCROLL)
+
+    def tween(self, args, method):
+        arity = 3 if method == "fromTo" else 2
+        if len(args) not in (arity, arity + 1) or not all(
+            self.object(*arg) for arg in args[1:arity]
+        ):
+            return
+        t = self.target(*args[0])
+        for a, b in args[1 : 3 if method == "fromTo" else 2]:
+            if self.object(a, b):
+                self.gsap(a, t)
+
+    def gsap(self, g, t):
+        self.props(g, t, _GSAP)
+        for key, x, y in self.items(g):
+            if not self.object(x, y):
+                continue
+            if key == "scrollTrigger":
+                self.scroll(x, t)
+            elif key == "defaults":
+                self.props(x, t, _GSAP)
+
+    def call(self, i, name):
+        args = list(self.fields(i + 1))
+        if not args:
+            return
+        if name in ("to", "from", "fromTo"):
+            self.tween(args, name)
+        elif not self.object(*args[-1]):
+            return
+        elif name == "timeline":
+            self.gsap(args[-1][0], "unknown")
+        elif name == "create":
+            self.scroll(args[-1][0], "unknown")
+        elif name == "Lenis" and len(args) == 1:
+            self.props(args[-1][0], "unknown", {"lerp", "duration"})
+        elif name == "animate" and len(args) == 3:
+            self.props(args[2][0], self.target(*args[0]), _MOTION)
+
+    def css(self, i, key):
+        raw = _string(self.w[i])
+        parts = _css_parts(raw, key) if raw and len(raw) <= 512 else []
+        if not parts or not all(valid_value(p, v, u) for p, v, u, _, _ in parts):
+            self.missed += 1
+            return
+        pos = self.at[i] + 1
+        for p, v, u, a, b in parts:
+            self.emit("unknown", p, v, u, pos + a, pos + b)
+
+    def style_field(self, i):
+        if self.w[i + 1] == "=":
+            return self.w[max(0, i - 2) : i] == ["style", "."]
+        owner = self.owners.get(i)
+        return (
+            owner is not None
+            and self.w[owner] == "{"
+            and any(a == i + 2 for _, a, _ in self.items(owner))
+        )
+
+    def setting(self, i, key):
+        if not self.style_field(i):
+            return
+        value = i + 2
+        if self.w[value] == "{" and key == "transition":
+            if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"]):
+                self.props(value, "unknown", _MOTION)
+        elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"]):
+            self.css(value, key)
+        else:
+            self.missed += 1
+
+    def is_call(self, i, name):
+        if name in ("to", "from", "fromTo", "timeline"):
+            return i > 0 and self.w[i - 1] == "."
+        if name == "create":
+            return self.w[max(0, i - 2) : i] == ["ScrollTrigger", "."]
+        if name == "Lenis":
+            return i > 0 and self.w[i - 1] == "new"
+        return name == "animate"
+
+    def run(self):
+        for i, word in enumerate(self.w[:-1]):
+            key = _string(word) or word
+            if self.w[i + 1] == "(" and self.is_call(i, word):
+                self.call(i, word)
+            elif (
+                key in ("transition", "animation")
+                and self.w[i + 1] in (":", "=")
+                and i + 2 < len(self.w)
+            ):
+                self.setting(i, key)
+        self.rows.sort(key=lambda r: r[4])
+        self.utf16_offsets()
+        return self.rows, self.missed
+
+    def utf16_offsets(self):
+        # Translate just the reported boundaries, in a single pass over the source.
+        last = extra = 0
+        offsets = {}
+        for pos in sorted({n for row in self.rows for n in row[4:]}):
+            extra += sum(ord(c) > 0xFFFF for c in self.text[last:pos])
+            offsets[pos] = pos + extra
+            last = pos
+        for row in self.rows:
+            row[4:] = [offsets[n] for n in row[4:]]
+
+
+def extract(text):
+    """Return (typed rows with UTF-16 half-open evidence spans, unsupported count)."""
+    return _Scan(text).run()
+
+
+def _worker():
+    # Run as a standalone file under -I -S -B; all imports precede the descriptor limit.
+    import hashlib
+    import json
+    import resource
+    import sys
+
+    for kind, limit in (
+        (resource.RLIMIT_CORE, 0),
+        (resource.RLIMIT_CPU, 1),
+        (resource.RLIMIT_AS, 192 * 1024 * 1024),
+        (resource.RLIMIT_FSIZE, 0),
+        (resource.RLIMIT_NOFILE, 0),  # cannot open files or sockets; only stdin/out/err inherited
+    ):
+        resource.setrlimit(kind, (limit, limit))
+    source = sys.stdin.buffer.read(MAX_SOURCE + 1)
+    if len(source) > MAX_SOURCE:
+        return 1
+    rows, missed = extract(source.decode("utf-8"))
+    data = json.dumps([hashlib.sha256(source).hexdigest(), rows, missed], allow_nan=False).encode()
+    if len(data) > MAX_REPLY:
+        return 1
+    sys.stdout.buffer.write(data)
+    return 0
+
+
+if __name__ == "__main__":
+    # Unsupported syntax or a resource refusal is an abstention; never print the exception.
+    try:
+        raise SystemExit(_worker())
+    except (ValueError, OSError, MemoryError):
+        raise SystemExit(1) from None

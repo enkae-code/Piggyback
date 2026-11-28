@@ -6,7 +6,10 @@ drives the build. Rows: pinned fixed or sticky elements first, then CSS animatio
 transform and opacity changes.
 """
 
+import re
+
 from . import fingerprint as fp
+from ._motion_extract import valid_target, valid_value
 from .measure import PINNED
 
 MAX_ROWS = 40
@@ -345,6 +348,53 @@ def _element_rows(samples):
             ]
         )
     return rows
+
+
+def _hex_id(value, length):
+    return isinstance(value, str) and len(value) == length and re.fullmatch("[0-9a-f]+", value)
+
+
+def _valid_span(span):
+    return (
+        isinstance(span, list)
+        and len(span) == 2
+        and all(type(i) is int for i in span)
+        and 0 <= span[0] < span[1] <= 2**32
+    )
+
+
+def _recon_line(row):
+    if not isinstance(row, dict):
+        return None
+    target, prop, value, unit = (row.get(k) for k in ("target", "property", "value", "unit"))
+    capture, sha, span = (row.get(k) for k in ("capture_id", "source_sha256", "span"))
+    if not (_hex_id(capture, 32) and _hex_id(sha, 64) and _valid_span(span)):
+        return None
+    if not ((target == "unknown" or valid_target(target)) and valid_value(prop, value, unit)):
+        return None
+    receipt = f"capture {capture}; sha256 {sha}; span [{span[0]}, {span[1]})"
+    return f"{target} {prop}: {value} {unit}; {receipt}"
+
+
+def _count(n):
+    return type(n) is int and 0 <= n <= 2**32
+
+
+def recon_section(recon):
+    heading = "\n## Script motion values (recon)\n\n"
+    if not isinstance(recon, dict) or not isinstance(recon.get("values"), list):
+        return heading + "Not measured. The number of script motion values is unknown.\n"
+    missed, lost = (recon.get(k) for k in ("unvalidated", "unmeasured_scripts"))
+    if not all(map(_count, (missed, lost))):
+        return heading + "Not measured. The number of script motion values is unknown.\n"
+    rows = [line for row in recon["values"] if (line := _recon_line(row)) is not None]
+    if rows:
+        heading += fp.page_data(rows, max(map(len, rows))) + "\n\n"
+    missed += len(recon["values"]) - len(rows)
+    summary = f"Values that couldn't be validated: {missed}."
+    if lost:
+        summary += f" {lost} scripts not measured; their value count is unknown."
+    return heading + summary + "\n"
 
 
 def build(data):
