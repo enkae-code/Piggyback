@@ -361,8 +361,11 @@ def build(data):
     lines = [
         "# Motion",
         "",
-        f"Coverage: {fp.clean(coverage)}. Viewport {_num(viewport.get('width', 0))}x"
-        f"{_num(viewport.get('height', 0))}. Samples: {len(samples)}.",
+        fp.page_data(
+            f"Coverage: {fp.clean(coverage)}. Viewport {_num(viewport.get('width', 0))}x"
+            f"{_num(viewport.get('height', 0))}. Samples: {len(samples)}.",
+            256,
+        ),
         "",
         f"Labels: {OBSERVED} (read from the page while it scrolled) or {NOT_MEASURED}. "
         "Nothing is guessed.",
@@ -370,9 +373,9 @@ def build(data):
     ]
     if all(sample.get("animations") is None for _, sample, _ in samples):
         lines += ["Animations: not measured in any sample.", ""]
-    lines.append("| " + " | ".join(HEADER) + " |")
-    lines.append("|" + "---|" * len(HEADER))
-    lines += [f"| M{n} | " + " | ".join(row) + " |" for n, row in enumerate(rows, 1)]
+    table = ["| " + " | ".join(HEADER) + " |", "|" + "---|" * len(HEADER)]
+    table += [f"| M{n} | " + " | ".join(row) + " |" for n, row in enumerate(rows, 1)]
+    lines.append(fp.page_data(table, max(map(len, table))))  # cells already have their own caps
     if hidden:
         lines += ["", f"{hidden} more rows not shown."]
     if not rows:

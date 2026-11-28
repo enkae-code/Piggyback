@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, netpolicy
 from .browser import ARGS, CHANNELS, NO_WEBRTC, launch
+from .fingerprint import CAPTURE_FIELDS, page_fields, page_text
 from .proxy import EgressProxy
 
 SCRIPT = (Path(__file__).parent / "measure.js").read_text(encoding="utf-8").strip().rstrip(";")
@@ -493,7 +494,9 @@ def _paragraph_texts(session, snapshot):
             )
         except Exception:  # one node (detached, replaced) must not fail the whole side
             continue
-        texts[str(backend)] = result["result"].get("value", "")
+        value = result["result"].get("value")
+        if isinstance(value, str):
+            texts[str(backend)] = page_text(value, 4000)
     return texts
 
 
@@ -517,24 +520,38 @@ def _save_evidence(page, path):
         path,
         {
             "styles": EVIDENCE_STYLES,
-            "page": page.evaluate(PAGE_STATE),
+            "page": _checked_fields(
+                page.evaluate(PAGE_STATE),
+                {"url": 2048, "title": 256, "scroll": [0], "viewport": [0], "text": 4000},
+            ),
             "inner_text": inner_text,
             **snapshot,
+            "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },
     )
 
 
+def _checked_fields(value, fields):
+    try:
+        return page_fields(value, fields)
+    except ValueError as exc:
+        raise MeasureError(f"invalid capture: {exc}", kind="data") from None
+
+
 def _capture_motion(page, screenshot, evidence=None):
-    fingerprint = page.evaluate(f"({SCRIPT})()")
+    fingerprint = _checked_fields(page.evaluate(f"({SCRIPT})()"), CAPTURE_FIELDS)
     if evidence:  # opt-in: before the screenshot and reduced-motion emulation, same session
         _save_evidence(page, evidence)
     if screenshot:
         page.screenshot(path=screenshot, type="png")
     page.emulate_media(reduced_motion="reduce")
     fingerprint["reduced_motion"] = {
-        "still_running": page.evaluate(
-            "() => document.getAnimations()"
-            ".filter((animation) => animation.playState === 'running').length"
+        "still_running": _checked_fields(
+            page.evaluate(
+                "() => document.getAnimations()"
+                ".filter((animation) => animation.playState === 'running').length"
+            ),
+            0,
         )
     }
     return fingerprint
@@ -611,7 +628,7 @@ def _capture_page(req, tmp):
             captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             receipt = {
                 "status": status,
-                "final_url": page.url,
+                "final_url": page_text(page.url, 2048),
                 "browser": label,
                 "browser_version": browser.version,
                 "os": f"{platform.system()} {platform.release()}",
@@ -621,7 +638,7 @@ def _capture_page(req, tmp):
             scroll = _capture_scroll(ctx, req, page) if req.get("scroll_dir") else None
         finally:
             browser.close()
-        captured_blocked = list(egress.blocked)  # the capture's own blocks, before REA's pass
+        captured_blocked = [page_text(url, 500) for url in egress.blocked]
     result = {
         **fingerprint,
         "url": req["url"],
@@ -706,11 +723,11 @@ def _rea_pass(p, req, egress):
     try:
         ctx = _launch_rea(p, profile, egress, req, deadline)
         try:
-            raw = _rea_observe(ctx, req, profile, result, deadline)
+            observation = _rea_observe(ctx, req, profile, result, deadline)
         finally:
             ctx.close()
         _ms(deadline)  # closing takes time too: an expired pass publishes nothing
-        tools.publish_rea(Path(req["scroll_dir"]).parent, raw, result["version"], REA_WINDOW_MS)
+        tools.publish_rea(Path(req["scroll_dir"]).parent, observation)
     except MeasureError:
         raise
     except Exception as exc:  # a REA or browser failure is a stage, never a failed kit
@@ -747,9 +764,10 @@ def _rea_observe(ctx, req, profile, result, deadline):
     target = tools.rea_target(binary, endpoint, url, _ms(deadline) / 1000)
     outcome = {}
 
-    def observe():  # only REA's subprocess runs in this thread
+    def observe():
+        failure = "error"
         try:
-            outcome["raw"] = tools.rea_observe(
+            raw = tools.rea_observe(
                 binary,
                 endpoint=endpoint,
                 target_id=target,
@@ -757,8 +775,10 @@ def _rea_observe(ctx, req, profile, result, deadline):
                 window_ms=REA_WINDOW_MS,
                 timeout_s=_ms(deadline) / 1000,
             )
+            failure = "clean_error"  # navigation refusal takes precedence over malformed stdout
+            outcome["observation"] = tools.clean_rea(raw, result["version"], REA_WINDOW_MS)
         except Exception as exc:
-            outcome["error"] = exc
+            outcome[failure] = getattr(exc, "reason", "page error")  # no stdout-bearing traceback
 
     observer = threading.Thread(target=observe, daemon=True)
     observer.start()
@@ -772,9 +792,11 @@ def _rea_observe(ctx, req, profile, result, deadline):
     if observer.is_alive():
         raise tools.ToolError("timeout")
     if "error" in outcome:
-        raise outcome["error"]
+        raise tools.ToolError(outcome["error"])
     _refuse_if_replaced(page, origin, navigations, status, req)
-    return outcome["raw"]
+    if "clean_error" in outcome:
+        raise tools.ToolError(outcome["clean_error"])
+    return outcome["observation"]
 
 
 def _sample(page, with_animations):

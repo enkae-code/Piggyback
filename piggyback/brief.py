@@ -99,8 +99,11 @@ def _font_names(rows):
     return sorted(shares, key=lambda name: -shares[name])[:FONT_CAP]
 
 
-def _fonts(rows):
-    return ", ".join(fp.clean(name, 40) for name in _font_names(rows))
+def _fonts(rows, page_blocks):
+    names = _font_names(rows)
+    if names and page_blocks:
+        return "\n" + fp.page_data(", ".join(names), 200)
+    return ", ".join(fp.clean(name, 64) for name in names)
 
 
 def _accent(ref):
@@ -117,17 +120,21 @@ def _or_unmeasured(value):
     return value or NOT_MEASURED
 
 
-def source_title(ref):
+def _source(ref):
     url = fp.get(ref, "url")
-    return fp.clean(url if isinstance(url, str) else "unknown source", 120)
+    return url if isinstance(url, str) else "unknown source"
+
+
+def source_title(ref):
+    return fp.clean(_source(ref), 120)
 
 
 def _text(value, limit):
-    return fp.clean(value, limit) if isinstance(value, str) and value else NOT_MEASURED
+    return fp.page_text(value, limit) if isinstance(value, str) and value else NOT_MEASURED
 
 
 def _receipt(ref):
-    """The capture receipt as one fact line, or None when the fingerprint carries none."""
+    """The capture receipt as one page-data block, or None when the fingerprint carries none."""
     if not isinstance(fp.get(ref, "capture"), dict):
         return None
     status = fp.number(fp.get(ref, "capture", "status"))
@@ -137,14 +144,15 @@ def _receipt(ref):
     screen = (
         NOT_MEASURED if width is None or height is None else f"{fp.fmt(width)}×{fp.fmt(height)}"
     )
-    return (
-        f"- Capture: HTTP {NOT_MEASURED if status is None else fp.fmt(status)}, "
+    receipt = (
+        f"HTTP {NOT_MEASURED if status is None else fp.fmt(status)}, "
         f"final URL {_text(fp.get(ref, 'capture', 'final_url'), 120)}, "
         f"{_text(fp.get(ref, 'capture', 'browser'), 40)} "
         f"{_text(fp.get(ref, 'capture', 'browser_version'), 20)} on "
         f"{_text(fp.get(ref, 'capture', 'os'), 40)}, viewport {screen}, "
         f"captured {_text(fp.get(ref, 'capture', 'captured_at'), 40)}"
     )
+    return "- Capture:\n" + fp.page_data(receipt, 400)
 
 
 def _scope(ref):
@@ -163,15 +171,16 @@ def _motion_line(row):
     """One motion signature as a brief bullet, or None when it is not fully measured."""
     if not isinstance(row, dict):
         return None
-    kind = fp.clean(row.get("kind", ""), 30)
+    kind = fp.page_text(row.get("kind", ""), 30)
     duration, delay, count = (fp.number(row.get(key)) for key in ("duration", "delay", "count"))
     if not (kind and duration is not None and delay is not None and count is not None):
         return None
     easing = fp.easing(row.get("easing"))
-    return (
-        f"- {kind}: {fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, "
+    return fp.page_data(
+        f"{kind}: {fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, "
         f"{easing or NOT_MEASURED}; {fp.motion_props(row.get('props')) or NOT_MEASURED}; "
-        f"{fp.fmt(count)} elements"
+        f"{fp.fmt(count)} elements",
+        512,
     )
 
 
@@ -192,9 +201,9 @@ def _motion(ref):
     return (lines or [f"- {NOT_MEASURED}"]) + list(MOTION_LIMITS)
 
 
-def _rows(ref):
+def _rows(ref, *, page_blocks=False):
     """(title, [(concept, detail)]) for one reference: the measured rows, before any markdown."""
-    title = source_title(ref)
+    title = fp.page_data(_source(ref), 120) if page_blocks else source_title(ref)
     entries = (
         ("type_scale", _lengths(fp.get(ref, "type", "font_size"))),
         ("palette", _or_unmeasured(_palette(ref))),
@@ -202,7 +211,7 @@ def _rows(ref):
         ("radius", _lengths(fp.get(ref, "radius"))),
         ("spacing", _lengths(fp.get(ref, "spacing", "gaps"))),
         ("container", _container(ref)),
-        ("fonts", _fonts(fp.get(ref, "type", "families"))),
+        ("fonts", _fonts(fp.get(ref, "type", "families"), page_blocks)),
     )
     return title, [(concept, _or_unmeasured(detail)) for concept, detail in entries]
 
@@ -270,6 +279,8 @@ def _verdict_lists(entries, index, marks):
             if mark is None or mark[0] != verdict or detail == NOT_MEASURED:
                 continue
             text = f" — {fp.clean(mark[1], NOTE_CHARS)}" if mark[1] else ""
+            if text and concept == "fonts":
+                text = "\n" + text.lstrip()
             lines.append(f"- {TERMS[concept][0]}: {detail}{text}")
         if lines:
             blocks.append(f"### {verdict.capitalize()}\n\n" + "\n".join(lines))
@@ -277,12 +288,12 @@ def _verdict_lists(entries, index, marks):
 
 
 def _section(ref, index, marks):
-    title, entries = _rows(ref)
+    title, entries = _rows(ref, page_blocks=True)
     header = [line for line in (_receipt(ref), _scope(ref)) if line]
     lines = header + [note(concept, detail) for concept, detail in entries]
     lines += _verdict_lists(entries, index, marks)
     lines.append("## Motion\n\n" + "\n".join(_motion(ref)))
-    return f"## Reference {index}: {title}\n\n" + "\n".join(lines)
+    return f"## Reference {index}:\n{title}\n\n" + "\n".join(lines)
 
 
 def brief(refs, notes=None):
@@ -325,9 +336,9 @@ def _typography_lines(ref):
     return ["typography:"] + lines if lines else []
 
 
-def _front(ref, title):
+def _front(ref):
     """YAML frontmatter: only the tokens Impeccable reads (colors, typography, rounded)."""
-    lines = [f"name: {_quote(title)}"]
+    lines = ['name: "Reference"']
     colours = [f"  {key}: {_quote(hex_)}" for key, hex_ in _colour_tokens(ref)]
     if colours:
         lines += ["colors:"] + colours
@@ -351,9 +362,10 @@ BODY_SECTIONS = (
 )
 
 
-def _body(ref, title):
-    detail = dict(_rows(ref)[1])
-    blocks = [FRAMING, f"Source: {title}", _scope(ref)]
+def _body(ref):
+    title, entries = _rows(ref, page_blocks=True)
+    detail = dict(entries)
+    blocks = [FRAMING, f"Source:\n{title}", _scope(ref)]
     for heading, items in BODY_SECTIONS:
         lines = [f"- {label}: {detail[concept]}" for concept, label in items]
         lines = [line for line in lines if not line.endswith(f": {NOT_MEASURED}")]
@@ -364,5 +376,4 @@ def _body(ref, title):
 
 def design_md(ref):
     """DESIGN.md for ONE reference: measured tokens in frontmatter, then a short markdown body."""
-    title = source_title(ref)
-    return "---\n" + "\n".join(_front(ref, title)) + "\n---\n\n" + _body(ref, title) + "\n"
+    return "---\n" + "\n".join(_front(ref)) + "\n---\n\n" + _body(ref) + "\n"

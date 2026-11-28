@@ -415,12 +415,14 @@ class Tools(unittest.TestCase):
 
     def test_hostile_page_strings_arrive_cleaned(self):
         hostile = load("hostile.json")
-        # The page URL is the only page string that reaches the brief through clean() alone:
-        # font names are cut to a plain-name pattern before clean() sees them.
+        # The URL remains readable as data, never Markdown or HTML outside the fence.
         hostile["url"] += "\u200b\u202e"
         self.fake.ref = hostile
         text = self.text(exchange(self.session, call("get_brief"))[0])
-        self.assertNotIn("<script>", text)
+        prefix, body = text.split("```page-data\n", 1)
+        quoted, suffix = body.split("\n```\n", 1)
+        self.assertIn("<script>", quoted)
+        self.assertNotIn("<script>", prefix + suffix)
         self.assertNotIn("\u200b", text)
         self.assertNotIn("\u202e", text)
         for line in text.splitlines():

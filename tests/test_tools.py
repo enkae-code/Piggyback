@@ -87,9 +87,28 @@ class McpSessionTests(unittest.TestCase):
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
-    def test_the_journal_is_removed_before_publish_because_it_records_absolute_paths(self):
-        self.assertEqual(self.steps(fake(self.root, JOURNAL=True)), [1])
-        self.assertFalse((self.folder / "craft" / "recon.cany" / "journal").exists())
+    def test_the_craft_project_is_private_and_removed_on_success_and_failure(self):
+        log = self.root / "location"
+        probe = (
+            "from pathlib import Path\nimport sys\n"
+            "project = Path(sys.argv[sys.argv.index('--project') + 1])\n"
+            "project.mkdir()\n(project / 'page.txt').write_text('CRAFT-CANARY')\n"
+            f"Path({str(log)!r}).write_text(str(project) + '\\n' + str(Path.cwd()))\n"
+        )
+        for mode in ("ok", "rpcError"):
+            with self.subTest(mode=mode):
+                binary = write_script(
+                    self.root, "craft", probe + f"MODE={mode!r}\n" + FAKE.read_text()
+                )
+                if mode == "ok":
+                    self.assertEqual(self.steps(binary), [1])
+                else:
+                    with self.assertRaises(tools.ToolError):
+                        self.steps(binary)
+                project, cwd = map(Path, log.read_text().splitlines())
+                self.assertFalse(project.is_relative_to(self.folder))
+                self.assertEqual(cwd, project.parent)
+                self.assertFalse(cwd.exists())
 
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
@@ -438,11 +457,10 @@ REA_JSON = b'{"normalized_result": {"coverage": {"scripts": []}, "requests": []}
 
 
 class PublishReaTests(unittest.TestCase):
-    def test_rea_is_created_exclusively(self):
+    def test_no_rea_folder_is_created(self):
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "rea").mkdir()
-            with self.assertRaises(FileExistsError):
-                tools.publish_rea(Path(tmp), REA_JSON, "6.7.0", 9000)
+            tools.publish_rea(Path(tmp), tools.clean_rea(REA_JSON, "6.7.0", 9000))
+            self.assertFalse((Path(tmp) / "rea").exists())
 
 
 class CraftTreeSafetyTests(unittest.TestCase):
@@ -585,15 +603,6 @@ class ImpeccableToolTests(unittest.TestCase):
         with mock.patch.object(tools, "run", return_value=b"hello\n"):
             with self.assertRaises(tools.ToolError):
                 tools.impeccable_version("/bin/impeccable")
-
-    def test_a_skill_path_must_be_absolute_and_a_file(self):
-        with mock.patch.dict(os.environ, {"PIGGYBACK_SKILL_T": "SKILL.md"}):
-            self.assertIsNone(tools.configured_file("PIGGYBACK_SKILL_T"))
-        with mock.patch.dict(os.environ, {"PIGGYBACK_SKILL_T": str(Path(__file__))}):
-            self.assertEqual(tools.configured_file("PIGGYBACK_SKILL_T"), str(Path(__file__)))
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PIGGYBACK_SKILL_T", None)
-            self.assertIsNone(tools.configured_file("PIGGYBACK_SKILL_T"))
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: symlinks, FIFOs, process groups")

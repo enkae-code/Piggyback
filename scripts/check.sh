@@ -1,6 +1,7 @@
 #!/bin/sh
 # All gates in one run with a real exit code. Run before every push (Prism).
 set -e
+export PIGGYBACK_REQUIRE_PLUGS=1
 cd "$(dirname "$0")/.."
 
 # The tool on PATH, else the neuroos-gates venv; a tool in neither place fails the run.

@@ -311,7 +311,10 @@ def render(pins):
         if pin.number is None:
             lines.append(f"- {pin.detail}")
             continue
-        lines.append(note(pin.concept, pin.detail, pin.number, why=pin.concept not in explained))
+        detail = pin.detail
+        if pin.concept in ("motion_only_one_page", "motion_reach"):
+            detail = "\n" + fp.page_data(detail, 512)
+        lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
     body = "\n".join(lines) or "No differences above the thresholds."
     return f"## Differences (build → reference)\n\n{body}\n"

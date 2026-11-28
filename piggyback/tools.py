@@ -14,6 +14,7 @@ import queue
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -27,9 +28,6 @@ ENV_KEYS = ("PATH", "HOME")
 CRAFT_TIMEOUT_S = 60
 CRAFT_OUT_MAX = 1024 * 1024
 REA_OUT_MAX = 32 * 1024 * 1024  # REA may return 32 MiB of sources; over the cap fails the stage
-SOURCE_DIR = "rea/sources"
-SOURCE_MAX = 1024 * 1024  # one script's text; a larger script is dropped with a reason
-SOURCES_TOTAL_MAX = 8 * 1024 * 1024  # all kept script text together
 MAX_SCRIPTS = 40
 MAX_FUNCTIONS = 40
 MAX_RANGES = 40
@@ -47,7 +45,6 @@ CRAFT_VERSION = re.compile(r"craft-anything-cli (\d+\.\d+\.\d+)")
 IMPECCABLE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 IMPECCABLE_TIMEOUT_S = 60
 IMPECCABLE_OUT_MAX = 1024 * 1024  # `detect --json` on a whole project: a long list still fits
-SKILL_MAX = 1024 * 1024
 REA_VERSION = re.compile(r"\d+\.\d+\.\d+")
 REA_TARGETS_MAX = 1024 * 1024
 MCP_DEADLINE_S = 60  # the whole Craft stage: a hung Craft is killed, never waited on
@@ -77,7 +74,7 @@ def find(env_name, name):
     return os.path.abspath(found) if found else None
 
 
-def _spawn(argv, *, stdin, stdout):
+def _spawn(argv, *, stdin, stdout, cwd=None):
     """A child with PATH and HOME only and stderr discarded, leading its own process group so a
     kill reaches whatever it starts. A start failure is a stage error."""
     env = {key: os.environ[key] for key in ENV_KEYS if key in os.environ}
@@ -88,6 +85,7 @@ def _spawn(argv, *, stdin, stdout):
             stdout=stdout,
             stderr=subprocess.DEVNULL,
             env=env,
+            cwd=cwd,
             start_new_session=True,
         )
     except OSError:
@@ -249,57 +247,38 @@ def _script(raw):
     }
 
 
-def _texts_by_script(normalized):
-    """script id -> text REA reported for it. Entries without an id or text are skipped."""
-    texts = {}
+def _receipts_by_script(normalized):
+    receipts = {}
     for entry in _list(normalized.get("sources", [])):
         entry = _dict(entry)
         source = _dict(entry.get("source", {}))
         script_id = _script_id(entry)
-        if script_id is not None and isinstance(source.get("text"), str):
-            texts.setdefault(script_id, source["text"])
-    return texts
+        text = source.pop("text", None)
+        if script_id is not None and script_id not in receipts and isinstance(text, str):
+            receipts[script_id] = _source_receipt(text)
+    return receipts
 
 
-def _keep_source(text, index, total):
-    """(source record, stored bytes or None). The file name is the index, never page-chosen."""
-    if text is None:
-        return {"dropped": "no text"}, None
-    data = text.encode("utf-8", "replace")
-    if len(data) > SOURCE_MAX:
-        return {"dropped": "over cap"}, None
-    if total + len(data) > SOURCES_TOTAL_MAX:
-        return {"dropped": "total cap"}, None
-    record = {
-        "file": f"{SOURCE_DIR}/{index}.txt",
+def _source_receipt(text):
+    return {
         "utf16_length": len(text.encode("utf-16-le", "replace")) // 2,
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest(),
     }
-    return record, data
 
 
 def clean_rea(raw, version, window_ms):
-    """(rea-observation.json content, [(relative path, bytes)]) from REA's stdout.
-
-    Kept per script: host, sanitized function names with counts and clamped offset ranges, and
-    the text of every script that ran. Dropped: request URLs, URL paths and every other REA string.
-    truncated is true when a cap cut any entry.
-    """
+    """Keep only execution metadata and receipts; never publish a page script."""
     normalized = _dict(_json(raw).get("normalized_result"))
-    texts = _texts_by_script(normalized)
+    receipts = _receipts_by_script(normalized)
     scripts = [_script(s) for s in _list(_dict(normalized.get("coverage")).get("scripts"))]
     scripts = [s for s in scripts if s["functions"]]
     scripts.sort(key=lambda s: -sum(f["count"] for f in s["functions"]))
     truncated = len(scripts) > MAX_SCRIPTS
-    observed, files, total = [], [], 0
-    for script in scripts[:MAX_SCRIPTS]:
-        truncated = truncated or script.pop("truncated")
-        record, data = _keep_source(texts.get(script.pop("script_id")), len(files), total)
-        if data is not None:
-            files.append((record["file"], data))
-            total += len(data)
-        observed.append({**script, "source": record})
-    observation = {
+    observed = scripts[:MAX_SCRIPTS]
+    for script in observed:
+        truncated |= script.pop("truncated")
+        script["source"] = receipts.get(script.pop("script_id"), {"dropped": "no text"})
+    return {
         "tool": "rea",
         "version": version,
         "state": "captured",
@@ -308,19 +287,11 @@ def clean_rea(raw, version, window_ms):
         "requests": len(_list(normalized.get("requests"))),
         "truncated": truncated,
     }
-    return observation, files
 
 
-def publish_rea(folder, raw, version, window_ms):
-    """Create rea/ and rea/sources/ exclusively, write the kept sources and rea-observation.json."""
-    observation, files = clean_rea(raw, version, window_ms)
-    root = Path(folder)
-    (root / "rea").mkdir()
-    (root / "rea" / "sources").mkdir()
-    for name, data in files:
-        (root / name).write_bytes(data)
-    publish_json(root / "rea-observation.json", observation)
-    return {"state": "captured", "version": version}
+def publish_rea(folder, observation):
+    publish_json(Path(folder) / "rea-observation.json", observation)
+    return {"state": "captured", "version": observation["version"]}
 
 
 def _origin(url):
@@ -437,33 +408,11 @@ def impeccable_version(binary):
     return text
 
 
-def configured_file(env_name):
-    """The operator's file at env_name when it is an absolute path to a regular file, else None.
-
-    No PATH search: a skill file is chosen by configuration only, never found by name.
-    """
-    configured = os.environ.get(env_name, "")
-    return configured if os.path.isabs(configured) and os.path.isfile(configured) else None
-
-
 def write_new_bytes(path, data):
     """A new file with mode 0600, never through a link: O_EXCL refuses any existing name."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags, 0o600), "wb") as handle:
         handle.write(data)
-
-
-def stage_skill(source, folder):
-    """Copy the operator's SKILL.md into folder/impeccable/SKILL.md, byte for byte."""
-    try:
-        with open(source, "rb") as handle:
-            data = handle.read(SKILL_MAX + 1)
-        if len(data) > SKILL_MAX:
-            raise ToolError("bad output")
-        (folder / "impeccable").mkdir()
-        write_new_bytes(folder / "impeccable" / "SKILL.md", data)
-    except OSError:
-        raise ToolError("write error") from None
 
 
 class _McpSession:
@@ -487,6 +436,7 @@ class _McpSession:
         try:
             self.proc = _spawn(
                 [self.binary, "--project", self.project, "mcp"],
+                cwd=Path(self.project).parent,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
             )
@@ -629,13 +579,21 @@ def craft_steps(binary, folder, host, stops):
     """Compare each stop's arrival frame with its late frame in one Craft MCP session.
 
     stops: (step, scroll_y, arrival_png, late_png). Returns the step numbers whose frames changed.
-    Creates folder exclusively, with Craft's project folder/recon.cany and folder/HANDOFF.md.
+    Creates folder exclusively, with only Piggyback's numeric HANDOFF.md.
     """
+    with tempfile.TemporaryDirectory(prefix="piggyback-craft-") as scratch:
+        changed, text = _craft_compare(binary, Path(scratch) / "recon.cany", host, stops)
+        if unsafe_tree(scratch):
+            raise ToolError("unsafe output")
     try:
         folder.mkdir()
-    except OSError:  # something is already at the root: a link or a file, never a folder to use
+    except OSError:  # never publish into an existing folder or through a link
         raise ToolError("cannot start") from None
-    project = folder / "recon.cany"
+    _write_exclusive(folder / "HANDOFF.md", text)
+    return changed
+
+
+def _craft_compare(binary, project, host, stops):
     changed, lines = [], []
     with _McpSession(binary, project) as mcp:
         mcp.tool(
@@ -677,13 +635,7 @@ def craft_steps(binary, folder, host, stops):
             "\n".join(lines) + "\n"
         )
         mcp.tool("core_handoff_write", {"text": text})
-    # Validate before anything is written or removed: Craft may have left links that point outside.
-    if unsafe_tree(folder):
-        raise ToolError("unsafe output")
-    # The journal records every call's params, absolute frame paths included: it is not published.
-    remove_tree(project / "journal")
-    _write_exclusive(folder / "HANDOFF.md", text)
-    return changed
+    return changed, text
 
 
 def _write_exclusive(path, text):

@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from piggyback import measure, motion
@@ -62,6 +63,27 @@ def rows_with(text, prop):
 
 
 class MotionTableTests(unittest.TestCase):
+    def test_page_text_survives_only_in_page_data_blocks(self):
+        easing = "EASE\n````\n\u202e" + "x" * 60 + "TOO-LONG"
+        steps = [
+            step(
+                i,
+                200 * i,
+                animations=[anim(easing=easing)],
+                elements=[element(tag="TAG", opacity=i)],
+            )
+            for i in range(2)
+        ]
+        text = motion.build(data(steps, coverage="COVERAGE"))
+        blocks = re.compile(r"^(`{3,})page-data\n(.*?)^\1$", re.MULTILINE | re.DOTALL)
+        inside = "\n".join(body for _, body in blocks.findall(text))
+        outside = blocks.sub("", text)
+        for marker in ("COVERAGE", "TAG", "EASE"):
+            self.assertIn(marker, inside)
+            self.assertNotIn(marker, outside)
+        self.assertNotIn("TOO-LONG", text)
+        self.assertNotIn("\u202e", text)
+
     def test_animation_timing_is_observed_and_marked_as_such(self):
         steps = [step(0, 0), step(1, 200, animations=[anim(duration=300.0, delay=50.0)])]
         text = motion.build(data(steps))

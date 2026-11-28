@@ -84,8 +84,7 @@ def run_kit(url, out, request, allow_loopback):
     hints = {
         "craft": "craft-anything-cli not found; install it or set PIGGYBACK_CRAFT",
         "rea": "rea not found; install it or set PIGGYBACK_REA",
-        "impeccable": "impeccable skill not staged; set PIGGYBACK_IMPECCABLE and "
-        "PIGGYBACK_IMPECCABLE_SKILL",
+        "impeccable": "impeccable unavailable; install it or set PIGGYBACK_IMPECCABLE",
     }
     for name, hint in hints.items():
         if stages[name]["state"] == "missing":
