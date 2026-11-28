@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -6,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -407,7 +409,12 @@ REA_REQ = {
 }
 
 
-def rea_tools(target="T1", observed=b"{}"):
+REA_STDOUT = b"""{"normalized_result":{"coverage":{"scripts":[{"script_id":"1",
+"functions":[{"name":"wheel","ranges":[{"count":1}]}]}]},"requests":[],
+"sources":[{"script_id":"1","source":{"text":"/* private */"}}]}}"""
+
+
+def rea_tools(target="T1", observed=REA_STDOUT):
     """Patches that stand in for the tools and the browser checks of one REA pass."""
     return [
         mock.patch.object(
@@ -475,13 +482,33 @@ class ReaPassTests(unittest.TestCase):
                 self.run_pass([*patches], rea_context(rea_page()))
         published.assert_not_called()
 
-    def test_a_captured_pass_publishes_the_observation_under_the_rea_stage(self):
-        patches = rea_tools(observed=b'{"normalized_result": {}}')
-        patches.append(mock.patch.object(measure_mod, "_refuse_if_replaced"))
+    def test_observer_cleans_stdout_before_context_close(self):
+        cleaned_on = []
+        clean = tools.clean_rea
+
+        def record_clean(*args):
+            observation = clean(*args)
+            cleaned_on.append(threading.current_thread())
+            return observation
+
+        ctx = rea_context(rea_page())
+        ctx.close.side_effect = lambda: self.assertEqual(len(cleaned_on), 1)
+        patches = [*rea_tools(), mock.patch.object(tools, "clean_rea", new=record_clean)]
         with mock.patch.object(tools, "publish_rea") as published:
-            result = self.run_pass([*patches], rea_context(rea_page()))
+            result = self.run_pass(patches, ctx)
+        self.assertTrue(cleaned_on, "stdout was not cleaned before context close")
+        self.assertIsNot(cleaned_on[0], threading.current_thread())
         self.assertEqual(result, {"state": "captured", "version": "6.7.0", "blocked": 0})
-        published.assert_called_once()
+        folder, observation = published.call_args.args
+        self.assertEqual(folder, Path(REA_REQ["scroll_dir"]).parent)
+        self.assertNotIn("private", json.dumps(observation))
+        self.assertEqual(
+            observation["scripts"][0]["source"],
+            {
+                "sha256": hashlib.sha256(b"/* private */").hexdigest(),
+                "utf16_length": 13,
+            },
+        )
 
 
 class ReaBrowserTests(unittest.TestCase):
@@ -577,7 +604,7 @@ class ReaDeadlineTests(unittest.TestCase):
             mock.patch.object(tools, "verify_browser"),
             mock.patch.object(tools, "rea_version", return_value="6.7.0"),
             mock.patch.object(tools, "rea_target", return_value="T1"),
-            mock.patch.object(tools, "rea_observe", side_effect=observe or (lambda *a, **k: b"{}")),
+            mock.patch.object(tools, "rea_observe", side_effect=observe, return_value=REA_STDOUT),
             mock.patch.object(tools, "publish_rea"),
             mock.patch.object(measure_mod, "_refuse_if_moved"),
             mock.patch.object(measure_mod, "_document_origin", return_value="origin"),
@@ -656,7 +683,7 @@ class ReaRouteAndBlockedTests(unittest.TestCase):
 
         def observe(*_, **__):
             egress.blocked.extend(["http://10.0.0.1/a", "http://10.0.0.1/b"])
-            return b"{}"
+            return REA_STDOUT
 
         with (
             mock.patch.object(tools, "verify_browser"),
@@ -718,7 +745,7 @@ class ReaBranchTests(unittest.TestCase):
 
         def hang(*_, **__):
             time.sleep(10)
-            return b"{}"
+            return REA_STDOUT
 
         with mock.patch.object(measure_mod, "REA_STAGE_S", 1):
             deadline = time.monotonic() + measure_mod.REA_STAGE_S
@@ -808,7 +835,7 @@ class ReaBudgetTests(unittest.TestCase):
         patches = [
             mock.patch.object(tools, "rea_version", return_value="6.7.0"),
             mock.patch.object(tools, "rea_target", return_value="T1"),
-            mock.patch.object(tools, "rea_observe", return_value=b"{}"),
+            mock.patch.object(tools, "rea_observe", return_value=REA_STDOUT),
             mock.patch.object(tools, "publish_rea"),
             mock.patch.object(measure_mod, "_refuse_if_moved"),
             mock.patch.object(measure_mod, "_document_origin", return_value="origin"),

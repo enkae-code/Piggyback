@@ -1,19 +1,24 @@
 import contextlib
+import hashlib
 import importlib.util
 import json
 import os
+import re
+import shutil
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 if importlib.util.find_spec("playwright") is None:
     raise unittest.SkipTest("playwright not installed; run with the measure extra")
 
 from piggyback import kit, motion, tools  # noqa: E402
+from piggyback.cli import main  # noqa: E402
 from piggyback.measure import MeasureError, write_measure  # noqa: E402
-from tests.test_measure_integration import serve  # noqa: E402
+from tests.test_measure_integration import FIXTURES, serve  # noqa: E402
 
 
 def browser_processes(root):
@@ -36,9 +41,96 @@ def browser_processes(root):
 
 
 MARKER = "kit-marker-7f3a9c"  # in both fixtures' visible text and an HTML comment
+PAGE_MARK = "pb7f3a-"
+PAGE_FILE = "kit-page-data.html"
+SCRIPT_MARK = PAGE_MARK + "script"
+DETECT_SNIPPET = "border-left: 4px + border-radius: 37px"
+
+
+def script_receipt(name):
+    html = (FIXTURES / name).read_text(encoding="utf-8")
+    source = html.split("<script>")[1].split("</script>")[0]
+    return {
+        "sha256": hashlib.sha256(source.encode()).hexdigest(),
+        "utf16_length": len(source.encode("utf-16-le")) // 2,
+    }
+
+
+def design_body(test, text):
+    first, front, body = text.split("---\n", 2)
+    test.assertEqual(first, "")
+    test.assertNotRegex(front, r"`|~{3}")
+    test.assertNotIn(PAGE_FILE, front)
+    for line in front.splitlines():
+        if PAGE_MARK in line:
+            test.assertRegex(line, r'^    fontFamily: "[\w .,-]+"$')
+            fonts = json.loads(line.partition(": ")[2]).split(", ")
+            test.assertLessEqual(len(fonts), 8)
+            test.assertIn(PAGE_MARK + "font", fonts)
+            for font in fonts:
+                test.assertRegex(font, r"^[\w .-]{1,64}$")
+                if PAGE_MARK in font:
+                    test.assertEqual(font, PAGE_MARK + "font")
+    return body
+
+
+def check_markdown(test, text):
+    fence = ""
+    page_data = False
+    contents = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if fence and re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*", line):
+            fence, page_data = "", False
+        elif not fence and (m := re.fullmatch(r" {0,3}(`{3,})([^`]*)| {0,3}(~{3,})(.*)", line)):
+            fence = m[1] or m[3]
+            page_data = bool(m[1] and m[2].strip() == "page-data")
+            test.assertNotIn(PAGE_MARK, line, f"opener on line {number}")
+            test.assertNotIn(PAGE_FILE, line, f"opener on line {number}")
+        elif page_data:
+            contents.append(line)
+        else:
+            test.assertNotIn(PAGE_MARK, line, f"line {number}")
+            test.assertNotIn(PAGE_FILE, line, f"line {number}")
+            test.assertNotIn(DETECT_SNIPPET, line, f"line {number}")
+    test.assertFalse(page_data, "unclosed page-data fence")
+    return "\n".join(contents)
+
+
+def check_json(test, value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            test.assertNotIn(PAGE_MARK, key)
+            check_json(test, child)
+    elif isinstance(value, list):
+        for child in value:
+            check_json(test, child)
+    elif isinstance(value, str) and PAGE_MARK in value:
+        test.assertNotIn(SCRIPT_MARK, value)
+        test.assertTrue(value.isprintable(), repr(value))
+        test.assertLessEqual(len(value), 80 if PAGE_MARK + "heading" in value else 256)
+
+
+def check_kit_file(test, path):
+    raw = path.read_bytes()
+    test.assertNotIn(SCRIPT_MARK.encode(), raw)
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return
+    text = raw.decode("utf-8")
+    if path.suffix == ".md":
+        return check_markdown(test, design_body(test, text) if path.name == "DESIGN.md" else text)
+    elif path.suffix == ".json":
+        check_json(test, json.loads(text))
+    else:
+        test.assertNotIn(PAGE_MARK, text)
 
 
 class KitScrollIntegration(unittest.TestCase):
+    def require_plug(self, env, binary):
+        if tools.find(env, binary) is None:
+            if os.environ.get("PIGGYBACK_REQUIRE_PLUGS") == "1":
+                self.fail(f"required plug missing: {binary} ({env})")
+            self.skipTest(f"{binary} is not installed")
+
     @classmethod
     def setUpClass(cls):
         cls.server = serve()
@@ -197,8 +289,7 @@ class KitScrollIntegration(unittest.TestCase):
         self.assertIn("http://10.0.0.1/kit-probe.png", fingerprint["blocked_requests"])
 
     def test_craft_marks_the_stop_where_the_aside_animates_in(self):
-        if tools.find("PIGGYBACK_CRAFT", "craft-anything-cli") is None:
-            self.skipTest("craft-anything-cli is not installed")
+        self.require_plug("PIGGYBACK_CRAFT", "craft-anything-cli")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         out = Path(tmp.name) / "kit"
@@ -210,8 +301,7 @@ class KitScrollIntegration(unittest.TestCase):
         self.assertIn(entry, data["stages"]["craft"]["changed_steps"])
 
     def test_rea_counts_the_named_scroll_callback_in_the_script_that_carries_the_marker(self):
-        if tools.find("PIGGYBACK_REA", "rea") is None:
-            self.skipTest("rea is not installed")
+        self.require_plug("PIGGYBACK_REA", "rea")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         out = Path(tmp.name) / "kit"
@@ -220,19 +310,15 @@ class KitScrollIntegration(unittest.TestCase):
         self.assertEqual(data["stages"]["rea"]["state"], "captured", data["stages"]["rea"])
         observed = json.loads((out / "rea-observation.json").read_text(encoding="utf-8"))
         self.assertFalse(observed["truncated"])
-        holders = [
-            s
-            for s in observed["scripts"]
-            if MARKER in (out / s["source"]["file"]).read_text(encoding="utf-8")
-        ]
+        receipt = script_receipt("kit-motion.html")
+        holders = [s for s in observed["scripts"] if s["source"] == receipt]
         self.assertEqual(len(holders), 1)
         callbacks = [f for f in holders[0]["functions"] if f["name"] == "onScroll"]
         self.assertTrue(callbacks, "onScroll is not in the observed functions")
         self.assertGreater(callbacks[0]["count"], 0)
 
     def test_the_rea_pass_blocks_a_denied_host_and_counts_it_in_the_rea_stage(self):
-        if tools.find("PIGGYBACK_REA", "rea") is None:
-            self.skipTest("rea is not installed")
+        self.require_plug("PIGGYBACK_REA", "rea")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         out = Path(tmp.name) / "kit"
@@ -243,8 +329,7 @@ class KitScrollIntegration(unittest.TestCase):
         self.assertGreaterEqual(data["stages"]["rea"].get("blocked", 0), 1)
 
     def test_the_main_browser_has_no_debugging_port_during_the_dense_pass(self):
-        if tools.find("PIGGYBACK_REA", "rea") is None:
-            self.skipTest("rea is not installed")
+        self.require_plug("PIGGYBACK_REA", "rea")
         # The capture runs in a worker process, so watch the real browser processes from outside.
         seen, done = [], threading.Event()
 
@@ -277,6 +362,56 @@ class KitScrollIntegration(unittest.TestCase):
                 self.assertNotIn(MARKER, raw)
                 self.assertNotIn("<", raw)
                 self.assertNotIn("http", raw)
+
+    def test_page_data_stays_inside_the_kit_output_boundary(self):
+        self.require_plug("PIGGYBACK_REA", "rea")
+        self.require_plug("PIGGYBACK_CRAFT", "craft-anything-cli")
+        self.require_plug("PIGGYBACK_IMPECCABLE", "impeccable")
+        name = PAGE_FILE
+        url = f"{self.base}/{name}?{PAGE_MARK}url=" + "x" * 140
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "kit"
+            workspace = Path(tmp) / "build"
+            workspace.mkdir()
+            shutil.copyfile(FIXTURES / name, workspace / "index.html")
+            args = ["--out", str(out), "--request", "Build the fixture", "--allow-loopback"]
+            self.assertEqual(main(["kit", url, *args]), 0)
+            stages = json.loads((out / "kit.json").read_text())["stages"]
+            self.assertEqual(stages["rea"]["state"], "captured", stages["rea"])
+            observed = json.loads((out / "rea-observation.json").read_text())
+            self.assertIn(script_receipt(name), [s["source"] for s in observed["scripts"]])
+            self.assertEqual(stages["craft"]["state"], "done", stages["craft"])
+            self.assertEqual([p.name for p in (out / "craft").iterdir()], ["HANDOFF.md"])
+            self.assertEqual(stages["impeccable"]["state"], "done", stages["impeccable"])
+            args = ["--kit", str(out), "--build", url, "--workspace", str(workspace)]
+            run = tools.run
+            staged = []
+
+            def observe(argv, **kwargs):
+                if argv[1:3] == ["detect", "--json"]:
+                    staged.append((Path(argv[-1]) / "DESIGN.md").read_bytes())
+                return run(argv, **kwargs)
+
+            with mock.patch.object(tools, "run", observe):
+                self.assertEqual(main(["kit", "check", *args, "--allow-loopback"]), 0)
+            self.assertEqual(staged, [(out / "DESIGN.md").read_bytes()])
+            self.assertFalse((out / "rea").exists())
+            self.assertFalse((out / "impeccable").exists())
+            self.assertIn("Impeccable: ran", (out / "CHECK.md").read_text())
+            fingerprint = json.loads((out / "fingerprint.json").read_text())
+            heading = (FIXTURES / name).read_text().split("<h1>")[1].split("</h1>")[0]
+            self.assertGreater(len(heading), 80)
+            self.assertEqual(fingerprint["anchors"]["heading"]["text"], heading[:80])
+            blocks = {}
+            for path in out.rglob("*"):
+                if path.is_file():
+                    with self.subTest(file=path.relative_to(out)):
+                        blocks[path.name] = check_kit_file(self, path)
+            for page in ("BRIEF.md", "DESIGN.md"):
+                self.assertIn(url[:120], blocks[page].splitlines())
+                self.assertNotIn(url[:121], blocks[page])
+                self.assertIn(PAGE_MARK + "font", blocks[page])
+            self.assertIn(DETECT_SNIPPET, blocks["CHECK.md"])
 
 
 if __name__ == "__main__":

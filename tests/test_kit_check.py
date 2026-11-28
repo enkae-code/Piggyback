@@ -289,7 +289,7 @@ class KitCheckTests(unittest.TestCase):
         (self.root / "count").write_text("5", encoding="utf-8")
         with mock.patch.object(kit, "DETECT_MAX", 2):
             text, _ = self.make_build(load("build.json"), workspace=self.workspace)
-        self.assertEqual(text.count("- Side-tab accent border"), 2)
+        self.assertEqual(text.count("```page-data\nSide-tab accent border"), 2)
 
     def test_detect_text_never_shows_an_absolute_path(self):
         text = self.check().read_text(encoding="utf-8")

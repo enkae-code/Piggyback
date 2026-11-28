@@ -64,10 +64,9 @@ class RealSampleGolden(unittest.TestCase):
         }
         for name, fonts in expected.items():
             text = brief_mod.brief([fp.load(FIXTURES / f"{name}.json")])
-            line = next(x for x in text.splitlines() if x.startswith("- Fonts"))
-            self.assertTrue(line.endswith(f": {fonts}"), line)
-            self.assertNotIn("SF Pro", line)
-            self.assertNotIn("Segoe", line)
+            lines = text.splitlines()
+            start = next(i for i, line in enumerate(lines) if line.startswith("- Fonts"))
+            self.assertEqual(lines[start + 1 : start + 4], ["```page-data", fonts, "```"])
 
     def test_design_md_on_linear_carries_measured_values_only(self):
         front = front_block(brief_mod.design_md(self.ref))

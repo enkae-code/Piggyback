@@ -11,7 +11,7 @@ MARKDOWN = re.compile(r"([\\`*_\[\]<>|#~!])")
 PX = re.compile(r"-?\d+(?:\.\d+)?px")
 RGB = re.compile(r"rgba?\([\d.,\s/%]{1,80}\)")
 # Shell metacharacters (/ ; | & $ ` quotes) are outside the set, so they never reach BRIEF.md.
-FONT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9 ._-]{0,39}")
+
 # Heuristic only, and kept to words no real font is named with. The character set and length cap
 # do the real work; the framing line in BRIEF.md tells the agent these values are data.
 COMMAND_WORDS = re.compile(
@@ -49,11 +49,132 @@ def hidden(char):
     return unicodedata.category(char)[0] == "C" or INVISIBLE.match(char) is not None
 
 
+def page_text(value, limit=MAX_TEXT):
+    """One bounded line of page data, without control, bidi or invisible characters."""
+    flat = "".join(" " if hidden(char) else char for char in str(value))
+    return " ".join(flat.split())[:limit]
+
+
+# Positive integer leaves cap free text; 0 means a finite number. Tuples are nullable.
+_CSS_NUMBER = r"-?[0-9]{1,8}(?:\.[0-9]{1,8})?"
+_LENGTH = rf"{_CSS_NUMBER}px"
+_BYTE = r"(?:[0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+_CHANNELS = rf"{_BYTE}, {_BYTE}, {_BYTE}"
+_COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]+)?|1)\))"
+_SHADOW = rf"{_COLOR}(?: {_LENGTH}){{2,4}}(?: inset)?"
+_CSS = {
+    "font_size": _LENGTH,
+    "line_height": rf"normal|{_LENGTH}",
+    "letter_spacing": rf"normal|{_LENGTH}",
+    "font_weight": r"[0-9]{1,3}(?:\.[0-9]+)?|1000",
+    "radius": rf"{_CSS_NUMBER}(?:px|%)(?: {_CSS_NUMBER}(?:px|%))?",
+    "color": _COLOR,
+    "background": _COLOR,
+    "padding": _LENGTH,
+    "shadow": rf"{_SHADOW}(?:, {_SHADOW})*",
+    "kind": r"animation|transition|waapi",
+    "tag": r"[a-z][a-z0-9-]{0,59}",
+    "easing": (
+        r"ease(?:-in|-out|-in-out)?|linear|step-start|step-end"
+        rf"|cubic-bezier\({_CSS_NUMBER}(?:, {_CSS_NUMBER}){{3}}\)"
+        r"|steps\([0-9]+(?:, (?:jump-(?:start|end|none|both)|start|end))?\)"
+        rf"|linear\({_CSS_NUMBER}(?: {_CSS_NUMBER}%){{0,2}}"
+        rf"(?:, {_CSS_NUMBER}(?: {_CSS_NUMBER}%){{0,2}})+\)"
+    ),
+}
+
+
+def _hist(spec):
+    return [{"value": spec, "share": 0}]
+
+
+BOX_FIELDS = dict.fromkeys(("x", "y", "width", "height"), 0)
+_TYPE = {k: k for k in ("font_size", "line_height", "letter_spacing", "font_weight")}
+ANCHOR_FIELDS = {
+    **_TYPE,
+    "tag": "tag",
+    "text": 80,
+    "font_family": "families",
+    "color": "color",
+    "background": "background",
+    "radius": "radius",
+    "padding": ["padding"],
+    "box": BOX_FIELDS,
+    "count": 0,
+}
+CAPTURE_FIELDS = {
+    "viewport": {"width": 0, "height": 0},
+    "type": {key: _hist(key) for key in (*_TYPE, "families")},
+    "palette": {"text": _hist("color"), "background": _hist("background"), "accent_share": 0},
+    "radius": _hist("radius"),
+    "rounded_boxes": 0,
+    "shadow": _hist("shadow"),
+    "spacing": {"gaps": _hist(0), "padding": _hist("padding")},
+    "container_width": (0,),
+    "motion": [
+        {
+            "kind": "kind",
+            "duration": 0,
+            "delay": 0,
+            "easing": "easing",
+            "props": [40],
+            "count": 0,
+            "box": (BOX_FIELDS,),
+        }
+    ],
+    "effects": {
+        "gradient_text": 0,
+        "tinted_icon_squares": 0,
+        "gradient_text_box": (BOX_FIELDS,),
+        "tinted_icon_square_box": (BOX_FIELDS,),
+    },
+    "anchors": dict.fromkeys(("heading", "body", "cta", "nav", "card"), (ANCHOR_FIELDS,)),
+}
+
+
+def _page_scalar(value, spec):
+    if spec == 0:
+        if number(value) is None:
+            raise ValueError("expected finite page number")
+        return value
+    if not isinstance(value, str):
+        raise ValueError("expected page string")
+    if isinstance(spec, int):
+        return page_text(value, spec)
+    if spec == "families":
+        return ", ".join(font_names(value)) or None
+    if len(value) > 256 or not re.fullmatch(_CSS[spec], value):
+        return None
+    return value
+
+
+def page_fields(value, fields):
+    """Project only producer-owned fields; reject malformed shapes before publishing."""
+    if isinstance(fields, tuple):
+        return None if value is None else page_fields(value, fields[0])
+    if isinstance(fields, dict):
+        if not isinstance(value, dict):
+            raise ValueError("expected page object")
+        return {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
+    if isinstance(fields, list):
+        if not isinstance(value, list):
+            raise ValueError("expected page array")
+        return [page_fields(item, fields[0]) for item in value]
+    return _page_scalar(value, fields)
+
+
+def page_data(value, limit=MAX_TEXT):
+    """A standalone CommonMark fence; only the renderer can introduce a line break."""
+    rows = value if isinstance(value, list) else [value]
+    text = "\n".join(page_text(row, limit) for row in rows)
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}page-data\n{text}\n{fence}"
+
+
 def clean(text, limit=MAX_TEXT):
-    """Text safe inside BRIEF.md: no hidden characters, markdown escaped, length capped."""
-    flat = "".join(" " if hidden(char) else char for char in str(text))
-    flat = " ".join(flat.split())[:limit]
-    return MARKDOWN.sub(r"\\\1", flat)
+    """Escape page text for inline Markdown."""
+    return MARKDOWN.sub(r"\\\1", page_text(text, limit))
 
 
 def get(data, *keys):
@@ -116,19 +237,30 @@ def fmt(value):
     return f"{round(value, 1):g}"
 
 
+def _font_token(raw):
+    name = raw.strip(" ")
+    if name[:1] in ("'", '"') and name.endswith(name[0]):
+        name = name[1:-1]
+    if not 1 <= len(name) <= 64 or INVISIBLE.search(name) or COMMAND_WORDS.search(name):
+        return None
+    return name if all(c.isalpha() or c.isdigit() or c in " ._-" for c in name) else None
+
+
 def font_names(value):
     """Family names from a computed font-family list, instruction-like names dropped."""
     names = []
-    for part in str(value).split(","):
-        name = " ".join(part.strip().strip("'\"").split())
-        if FONT.fullmatch(name) and not COMMAND_WORDS.search(name):
+    for part in value.split(",") if isinstance(value, str) else ():
+        name = _font_token(part)
+        if name:
             names.append(name)
+            if len(names) == 8:
+                break
     return names
 
 
 def primary_font(value):
     """The first family of one computed font stack; fallbacks are not read. None if it fails."""
-    names = font_names(str(value).split(",", 1)[0])
+    names = font_names(value.partition(",")[0]) if isinstance(value, str) else []
     return names[0] if names else None
 
 
