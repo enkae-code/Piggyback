@@ -91,7 +91,9 @@ class DoctorTests(unittest.TestCase):
             out = io.StringIO()
             with (
                 patch.dict(os.environ, {"PATH": tmp}),
-                patch.dict("sys.modules", {"playwright": None}),
+                # Block the submodule too: once an earlier test has imported it, Python finds it
+                # in sys.modules before looking at the parent.
+                patch.dict("sys.modules", {"playwright": None, "playwright.sync_api": None}),
                 contextlib.redirect_stdout(out),
             ):
                 code = doctor()
