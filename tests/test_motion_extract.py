@@ -154,5 +154,111 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual(motion.extract(source)[0], [])
 
 
+class LexicalContextTests(unittest.TestCase):
+    call = 'gsap.to(".box", {duration: 1})'
+    decoy = 'gsap.to(".fake", {duration: 42})'
+
+    def check_prefix(self, prefix):
+        source = prefix + ";" + self.call
+        start = len(source[: source.rindex("1")].encode("utf-16-le")) // 2
+        self.assertEqual(
+            motion.extract(source), ([[".box", "duration", 1, "s", start, start + 1]], 0)
+        )
+
+    def test_division(self):
+        for operand in ("amount", "8", "(a+b)", "f(x)", "xs[0]", "obj.if(x)", "i++"):
+            with self.subTest(operand=operand):
+                self.check_prefix(operand + "/2")
+
+    def test_less_than(self):
+        self.check_prefix("a<b; a<=b; a<<b")
+
+    def test_for_comparison(self):
+        self.check_prefix("for (i=0;i<n;i++) {}")
+
+    def test_nested_template(self):
+        self.check_prefix("`🌱${{x:`a${/}/.test('}')}b`}.x}c`")
+
+    def test_deep_substitutions(self):
+        self.check_prefix("`a${" * 1500 + "x" + "}b`" * 1500)
+
+    def test_identifier_escapes(self):
+        self.check_prefix(r"const \u0061\u{62}=4; \u{61}b/2")
+
+    def test_regex_goal(self):
+        literal = "/" + self.decoy + "/"
+        for expression in (
+            "(R)",
+            "f(x,R)",
+            "x=R",
+            "({x:R})",
+            "[R]",
+            "!R",
+            "x&&R",
+            "x||R",
+            "x?R:y",
+            "{R.test(x)}",
+            "{}R.test(x)",
+            "x;R",
+            "function f(){return R}",
+            "typeof R",
+        ):
+            with self.subTest(expression=expression):
+                self.check_prefix(expression.replace("R", literal))
+
+    def test_control_heads(self):
+        for head in ("if(x)", "while(f(x))", "for(;;)", "with(x)"):
+            with self.subTest(head=head):
+                self.check_prefix(head + " /" + self.decoy + "/.test(y)")
+
+    def test_regex_after_block(self):
+        self.check_prefix("if(x){f()} /" + self.decoy + "/.test(y)")
+
+    def test_division_after_object(self):
+        self.check_prefix("let x={value:1}/2")
+
+    def test_function_body_goal(self):
+        self.check_prefix("function f(){}function g(){} /" + self.decoy + "/.test(x)")
+        self.check_prefix("let f=function g(){}/2")
+
+    def test_arrow_body_statement_boundary(self):
+        self.check_prefix("const f=()=>{}\n/" + self.decoy + "/.test(x)")
+
+    def test_async_identifier_before_declaration(self):
+        self.check_prefix("let x=async\nfunction f(){} /" + self.decoy + "/.test(x)")
+
+    def test_object_in_for_test(self):
+        self.check_prefix("for(;{}/2;) break")
+
+    def test_update_after_contextual_keyword(self):
+        source = "async function f(){await ++/" + self.decoy + "/.lastIndex}"
+        try:
+            rows, _ = motion.extract(source)
+        except ValueError:  # A contextual keyword may require a parser.
+            return
+        self.assertEqual(rows, [])
+
+    def test_private_keyword_member(self):
+        self.check_prefix("class A{#if(){}; run(){return this.#if()/2}}")
+
+    def test_regex_body(self):
+        self.check_prefix(r"""const r=/["'][/]\//g""")
+
+    def test_comment_quotes(self):
+        self.check_prefix("/* '\"` */ // `\"'\n")
+
+    def test_string_decoy(self):
+        self.check_prefix("'" + self.decoy + "'")
+
+    def test_template_text_decoy(self):
+        self.check_prefix("`x${n} " + self.decoy + "`")
+
+    def test_regex_decoy(self):
+        self.check_prefix("/" + self.decoy + "/")
+
+    def test_comment_decoy(self):
+        self.check_prefix("/*" + self.decoy + "*/")
+
+
 if __name__ == "__main__":
     unittest.main()

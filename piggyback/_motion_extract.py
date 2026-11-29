@@ -26,15 +26,28 @@ _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
+_ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
+_WORD = rf"(?:[\w$]|{_ESCAPE}|[^\x00-\x7f\s\ufeff])++"
 _TOKEN = re.compile(
-    r"""(?P<skip>\s+|//[^\n\r\u2028\u2029]*|/\*[\s\S]*?\*/)|(?P<bad><!--|-->|\#!|[/`<\\])|"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'|(?P<quote>["'])|[\w$]+|.""",
+    r"(?P<skip>[\s\ufeff]+|//[^\n\r\u2028\u2029]*|/\*.*?\*/)|"
+    r""""(?:[^"\\\r\n]|\\(?:\r\n|.))*+"|'(?:[^'\\\r\n]|\\(?:\r\n|.))*+'|"""
+    r"(?P<bad><!--|-->|\#!|/\*|[\"'])|" + _WORD + r"|(?P<escape>\\)|=>|\+\+|--|\.\.\.|<<|<=|.",
     re.S,
 )
-_CLOSE = {"(": ")", "[": "]", "{": "}"}
+_CLOSE = {"(": ")", "[": "]", "{": "}", "${": "}"}
+_NL = re.compile(r"[\r\n\u2028\u2029]")
 _REGEX_LITERAL = re.compile(
-    r"/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\]|[^/\\\[\r\n])+/[dgimsuy]*"
+    r"/(?:\\[^\r\n\u2028\u2029]|\[(?:\\[^\r\n\u2028\u2029]|[^\]\\\r\n\u2028\u2029])*+\]"
+    r"|[^/\\\[\r\n\u2028\u2029])++/[a-zA-Z]*"
 )
-_STATIC_TEMPLATE = re.compile(r"`(?:\\[\s\S]|\$(?!\{)|[^$`\\])*`")
+_QUASI = re.compile(r"(?:\\.|\$(?!\{)|[^$`\\])*+(`|\$\{)", re.S)
+_CONTROL = {"if", "for", "while", "with", "catch", "switch"}
+_CONTEXTUAL = {"of", "await", "yield", "break", "continue", "debugger"}
+_PREFIX = set(
+    "return throw case delete void typeof new in instanceof else do extends default".split()
+)
+_OPERATOR = set("=,:([{;!?&|+-*/%^~<>") | {"", "${", "=>", "...", "<<", "<="}
+_OBJECT_PREFIX = _OPERATOR - {":", "", ";", "{"}
 
 
 def _finite(x):
@@ -78,51 +91,171 @@ _NUM_UNITS = {
 }
 
 
-def _lex(text):
-    pos = 0
-    prev = ""
-    while pos < len(text):
-        m = _TOKEN.match(text, pos)
-        tok = m[0]
-        start, pos = pos, m.end()
-        if m.lastgroup == "skip":
-            continue
-        if m.lastgroup in ("bad", "quote"):
-            tok, pos = _opaque(text, start, pos, tok, prev)
-        yield tok, start
-        prev = tok
+class _Lexer:
+    def __init__(self, text):
+        self.text = text
+        self.words, self.offsets, self.ends, self.owners = [], [], {}, {}
+        self.stack = []
+        self.closed_goal = None  # True: statement/regexp; False: expression/division
+        self.closed_opener = 0
+        self.quasi = False
 
+    def previous(self, n=1):
+        return self.words[-n] if len(self.words) >= n else ""
 
-def _opaque(text, start, end, tok, prev):
-    # Slash after a control head can open a regexp; never guess its lexical goal.
-    if tok == "/" and prev.isdecimal() or tok == "<" and text[end : end + 1].isdecimal():
-        return tok, end
-    pattern = _STATIC_TEMPLATE if tok == "`" else None
-    if tok == "/" and prev in ("", "=", ":", ",", "(", "[", "return"):
-        pattern = _REGEX_LITERAL
-    if pattern and (m := pattern.match(text, start)):
-        return text[start : m.end()], m.end()
-    raise ValueError("unsupported JS lexical context")
+    def newline(self, n, end):
+        start = self.offsets[-n] + len(self.words[-n])
+        return _NL.search(self.text, start, end) is not None
 
+    def brace_goal(self, start):
+        prev = self.previous()
+        if prev == ";":
+            return self.after_semicolon()
+        if prev in ("", "else", "do", "try", "finally", "catch"):
+            return True
+        if prev == ")":
+            return True if self.closed_goal else self.function_goal()
+        if prev in ("}", "{"):
+            goal = self.stack[-1][1] if prev == "{" else self.closed_goal
+            return True if goal else None
+        if prev == "return":
+            return self.newline(1, start)
+        if prev in _OBJECT_PREFIX:
+            return False
+        # Label/case vs property/conditional; class declaration vs expression.
+        return None
 
-def _tokens(text):
-    words, offsets, ends, stack = [], [], {}, []
-    owners = {}
-    for tok, offset in _lex(text):
-        i = len(words)
-        if stack and (_string(tok) or tok) in ("transition", "animation"):
-            owners[i] = stack[-1]
+    def after_semicolon(self):
+        # A semicolon in a for head introduces another expression, not a statement.
+        return not self.stack or self.words[self.stack[-1][0]] != "("
+
+    def function_index(self):
+        i = self.closed_opener - 1
+        if i >= 0 and self.words[i] != "function" and self.words[i].isidentifier():
+            i -= 1
+        if i >= 0 and self.words[i] == "*":
+            i -= 1
+        return i
+
+    def function_goal(self):
+        # Look behind the matched parameter list, not through its contents.
+        i = self.function_index()
+        if i < 0 or self.words[i] != "function":
+            return None
+        if i and self.words[i - 1] == "async":
+            if _NL.search(self.text, self.offsets[i - 1] + 5, self.offsets[i]):
+                return True  # ASI after the identifier, not an async function expression
+            i -= 1
+        before = self.words[i - 1] if i else ""
+        if before == ";":
+            return self.after_semicolon()
+        if before in ("", "{", "}", "export", "default"):
+            return True
+        return False if before in ("=", "(", ",", "[", "!") else None
+
+    def after_group(self, tok, start):
+        if tok == "{":
+            return self.brace_goal(start)
+        if tok == "(":
+            prev = self.previous()
+            if prev == "await" and self.previous(2) == "for":
+                return True
+            return prev in _CONTROL and self.previous(2) not in (".", "#")
+        return False
+
+    def after_close(self, start):
+        if self.previous() == "}" and self.words[self.closed_opener - 1 : self.closed_opener] == [
+            "=>"
+        ]:
+            # Block-bodied arrows need parentheses to be the lhs of division.
+            return True if self.newline(1, start) else None
+        return self.closed_goal
+
+    def slash_goal(self, start):
+        prev = self.previous()
+        if prev in (")", "}", "]"):
+            return self.after_close(start)
+        if prev in _OPERATOR:
+            return True
+        if self.previous(2) in (".", "#"):
+            return False
+        if prev in _PREFIX:
+            return True
+        # Contextual keywords, prefix vs postfix updates and implicit statement
+        # boundaries may require a parser. Refuse at the slash, not at the word.
+        if prev in _CONTEXTUAL:
+            return None
+        if prev in ("++", "--"):
+            return self.update_goal()
+        return None if self.newline(1, start) else False
+
+    def update_goal(self):
+        operand = self.previous(2)
+        if (
+            operand.isidentifier()
+            and operand not in _PREFIX
+            and operand not in _CONTEXTUAL
+            and not self.newline(2, self.offsets[-1])
+        ):
+            return False
+        return None
+
+    def read_slash(self, start):
+        goal = self.slash_goal(start)
+        if goal is False:
+            return "/", start + 1
+        if goal and (m := _REGEX_LITERAL.match(self.text, start)):
+            return m[0], m.end()
+        raise ValueError("ambiguous slash or malformed regexp")
+
+    def read_quasi(self, pos):
+        # Only substitution delimiters and the final backtick enter the token
+        # stream. Raw text is never code. The ordinary stack handles nesting.
+        if not (m := _QUASI.match(self.text, pos)):
+            raise ValueError("unterminated template")
+        self.quasi = False
+        return m[1], m.start(1), m.end()
+
+    def lex(self):
+        pos = 0
+        while pos < len(self.text):
+            if self.quasi:
+                tok, start, pos = self.read_quasi(pos)
+            else:
+                m = _TOKEN.match(self.text, pos)
+                assert m is not None  # final alternative matches any character
+                start, pos = pos, m.end()
+                if m.lastgroup == "skip":
+                    continue
+                if m.lastgroup:
+                    raise ValueError("unsupported JS lexical context")
+                tok = m[0]
+                if tok == "`":
+                    tok, start, pos = self.read_quasi(pos)
+                elif tok == "/":
+                    tok, pos = self.read_slash(start)
+            self.record(tok, start)
+        if self.stack or self.quasi:
+            raise ValueError("unclosed JS delimiter")
+        return self.words, self.offsets, self.ends, self.owners
+
+    def record(self, tok, start):
+        i = len(self.words)
         if tok in _CLOSE:
-            stack.append(i)
+            self.stack.append((i, self.after_group(tok, start)))
         elif tok in (")", "]", "}"):
-            if not stack or _CLOSE[words[stack[-1]]] != tok:
+            if not self.stack:
                 raise ValueError("unbalanced JS delimiter")
-            ends[stack.pop()] = i
-        words.append(tok)
-        offsets.append(offset)
-    if stack:
-        raise ValueError("unclosed JS delimiter")
-    return words, offsets, ends, owners
+            opener, self.closed_goal = self.stack.pop()
+            self.closed_opener = opener
+            if _CLOSE[self.words[opener]] != tok:
+                raise ValueError("unbalanced JS delimiter")
+            self.ends[opener] = i
+            self.quasi = self.words[opener] == "${"
+        elif self.stack and (_string(tok) or tok) in ("transition", "animation"):
+            self.owners[i] = self.stack[-1][0]
+        self.words.append(tok)
+        self.offsets.append(start)
 
 
 def _string(word):
@@ -232,7 +365,7 @@ def _css_parts(raw, key):
 class _Scan:
     def __init__(self, text):
         self.text = text
-        self.w, self.at, self.ends, self.owners = _tokens(text)
+        self.w, self.at, self.ends, self.owners = _Lexer(text).lex()
         self.rows = []
         self.missed = 0
         self.objects = {}
