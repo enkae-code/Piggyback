@@ -220,7 +220,7 @@ def _build(url, folder, text, allow_loopback):
     viewport = viewport_record(fp["capture"])
     refuse_viewport(viewport)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
-    write_new(folder / "DESIGN.md", brief_mod.design_md(fp))
+
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))
     samples = fingerprints.load(folder / "scroll-samples.json")
 
@@ -235,6 +235,10 @@ def _build(url, folder, text, allow_loopback):
         raw = _read(folder, "rea-observation.json", tools.REA_OUT_MAX)
         recon = tools._json(raw).get("recon")
     write_new(folder / "MOTION.md", motion_mod.build(samples) + motion_mod.recon_section(recon))
+    write_new(
+        folder / "DESIGN.md",
+        brief_mod.design_md(fp) + "\n" + motion_mod.design_section(samples, recon),
+    )
     impeccable = _impeccable_stage()
     if tools.unsafe_tree(folder):  # a link outside the optional stages: the whole kit is refused
         raise MeasureError("the kit folder holds a symbolic link or a special file")

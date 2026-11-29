@@ -382,25 +382,30 @@ def _count(n):
 
 def recon_section(recon):
     heading = "\n## Script motion values (recon)\n\n"
-    if not isinstance(recon, dict) or not isinstance(recon.get("values"), list):
+    rows = _recon_rows(recon)
+    if rows is None:
         return heading + "Not measured. The number of script motion values is unknown.\n"
-    missed, lost = (recon.get(k) for k in ("unvalidated", "unmeasured_scripts"))
-    if not all(map(_count, (missed, lost))):
-        return heading + "Not measured. The number of script motion values is unknown.\n"
-    rows = [line for row in recon["values"] if (line := _recon_line(row)) is not None]
     if rows:
         heading += fp.page_data(rows, max(map(len, rows))) + "\n\n"
-    missed += len(recon["values"]) - len(rows)
+    missed = recon["unvalidated"] + len(recon["values"]) - len(rows)
+    lost = recon["unmeasured_scripts"]
     summary = f"Values that couldn't be validated: {missed}."
     if lost:
         summary += f" {lost} scripts not measured; their value count is unknown."
     return heading + summary + "\n"
 
 
-def build(data):
-    """MOTION.md text from one cleaned scroll-samples.json."""
+def _recon_rows(recon):
+    if not isinstance(recon, dict) or not isinstance(recon.get("values"), list):
+        return None
+    missed, lost = (recon.get(k) for k in ("unvalidated", "unmeasured_scripts"))
+    if not all(map(_count, (missed, lost))):
+        return None
+    return [line for row in recon["values"] if (line := _recon_line(row)) is not None]
+
+
+def _table(data):
     samples = list(_samples(data))
-    coverage = (data.get("coverage") or {}).get("scroll", "none")
     viewport = data.get("viewport") or {}
     pins = _pin_rows(samples, viewport)
     animations = _animation_rows(samples)
@@ -408,6 +413,15 @@ def build(data):
     rows = pins[:PIN_ROWS] + animations[:ANIMATION_ROWS]
     rows += elements[: MAX_ROWS - len(rows)]
     hidden = len(pins) + len(animations) + len(elements) - len(rows)
+    return rows, hidden
+
+
+def build(data):
+    """MOTION.md text from one cleaned scroll-samples.json."""
+    samples = list(_samples(data))
+    rows, hidden = _table(data)
+    coverage = (data.get("coverage") or {}).get("scroll", "none")
+    viewport = data.get("viewport") or {}
     lines = [
         "# Motion",
         "",
@@ -431,3 +445,61 @@ def build(data):
     if not rows:
         lines += ["", "No motion observed in the samples."]
     return "\n".join(lines) + "\n"
+
+
+DESIGN_GROUPS = 12
+
+
+def _design_recon_line(recon):
+    rows = _recon_rows(recon)
+    if rows is None:
+        return "Script motion values: not measured."
+    if not rows:
+        return "Script motion values: 0 found."
+    return (
+        f"Script motion values: {len(rows)} read from the page's scripts, "
+        "with receipts in MOTION.md. Don't apply a value whose target is unknown "
+        "to a guessed component."
+    )
+
+
+def design_section(data, recon):
+    rows, _ = _table(data)
+    viewport = data.get("viewport") or {}
+    lines = [
+        "## Motion & Micro-interaction",
+        f"Observed in the reference at {_num(viewport.get('width', 0))}×"
+        f"{_num(viewport.get('height', 0))}. Read MOTION.md for triggers, sampled ranges, "
+        "values and limits. "
+        "This section is a summary, not a second motion record.",
+    ]
+    if not rows:
+        lines.append("No motion was measured in the reference.")
+    else:
+        groups = {}
+        unassigned = []
+        for number, row in enumerate(rows, 1):
+            if row[0] == NOT_MEASURED:
+                unassigned.append(f"M{number}")
+                continue
+            key = tuple(row[index] for index in (0, 2, 4, 6))
+            groups.setdefault(key, []).append(f"M{number}")
+        group_lines = [", ".join(ids) + ": " + "; ".join(key) for key, ids in groups.items()]
+        if group_lines:
+            lines.append(
+                fp.page_data(
+                    group_lines[:DESIGN_GROUPS], max(map(len, group_lines[:DESIGN_GROUPS]))
+                )
+            )
+        if len(group_lines) > DESIGN_GROUPS:
+            lines.append(
+                f"Row groups not shown here: {len(group_lines) - DESIGN_GROUPS}. See MOTION.md."
+            )
+        if unassigned:
+            lines.append(
+                f"Unassigned signals ({', '.join(unassigned)}): their timings were measured, "
+                "but not their "
+                "elements. Do not apply those timings to a guessed component."
+            )
+    lines.append(_design_recon_line(recon))
+    return "\n\n".join(lines) + "\n"

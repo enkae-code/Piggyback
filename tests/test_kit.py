@@ -18,6 +18,9 @@ from piggyback import measure as measure_mod
 from piggyback.cli import main
 from tests.test_mcp import call
 from tests.test_mcp_kit import write_kit
+from tests.test_motion import anim, element
+from tests.test_motion import data as sample_data
+from tests.test_motion import step as motion_step
 from tests.test_tool_fakes import verify_fake
 from tests.test_tools import ENV_OK
 
@@ -480,6 +483,55 @@ class KitMotionSkillTests(KitCase):
         self.assertTrue((out / "MOTION.md").is_file())
         self.assertEqual(data["stages"]["motion"], "done")
         self.assertIn("MOTION.md", data["artifacts"])
+
+    def test_design_motion_summary_uses_the_kit_motion_rows(self):
+        def measured(url, folder, **kwargs):
+            result = fake_write_measure(url, folder, **kwargs)
+            samples = sample_data(
+                [
+                    motion_step(0, 0, elements=[element(index=2, tag="x-kit-canary", opacity=1)]),
+                    motion_step(
+                        1,
+                        200,
+                        animations=[anim()],
+                        elements=[element(index=2, tag="x-kit-canary", opacity=0.5)],
+                    ),
+                ]
+            )
+            (Path(folder) / "scroll-samples.json").write_text(json.dumps(samples), encoding="utf-8")
+            return result
+
+        out = self.root / "kit-motion-summary"
+        with (
+            mock.patch("piggyback.kit.write_measure", side_effect=measured),
+            mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
+            mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
+        ):
+            kit.make(URL, out, "a landing page")
+        design = (out / "DESIGN.md").read_text(encoding="utf-8")
+        motion_text = (out / "MOTION.md").read_text(encoding="utf-8")
+        self.assertEqual(design.count("## Motion & Micro-interaction"), 1)
+        ids = [
+            row_id
+            for line in design.splitlines()
+            if line.startswith("M") and ": " in line
+            for row_id in line.split(":", 1)[0].split(", ")
+        ]
+        role_by_id = {
+            line.split("|")[1].strip(): line.split("|", 3)[2].strip()
+            for line in motion_text.splitlines()
+            if line.startswith("| M")
+        }
+        group_lines = [
+            line for line in design.splitlines() if line.startswith("M") and ": " in line
+        ]
+        self.assertTrue(ids)
+        for line in group_lines:
+            row_ids, details = line.split(": ", 1)
+            role = details.split("; ", 1)[0]
+            for row_id in row_ids.split(", "):
+                self.assertEqual(role_by_id[row_id], role)
+        self.assertIn("x-kit-canary", design)
 
     def test_impeccable_records_the_pinned_identity_with_a_legacy_skill(self):
         skill = self.root / "SKILL.md"

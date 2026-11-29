@@ -521,6 +521,93 @@ class PinRulingTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertIn("| 0-400 px (observed/runtime)", rows[0])
 
+
+class DesignMotionTests(unittest.TestCase):
+    def setUp(self):
+        header = pinned([0.0, 0.0, 1440.0, 60.0], tag="header")
+        self.data = data(
+            [
+                step(0, 0, elements=[header, element(index=1, tag="x-canary", opacity=1)]),
+                step(
+                    1,
+                    200,
+                    animations=[anim()],
+                    elements=[header, element(index=1, tag="x-canary", opacity=0.5)],
+                ),
+            ]
+        )
+
+    def test_summary_ids_and_unassigned_animation_match_motion_rows(self):
+        table = motion.build(self.data)
+        section = motion.design_section(self.data, None)
+        roles = {
+            f"M{n}": line.split("|", 3)[2].strip()
+            for n, line in enumerate(
+                (line for line in table.splitlines() if line.startswith("| M")), 1
+            )
+        }
+        blocks = re.findall(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
+        groups = "\n".join(body for _, body in blocks)
+        for line in groups.splitlines():
+            ids, _ = line.split(": ", 1)
+            for row_id in ids.split(", "):
+                self.assertNotEqual(roles[row_id], motion.NOT_MEASURED)
+        animation_id = next(row_id for row_id, role in roles.items() if role == motion.NOT_MEASURED)
+        unassigned = next(
+            line for line in section.splitlines() if line.startswith("Unassigned signals")
+        )
+        self.assertIn(animation_id, unassigned)
+        self.assertNotIn(animation_id, groups)
+
+    def test_empty_summary_and_page_data_canary_fences(self):
+        empty = motion.design_section(data([]), None)
+        self.assertIn("No motion was measured in the reference.", empty)
+        self.assertNotIn("page-data", empty)
+        section = motion.design_section(self.data, None)
+        blocks = re.findall(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
+        inside = "\n".join(body for _, body in blocks)
+        outside = re.sub(r"^(`{3,})page-data\n.*?^\1$", "", section, flags=re.M | re.S)
+        self.assertIn("x-canary", inside)
+        self.assertNotIn("x-canary", outside)
+        for line in section.splitlines():
+            if "page-data" in line:
+                self.assertRegex(line, r"^`{3,}page-data$")
+        for sentence in ("Observed in the reference", "Script motion values: not measured."):
+            self.assertIn(sentence, outside)
+
+    def test_recon_count_uses_only_valid_rows_and_summarizes_no_rows(self):
+        row = dict(
+            capture_id="0" * 32,
+            target=".box",
+            property="duration",
+            value=2,
+            unit="s",
+            source_sha256="a" * 64,
+            span=[10, 11],
+        )
+        recon = {
+            "values": [row, row, {**row, "span": [11, 10]}],
+            "unvalidated": 0,
+            "unmeasured_scripts": 0,
+        }
+        self.assertIn("2 read from the page's scripts", motion.design_section(self.data, recon))
+        self.assertEqual(
+            sum(".box duration:" in line for line in motion.recon_section(recon).splitlines()), 2
+        )
+        self.assertIn("not measured", motion.design_section(self.data, None))
+        self.assertIn("0 found", motion.design_section(self.data, {**recon, "values": []}))
+
+    def test_group_cap_keeps_section_under_24_lines(self):
+        first = [element(index=i, tag=f"x-{i}", opacity=1) for i in range(13)]
+        last = [element(index=i, tag=f"x-{i}", opacity=0.5) for i in range(13)]
+        section = motion.design_section(
+            data([step(0, 0, elements=first), step(1, 200, elements=last)]), None
+        )
+        blocks = re.findall(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
+        self.assertEqual(len(blocks[0][1].splitlines()), 12)
+        self.assertIn("Row groups not shown here: 1. See MOTION.md.", section)
+        self.assertLessEqual(len(section.splitlines()), 24)
+
     def test_a_hostile_sticky_top_is_dropped_before_the_table(self):
         def raw_nav(top, y=0.0):
             nav = {
