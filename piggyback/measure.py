@@ -38,9 +38,9 @@ SCROLL_TOTAL_S = 240  # a scroll run: six wheel steps with samples
 WORKER_GRACE_S = 5  # after SIGTERM, a worker still running gets this long before its tree is killed
 REA_SLACK_S = 5  # the REA worker's start-up and teardown, on top of REA_STAGE_S
 # ponytail: switch transitions get time to finish; longer ones remain counted.
-REDUCED_SETTLE_MS = 250
 # A page can replace setTimeout: never firing stalls page.evaluate until TOTAL_S;
 # firing early spoils only its own count.
+REDUCED_SETTLE_MS = 250
 SCROLL_NUM_LIMIT = (
     1_000_000  # page numbers are clamped to this: no real px, ms or opacity is larger
 )
