@@ -116,31 +116,43 @@ Each URL gets a folder under `measured/` with `fingerprint.json` and `screenshot
 
 ## Build kit
 
-`uvx --from "piggyback-design[measure]==0.2.1" piggyback kit` makes one folder from one reference page:
+`piggyback kit` makes one folder from one reference page, for an agent to build from:
 
 ```sh
 uvx --from "piggyback-design[measure]==0.2.1" piggyback kit https://example.com --out kit/ --request "a landing page for a boat studio"
 ```
 
-The folder holds the screenshot, six scroll frames (`scroll/frame-0.png` to `frame-5.png`), `scroll-samples.json`, `MOTION.md`, `BRIEF.md`, `DESIGN.md`, `BUILD-PROMPT.md` and a placeholder `CHECK.md`. `kit.json` is written last and lists a SHA-256 for every file except `CHECK.md`; its presence means the kit is complete. The output folder must be new or empty, and `--request` takes 1 to 500 characters. Piggyback builds the kit in a hidden `.kit-*` folder beside `--out` and renames it into place at the end, so a failed run leaves no partial kit.
+The folder holds the screenshot, six scroll frames (`scroll/frame-0.png` to `frame-5.png`), `scroll-samples.json` (measured scroll and motion values), `MOTION.md` (the same motion as one table: each value is `observed/runtime` or `not measured`, never guessed; fixed elements that held their place while scrolling, and sticky elements stuck at their top at a sampled scroll position, are listed first as pins), `BRIEF.md`, `DESIGN.md` (the measured tokens, then a short motion summary whose row IDs match `MOTION.md`), `BUILD-PROMPT.md` and `CHECK.md` (a placeholder until you run `kit check`). `kit.json` is written last and lists a SHA-256 for every file except `CHECK.md`, which `kit check` rewrites; its presence means the kit is complete. The folder must be new or empty, and `--request` takes 1 to 500 characters. The kit is built in a hidden `.kit-*` folder beside `--out` and renamed into place at the end, so a failed run leaves no partial kit. The folder is created owner-only (0700) and moved into place, so the published kit folder is owner-only too.
 
-`scroll-samples.json` records `coverage`: `done`, `partial` or `none`. Partial coverage means a wheel step timed out or settled away from its target, or the page stopped short of its bottom. `MOTION.md` reports observed runtime values or `not measured`; it does not guess.
+The browser worker of a kit run has a 240 s time limit. REA then runs in its own worker with 45 s: its 40 s stage plus 5 s of start-up. On Linux and macOS, a worker that runs out of time gets 5 s to clean up before it is killed. A plain measure has 90 s. The arrival screenshot can delay the +200 ms sample; `actual_ms` shows by how much; it is not an end-to-end deadline, because the build stages run after it.
 
-**Impeccable.** Kits name skill plugs and copy none. `kit check --workspace` runs the pinned Impeccable `detect --json` on a staged copy of your workspace, with the kit's `DESIGN.md` beside it.
+`scroll-samples.json` records `coverage`: `done`, `partial` or `none` (the page did not scroll). `partial` means a wheel step timed out or settled away from its target, or the page stopped short of its bottom (`scrollable_end_px`, read after the last step). `scroll_onset_ms` is the time until `scrollY` first changes after a wheel step. In `dense`, `actual_ms` is when Python requested the sample (Python's monotonic clock), not the browser's paint time.
 
-**Check a build (operator only).** `kit check` takes the build URL and workspace from you. The skill passes only a URL you typed and your own project folder:
+**Impeccable.** Kits name skill plugs and copy none. The tool is found through `PIGGYBACK_IMPECCABLE` or `PATH`, and its version is recorded in `kit.json`. A missing tool is a `missing` stage and the kit is still published. An unverified tool is skipped. `kit check --workspace` uses the verified pin.
+
+**Check a build (operator only).** After your agent has built from the kit, measure your build against the kit's frozen `fingerprint.json`:
 
 ```sh
 uvx --from "piggyback-design[measure]==0.2.1" piggyback kit check --kit kit/ --build http://localhost:8000/ --workspace my-site/ --allow-loopback
 ```
 
-Before measuring, it refuses the kit unless `fingerprint.json` and `DESIGN.md` still match the SHA-256 recorded in `kit.json`. Every kit and workspace file is read through one checked file descriptor. Links, special files and hard links are refused; a kit folder that is a link is refused. The workspace is copied and bounded before measurement. Links, hard links and unreadable workspace files are skipped and counted in `CHECK.md`. The workspace's `DESIGN.md` is ignored; the kit's frozen one is used.
+The skill passes only a URL you typed and your own project folder. Before measuring, `kit check` refuses the kit unless `fingerprint.json` and `DESIGN.md` still match the SHA-256 that `kit.json` recorded when the kit was made. Every kit file and workspace file is read through one checked file descriptor: a link, a special file (a FIFO would block) or a hard link is refused, and a kit folder that is a link is refused. The workspace is copied and bounded before the build is measured: 50 MB read in total, 5000 files and folders, 32 levels deep. Past a bound Impeccable is `skipped: workspace too large` and the gap check still runs. Links, hard links and unreadable files in the workspace are skipped and counted in CHECK.md. A workspace `DESIGN.md` is ignored: the kit's frozen one is used. With `--allow-loopback`, a local build can no longer reach a second local port (an API on `:8080`, for example) during measurement: the page may reach only its own address and port.
 
-`CHECK.md` puts Piggyback's Differences first. Each pin names the build element it matched; a changed match is "can't compare". A missing motion type in a capped list is "can't compare", never absent. The Impeccable section says how many of how many findings it lists. Borrow-conflict marks use the frozen reference capture. Reduced-motion findings name the animations still running, by element. There is no merged score. `CHECK.md` is written atomically, and each attempt is kept in history up to the correction cap.
+The check measures the build at the kit's viewport and lists the differences the same way the brief does. Each attempt lists what is fixed, what is still open and what is uncomparable (a reference item the build does not report, such as a navigation with no measured line-height). "No actionable gaps remain" needs both lists empty.
 
-**Craft and REA tools.** `kit` runs Craft Anything and REA only when each is installed and verified at its pin. Otherwise `kit.json` records the stage state and reason. Recon reads motion values from the page's own scripts. Each value has a receipt containing the capture hash and span, checked against the source text. Raw scripts are not published.
+Impeccable runs `impeccable detect --json` on the copy of your `--workspace`, with the kit's `DESIGN.md` beside it; its paths and text have absolute paths removed. Impeccable never receives a URL.
 
-, read from `DevToolsActivePort`). The port is trusted only if its browser path matches that browser. REA observes the page for 9 s while the page is wheeled through the six stops, then the browser closes and its profile is deleted. The capture browser never has a debugging port. One 40 s deadline starts before REA's browser launches and covers its launch, the DevTools check, navigation, version, target, waits and observation: each call gets the time left as its timeout (never 0), and an expired deadline is `stages.rea` with `state` `failed` and reason `timeout`. The kit is still published. `stages.rea.blocked` counts the requests REA's own pass refused; the fingerprint's `blocked_requests` lists only the capture's. A tool is found through `PIGGYBACK_CRAFT` or `PIGGYBACK_REA` (an absolute path to an existing executable) or else on `PATH`. A missing tool publishes the kit with that stage `missing`, and the CLI prints one line on stderr for each missing tool. A tool that exits nonzero, times out, prints too much or prints an unexpected shape makes its stage `failed`, and the kit is still published. Tools run with only `PATH` and `HOME` in their environment, with no stdin, a deadline and an output cap enforced while they write. Each stage's folder (`craft/`, `rea/`) is created new; a symbolic link or special file in it fails that stage and removes the folder, and one anywhere else refuses the kit. `kit.json` lists every file in the folder with its SHA-256; the schema number is still 1 because the new fields are additive. `rea-observation.json` records each script that ran (host, sanitized function names, counts and offset ranges). `truncated` is `true` when a cap cut entries (40 scripts, 40 functions each). `rea/sources/<n>.txt` keeps each script's text: 1 MiB per script and 8 MiB in total; a larger script is dropped with a reason. Source text is untrusted reference text: it is never executed or rendered, and the build prompt tells the agent to read it for values, not to copy it.
+`CHECK.md` puts Piggyback's Differences first. Each pin names the build element it matched. When the anchor moves, the line reads: `<label>: can't compare this round. The check matched a different build element than last time; the next check compares again.` A missing motion type in a capped list is "can't compare", never absent. The Impeccable section says how many of how many findings it lists. Borrow-conflict marks use the frozen reference capture. Reduced-motion findings name the animations still running, by element. There is no merged score.
+
+`CHECK.md` is the one file a check rewrites: it is written atomically, and the kit's `kit.json` digests leave it out. Each run appends an attempt. Earlier attempts keep one summary line; the newest has its full text. A new `--build` URL starts a new history, and after 3 attempts the check stops and says so. A `CHECK.md` it cannot read starts attempt 1 with a note. The frozen reference is never refreshed. A kit's files live in the folder the agent writes, so the digest check cannot stop an agent that rewrites `kit.json` and the reference together. This is a comparison of measurements, not a taste score.
+
+**Craft and REA tools.** `piggyback kit` runs each tool only when it is installed and verified at its pin. Craft Anything (`craft-anything-cli`) works from the captured frames. It compares each scroll stop's arrival frame (`scroll/frame-k-arrival.png`, taken right after the stop's +0 ms sample) with the frame after the dense samples (`scroll/frame-k.png`). All of Craft's calls run in one MCP stdio session per kit, because Craft keeps evidence in the process that wrote it. Craft records which stops change after arriving in a temporary `recon.cany` project. Piggyback publishes the pixel differences in `craft/HANDOFF.md`. This is a pixel comparison, not a motion oracle. Craft's journal records absolute paths, so the temporary project and its journal are discarded before the kit is published. A link or hard link in Craft's temporary tree fails the stage. If the check passes, Piggyback creates `craft/HANDOFF.md` new, mode 0600.
+
+REA (`rea`) runs after the scroll capture, in its own short-lived browser. That browser loads the page again with a debugging port on `127.0.0.1` (the OS picks the port, read from `DevToolsActivePort`). The port is trusted only if its browser path matches that browser. REA observes the page for 9 s while the page is wheeled through the six stops, then the browser closes and its profile is deleted. The capture browser never has a debugging port. One 40 s deadline starts before REA's browser launches and covers its launch, the DevTools check, navigation, version, target, waits and observation: each call gets the time left as its timeout (never 0), and an expired deadline is `stages.rea` with `state` `failed` and reason `timeout`. The kit is still published. `stages.rea.blocked` counts the requests REA's own pass refused; the fingerprint's `blocked_requests` lists only the capture's.
+
+A tool is found through `PIGGYBACK_CRAFT` or `PIGGYBACK_REA` (an absolute path to an existing executable) or else on `PATH`. A missing tool publishes the kit with that stage `missing`, and the CLI prints one line on stderr for each missing tool. An unverified tool is `skipped`, with the reason in `kit.json`. A tool that exits nonzero, times out, prints too much or prints an unexpected shape makes its stage `failed`, and the kit is still published. Tools run with only `PATH` and `HOME` in their environment, with a deadline and an output cap enforced while they write. REA and Craft's version check run with stdin closed; Craft's MCP session reads requests on stdin. The `craft/` folder is created new. An unsafe Craft tree or an unexpected `rea/` folder after a successful capture fails that stage and removes its folder. A symbolic link or special file elsewhere refuses the kit. The schema number is still 1 because the new fields are additive.
+
+`rea-observation.json` records each script that ran (host, sanitized function names, counts and offset ranges). `truncated` is `true` when a cap cut entries (40 scripts, 40 functions each). Recon reads motion values from the page's own scripts. Each value has a receipt containing the capture hash and span, checked against the source text. Recon treats the source as untrusted text; it never executes or renders it. Raw scripts are not published.
 
 ## Use with your agent
 
@@ -185,8 +197,11 @@ MCP is optional, read-only and set up by you. The skill does not need it. You ca
 
 Piggyback measures. A design skill judges. Piggyback does not score taste; it gives a skill the numbers to check against.
 
-- [Impeccable](https://github.com/pbakaus/impeccable) is pinned at `impeccable@4.11.1` (Apache-2.0, with a NOTICE file).
-- [Hallmark](https://github.com/Nutlope/hallmark) (MIT) and [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) are skill plugs your agent uses from its own install. Piggyback names them and copies none.
+- [Impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0) checks a project against its `DESIGN.md`. Piggyback pins `impeccable@4.11.1`; the package includes a NOTICE file.
+- [Hallmark](https://github.com/Nutlope/hallmark) (MIT) is a design skill for agents, with numbered checks.
+- [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) is a design skill for agents.
+
+Hallmark and taste-skill are skill plugs your agent uses from its own install. Piggyback names them and copies none.
 
 Export the measured values as a `DESIGN.md` for Impeccable, then scan your project:
 
@@ -207,7 +222,12 @@ Use the brief together with a screenshot of the reference, not instead of one. T
 
 ## Works with REA and Craft Anything
 
-REA and Craft Anything are tool plugs Piggyback runs during `kit`, when installed and verified at their pins. REA 6.10.1 is MIT; Craft Anything 0.6.1 is MIT or Apache-2.0. Install commands from `doctor`:
+Piggyback measures how a page looks. Two open-source tools cover what it can't see, such as scroll effects and how motion is built:
+
+- [REA](https://github.com/morluto/rea) (MIT) reads how a page's motion and interactions are made: scroll effects, timelines, easing and durations.
+- [Craft Anything](https://github.com/storytold/craft-anything) (MIT or Apache-2.0) keeps an investigation record, so every value you build from has its evidence.
+
+REA and Craft Anything are tool plugs Piggyback runs during `kit`, when installed and verified at their pins. Install commands from `doctor`:
 
 ```sh
 npm install --global --ignore-scripts rea-agents@6.10.1
@@ -215,7 +235,7 @@ npm install --global --ignore-scripts rea-agents@6.10.1
 
 Craft Anything uses the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1).
 
-To use them directly, pin each MCP server:
+Add all three to the same MCP config as in [Use with your agent](#use-with-your-agent). Craft Anything's command is its installed `craft-anything-cli`:
 
 ```json
 {
@@ -238,23 +258,6 @@ Then:
 4. **Build fresh**, then run Piggyback's `kit check` against the reference.
 
 Study how a page works, then write your own code and assets. The tools' licences cover the tools, not the sites you study: don't copy a site's code, images or text. This combination is not part of Piggyback's benchmarks.
-
-## Principles
-
-- **No taste score.** Piggyback reports measurements and differences. You decide what is good.
-- **Local-first.** It runs on your machine and opens a local page.
-- **Screenshots stay on your machine.** A brief carries links, measured values, your notes and the capture receipt (final URL, OS and kernel release, browser version).
-- **No AI key.** Piggyback holds none. Your own agent does the judging.
-
-## Develop
-
-Run `scripts/check.sh` for the gates. To run them before every push, enable the hook once: `git config core.hooksPath .githooks`.
-
-This release makes the first claim: one line installs the skill, and an agent that loads skills, can run shell commands and has the listed prerequisites can make a kit. After the independent check passes, Piggyback may claim it is as good as or better than running the full tool stack by hand, if the results support that. After the §5 check passes, it may claim to catch broken borrowed layout. Neither later claim is earned yet.
-
-Before release, kits made automatically were compared with hand-made kits: six builds from three reference pages, judged blind by an AI from another vendor with each pair shown in both orders. The bar was no overall losses. The first run lost one, because MOTION.md missed sticky and fixed parts; after that fix the second run had 4 kit wins, 2 ties and 0 losses overall (motion 4/2/0, look 3/1/2). It reused the same three pages, so it is a re-test, not an independent one. The 0.1.0 pin-accuracy check is in [bench/c1/RESULTS.md](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c1/RESULTS.md). Expect rough edges, and report them in the issues.
-
-C1: both runs passed accuracy but failed the anchor-count bar ([results](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c1/RESULTS.md)). C3: [Gate verdict: FAILED](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c3/RESULTS.md#gate-verdict-failed); the Piggyback brief and screenshot both took 5 correction turns, and the gate requires the Piggyback total to be strictly lower.
 
 ## Principles
 
