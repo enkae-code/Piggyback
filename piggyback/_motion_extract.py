@@ -22,6 +22,29 @@ _EASE.update(
     for a in "power1 power2 power3 power4 sine expo circ back bounce elastic".split()
     for b in ("in", "out", "inOut")
 )
+_FAMILIES = (
+    "Linear Power0 Power1 Power2 Power3 Power4 Quad Cubic Quart Quint Strong "
+    "Sine Expo Circ Back Bounce Elastic"
+).split()
+_REGISTERED_EASE = {
+    name
+    for family in _FAMILIES
+    for name in (
+        family.lower(),
+        *(f"{family.lower()}.{suffix}" for suffix in ("in", "out", "inOut")),
+        *(f"{family}.ease{direction}" for direction in ("In", "Out", "InOut")),
+    )
+}
+_BACK_CONFIG = {
+    f"{family}{suffix}"
+    for family in ("back", "Back")
+    for suffix in ("", ".in", ".out", ".inOut", ".easeIn", ".easeOut", ".easeInOut")
+}
+_ELASTIC_CONFIG = {
+    f"{family}{suffix}"
+    for family in ("elastic", "Elastic")
+    for suffix in ("", ".in", ".out", ".inOut", ".easeIn", ".easeOut", ".easeInOut")
+}
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
@@ -60,9 +83,42 @@ def valid_target(target):
     return type(target) is str and bool(_SELECTOR.fullmatch(target))
 
 
+def _valid_ease_config(value):
+    # GSAP ease docs: https://gsap.com/docs/v3/Eases/ lists these configs.
+    config = re.fullmatch(r"([a-zA-Z.]+)\(\s*([^()]*)\s*\)", value)
+    if not config:
+        return False
+    name, args = config.groups()
+    if name == "steps":
+        parts = [args]
+    elif name in _BACK_CONFIG:
+        parts = args.split(",")
+        if len(parts) != 1:
+            return False
+    elif name in _ELASTIC_CONFIG:
+        parts = args.split(",")
+        if len(parts) not in (1, 2):
+            return False
+    else:
+        return False
+    if not all(re.fullmatch(rf"\s*{_NUM}\s*", part) for part in parts):
+        return False
+    try:
+        numbers = [float(part) for part in parts]
+    except ValueError:
+        return False
+    return all(math.isfinite(number) for number in numbers) and (
+        name != "steps" or 1 <= numbers[0] <= 9999 and numbers[0].is_integer()
+    )
+
+
 def _valid_ease(value, unit):
     if unit == "name":
-        return type(value) is str and value in _EASE
+        return (
+            type(value) is str
+            and len(value) <= 64
+            and (value in _EASE or value in _REGISTERED_EASE or _valid_ease_config(value))
+        )
     return unit == "bezier" and type(value) is list and len(value) == 4 and all(map(_finite, value))
 
 

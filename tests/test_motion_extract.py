@@ -78,6 +78,64 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual(motion.extract(f't.style.transition="{shorthand}";'), ([], 1))
         self.assertEqual(motion.extract('const transition="private data 1s";'), ([], 0))
 
+    def test_gsap_registered_and_config_eases_keep_exact_spans(self):
+        families = (
+            "Linear Power0 Power1 Power2 Power3 Power4 Quad Cubic Quart Quint "
+            "Strong Sine Expo Circ Back Bounce Elastic"
+        ).split()
+        forms = [
+            f"{family.lower()}{suffix}"
+            for family in families
+            for suffix in ("", ".in", ".out", ".inOut")
+        ] + [
+            f"{family}.ease{direction}"
+            for family in families
+            for direction in ("In", "Out", "InOut")
+        ]
+        forms += [
+            f"{family}{suffix}({args})"
+            for family, suffixes in (
+                ("back", ("", ".in", ".out", ".inOut")),
+                ("Back", (".easeIn", ".easeOut", ".easeInOut")),
+            )
+            for suffix in suffixes
+            for args in ("1.4",)
+        ]
+        forms += [
+            f"{family}{suffix}({args})"
+            for family, suffixes in (
+                ("elastic", ("", ".in", ".out", ".inOut")),
+                ("Elastic", (".easeIn", ".easeOut", ".easeInOut")),
+            )
+            for suffix in suffixes
+            for args in ("1", "1, 0.75")
+        ]
+        forms += ["steps(12)"]
+        source = "".join(f'gsap.to(t,{{ease:"{form}"}});' for form in forms)
+        rows, missed = motion.extract(source)
+        self.assertEqual(missed, 0)
+        self.assertEqual([row[2] for row in rows], forms)
+        self.assertEqual([source[a:b] for *_, a, b in rows], [f'"{form}"' for form in forms])
+
+    def test_unregistered_and_malformed_eases_are_rejected(self):
+        for value in (
+            "Power4.inOut",
+            "Power4",
+            "Linear.easeNone",
+            "wobble.out",
+            "back.out(1.7",
+            "back.out()",
+            "back.out(1.7, 2)",
+            "elastic.out(1, 0.3, 2)",
+            "back.out(1e999)",
+            "steps(0)",
+            "bounce.out(2)",
+            "M0,0 C0.2,0 0.3,1 1,1",
+            "x" * 65,
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(motion.extract(f'e.to(t,{{ease:"{value}"}})'), ([], 1))
+
     def test_timeline_defaults_and_offsets(self):
         source = """gsap.timeline({defaults:{duration:.5,ease:"linear"}, scrollTrigger:{
           trigger:"#pin", start:100, end:"+=500"}});"""
