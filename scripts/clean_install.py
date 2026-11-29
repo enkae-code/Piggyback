@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Exercise the installed Piggyback skill from a fresh HOME."""
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+
+def pinned_spec(skill_text, version):
+    found = re.findall(
+        r'uvx\s+--from\s+"(piggyback-design\[measure\]==[^"\s]+)"\s+piggyback\b', skill_text
+    )
+    if not found or len(set(found)) != 1 or found[0] != f"piggyback-design[measure]=={version}":
+        raise ValueError("skill does not have one consistent pinned engine spec")
+    return found[0]
+
+
+def browser_install_argv(doctor_output, spec):
+    lines = [
+        line.partition("Install the browser with: ")[2]
+        for line in doctor_output.splitlines()
+        if "Install the browser with: " in line
+    ]
+    expected = ["uvx", "--from", spec, "playwright", "install", "chromium"]
+    if len(lines) != 1:
+        raise ValueError("expected one browser install command")
+    try:
+        argv = shlex.split(lines[0])
+    except ValueError:
+        raise ValueError("invalid browser install command") from None
+    if argv != expected:
+        raise ValueError("unexpected browser install command")
+    return argv
+
+
+def npm_pins(tools_source):
+    return set(
+        re.findall(
+            r'"install"\s*:\s*"npm install --global --ignore-scripts ([^"\s]+)"', tools_source
+        )
+    )
+
+
+def plug_install_argv(line, pins):
+    marker = "install with: "
+    if marker not in line:
+        raise ValueError("no npm install command")
+    try:
+        argv = shlex.split(line.split(marker, 1)[1])
+    except ValueError:
+        raise ValueError("invalid npm install command") from None
+    if (
+        len(argv) != 5
+        or argv[:4] != ["npm", "install", "--global", "--ignore-scripts"]
+        or argv[4] not in pins
+    ):
+        raise ValueError("unexpected npm install command")
+    return argv
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repo", required=True, type=Path)
+    parser.add_argument("--wheel-dir", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--plugs", action="store_true")
+    args = parser.parse_args()
+    repo, wheel_dir, out = (p.resolve() for p in (args.repo, args.wheel_dir, args.out))
+    wheels = (
+        list(wheel_dir.glob("piggyback_design-*-py3-none-any.whl")) if wheel_dir.is_dir() else []
+    )
+    if len(wheels) != 1 or out.exists():
+        parser.error("wheel-dir must contain exactly one matching wheel and out must not exist")
+    match = re.fullmatch(r"piggyback_design-(.+)-py3-none-any\.whl", wheels[0].name)
+    if not match:
+        parser.error("invalid wheel filename")
+    version = match.group(1)
+    out.mkdir(parents=True)
+    root = Path(tempfile.mkdtemp(prefix="pb-clean-"))
+    for name in ("home", "tmp", "project", "site"):
+        (root / name).mkdir()
+    home = root / "home"
+    prefix = home / ".npm-global"
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR")
+        if key in os.environ and (key == "PATH" or os.name == "nt")
+    }
+    env.update(
+        HOME=str(home),
+        TMPDIR=str(root / "tmp"),
+        TEMP=str(root / "tmp"),
+        TMP=str(root / "tmp"),
+        UV_FIND_LINKS=str(wheel_dir),
+        npm_config_prefix=str(prefix),
+        npm_config_update_notifier="false",
+        DISABLE_TELEMETRY="1",
+    )
+    if os.name == "nt":
+        env.update(
+            USERPROFILE=str(home),
+            APPDATA=str(home / "AppData/Roaming"),
+            LOCALAPPDATA=str(home / "AppData/Local"),
+        )
+        npm_bin = prefix
+    else:
+        env["LANG"] = "C.UTF-8"
+        npm_bin = prefix / "bin"
+    env["PATH"] = str(npm_bin) + os.pathsep + env.get("PATH", "")
+    for path in (prefix, home / "AppData/Roaming", home / "AppData/Local"):
+        if path != prefix and os.name != "nt":
+            continue
+        path.mkdir(parents=True, exist_ok=True)
+
+    records, failures = [], []
+
+    def step(name, argv=None, *, cwd=None, timeout=300, input_text=None, acceptable=(0,)):
+        started = time.monotonic()
+        record = {"name": name, "argv": argv, "exit_code": None, "seconds": 0.0, "output": ""}
+        try:
+            if argv is not None:
+                result = subprocess.run(
+                    argv,
+                    cwd=cwd,
+                    env=env,
+                    input=input_text,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=timeout,
+                    check=False,
+                )
+                record.update(exit_code=result.returncode, output=result.stdout)
+                if result.returncode not in acceptable:
+                    failures.append(name)
+            else:
+                record.update(exit_code=0, output=input_text or "")
+                if input_text is None:
+                    failures.append(name)
+        except subprocess.TimeoutExpired as exc:
+            record.update(
+                output=(
+                    (exc.stdout or b"").decode("utf-8", "replace")
+                    if isinstance(exc.stdout, bytes)
+                    else (exc.stdout or "")
+                )
+                + "\ntimed out",
+                exit_code=None,
+            )
+            failures.append(name)
+        except (OSError, TypeError) as exc:
+            record.update(output=f"failed to start: {exc}", exit_code=None)
+            failures.append(name)
+        record["seconds"] = round(time.monotonic() - started, 3)
+        record["state"] = "failed" if name in failures else "passed"
+        records.append(record)
+        (out / f"{len(records):02d}-{name}.log").write_text(
+            json.dumps(record["argv"])
+            + "\n"
+            + str(record["exit_code"])
+            + "\n"
+            + str(record["seconds"])
+            + "\n"
+            + record["output"],
+            encoding="utf-8",
+        )
+        return record["output"]
+
+    spans = {}
+    t = time.monotonic()
+    npx = shutil.which("npx", path=env["PATH"])
+    step(
+        "skills-add",
+        [
+            npx,
+            "--yes",
+            "skills@1.9.0",
+            "add",
+            str(repo),
+            "--skill",
+            "piggyback",
+            "-a",
+            "claude-code",
+            "-y",
+        ]
+        if npx
+        else None,
+        cwd=root / "project",
+        timeout=900,
+    )
+    installed = root / "project/.claude/skills/piggyback/SKILL.md"
+    try:
+        if installed.read_bytes() != (repo / "skills/piggyback/SKILL.md").read_bytes():
+            raise ValueError("installed skill differs")
+        spec = pinned_spec(installed.read_text(encoding="utf-8"), version)
+        step("spec", input_text=spec)
+    except (OSError, ValueError) as exc:
+        spec = None
+        step("spec", input_text=str(exc), acceptable=())
+        failures.append("spec")
+    doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
+    cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
+    browser_present = "browser: starts with sandbox" in cold
+    findings = [] if browser_present else ["doctor-cold: browser missing"]
+    if browser_present:
+        step("browser-install", input_text="browser already present")
+    else:
+        try:
+            argv = browser_install_argv(cold, spec)
+        except ValueError as exc:
+            step("browser-install", input_text=f"not run: {exc}", acceptable=())
+        else:
+            step("browser-install", argv, timeout=900)
+    pins = npm_pins((repo / "piggyback/tools.py").read_text(encoding="utf-8"))
+    if args.plugs:
+        for line in cold.splitlines():
+            if "missing (optional stage); install with:" not in line:
+                continue
+            if "craft-anything-cli" in line:
+                step(
+                    "plug-craft-anything-cli",
+                    input_text=(
+                        "not installed by the gate: doctor prints a release link, not a command"
+                    ),
+                )
+                continue
+            try:
+                argv = plug_install_argv(line, pins)
+            except ValueError as exc:
+                step("plug-invalid", input_text=str(exc), acceptable=())
+            else:
+                step("plug-" + argv[-1].split("@")[0], argv, timeout=900)
+    after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
+    if "browser: starts with sandbox" not in after:
+        failures.append("doctor-after-browser")
+    spans["setup"] = round(time.monotonic() - t, 3)
+
+    shutil.copyfile(repo / "tests/fixtures/kit-motion.html", root / "site/index.html")
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(root / "site"))
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    node = shutil.which("node", path=env["PATH"])
+    uv = shutil.which("uv", path=env["PATH"])
+    versions = {}
+    for name, executable in (("node", node), ("uv", uv)):
+        if executable:
+            result = subprocess.run(
+                [executable, "--version"],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            versions[name] = result.stdout.strip()
+        else:
+            versions[name] = "missing"
+    t = time.monotonic()
+    for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
+        if label == "warm":
+            spans["cold"] = round(time.monotonic() - t, 3)
+            t = time.monotonic()
+        kit = root / folder
+        cmd = (
+            [
+                "uvx",
+                "--from",
+                spec,
+                "piggyback",
+                "kit",
+                url,
+                "--allow-loopback",
+                "--out",
+                str(kit),
+                "--request",
+                "Build this page",
+            ]
+            if spec
+            else None
+        )
+        step(f"kit-{label}", cmd, timeout=600) if cmd else None
+        try:
+            data = json.loads((kit / "kit.json").read_text(encoding="utf-8"))
+            if data.get("piggyback") != version:
+                raise ValueError("kit version mismatch")
+            records[-1]["stage_state"] = "done"
+        except (OSError, ValueError, json.JSONDecodeError):
+            failures.append(f"kit-{label}-validation")
+            if records and records[-1]["name"] == f"kit-{label}":
+                records[-1]["stage_state"] = "failed"
+        check_cmd = (
+            [
+                "uvx",
+                "--from",
+                spec,
+                "piggyback",
+                "kit",
+                "check",
+                "--kit",
+                str(kit),
+                "--build",
+                url,
+                "--allow-loopback",
+                "--workspace",
+                str(root / "site"),
+            ]
+            if spec
+            else None
+        )
+        step(f"check-{label}", check_cmd, timeout=600) if check_cmd else None
+        if not (kit / "CHECK.md").is_file():
+            failures.append(f"check-{label}-validation")
+    spans["warm"] = round(time.monotonic() - t, 3)
+    server.shutdown()
+    server.server_close()
+    sizes = {}
+    for item in home.iterdir():
+        sizes[item.name] = (
+            sum(path.stat().st_size for path in item.rglob("*") if path.is_file())
+            if item.is_dir()
+            else item.stat().st_size
+        )
+    summary = {
+        "version": version,
+        "environment_keys": sorted(env),
+        "environment_values": env,
+        "findings": findings,
+        "node": versions["node"],
+        "uv": versions["uv"],
+        "platform": platform.platform(),
+        "home_sizes_bytes": {
+            "label": "on disk after the cold pass, not network bytes",
+            "entries": sizes,
+            "total": sum(sizes.values()),
+        },
+        "spans_seconds": spans,
+        "steps": records,
+        "failures": sorted(set(failures)),
+    }
+    for _key, source, name in (
+        ("kit-1/CHECK.md", root / "kit-1/CHECK.md", "CHECK.md"),
+        ("kit-1/kit.json", root / "kit-1/kit.json", "kit.json"),
+    ):
+        if source.is_file():
+            shutil.copyfile(source, out / name)
+    (out / "clean-install.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    rows = []
+    for record in records:
+        output = record["output"].strip().replace("|", "&#124;").replace("\n", "<br>")
+        rows.append(
+            f"| {record['name']} | {record['exit_code']} | {record['seconds']} | {output} |"
+        )
+    (out / "clean-install.md").write_text(
+        "# Clean install\n\nHosted runner images are not bare machines. Sizes are on disk after "
+        "the cold pass, not network bytes.\n\n| Step | Exit | Seconds | Output / state |\n"
+        "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+    shutil.rmtree(root, ignore_errors=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
