@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>reduced motion settle</title>
+<style>
+  .instant { transition: opacity 1s; opacity: 1; width: 100px; height: 40px; background: #345; }
+  .spin { width: 40px; height: 40px; background: #a53; animation: spin 2s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .instant { transition-duration: 0.01ms; opacity: 0.5; }
+  }
+</style>
+</head>
+<body>
+<h1>Fixture heading</h1>
+<div class="instant">instant</div>
+<div class="spin"></div>
+</body>
+</html>

@@ -109,6 +109,14 @@ class MeasureIntegration(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_reduced_motion_counts_after_the_switch_settles(self):
+        result = measure(f"{self.base}/reduced-motion-settle.html", allow_loopback=True)
+        reduced = result["reduced_motion"]
+        self.assertEqual(reduced["still_running"], 1)
+        self.assertEqual(len(reduced["groups"]), 1)
+        self.assertEqual(reduced["groups"][0]["kind"], "animation")
+        self.assertEqual(reduced["groups"][0]["name"], "spin")
+
     def test_motion_types_counts_distinct_signatures_beyond_the_cap(self):
         result = measure(f"{self.base}/motion-25-types.html", allow_loopback=True)
         self.assertEqual(result["motion_types"], 25)
