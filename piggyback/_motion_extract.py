@@ -11,8 +11,6 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
-_EDGE = {"top", "center", "bottom"}
-_POSITION = {f"{a} {b}" for a in _EDGE for b in _EDGE}
 _EASE = set(
     "none linear ease ease-in ease-out ease-in-out easeIn easeOut easeInOut "
     "circIn circOut circInOut backIn backOut backInOut anticipate".split()
@@ -83,31 +81,35 @@ def valid_target(target):
     return type(target) is str and bool(_SELECTOR.fullmatch(target))
 
 
+def _ease_config_parts(name, args):
+    if name == "steps":
+        return [args]
+    if name not in _BACK_CONFIG | _ELASTIC_CONFIG:
+        return None
+    parts = args.split(",")
+    limit = 2 if name in _ELASTIC_CONFIG else 1
+    return parts if 1 <= len(parts) <= limit else None
+
+
+def _ease_config_numbers(name, args):
+    parts = _ease_config_parts(name, args)
+    if not parts or not all(re.fullmatch(rf"\s*{_NUM}\s*", part) for part in parts):
+        return None
+    try:
+        numbers = [float(part) for part in parts]
+    except ValueError:
+        return None
+    return numbers if all(math.isfinite(number) for number in numbers) else None
+
+
 def _valid_ease_config(value):
     # GSAP ease docs: https://gsap.com/docs/v3/Eases/ lists these configs.
     config = re.fullmatch(r"([a-zA-Z.]+)\(\s*([^()]*)\s*\)", value)
     if not config:
         return False
     name, args = config.groups()
-    if name == "steps":
-        parts = [args]
-    elif name in _BACK_CONFIG:
-        parts = args.split(",")
-        if len(parts) != 1:
-            return False
-    elif name in _ELASTIC_CONFIG:
-        parts = args.split(",")
-        if len(parts) not in (1, 2):
-            return False
-    else:
-        return False
-    if not all(re.fullmatch(rf"\s*{_NUM}\s*", part) for part in parts):
-        return False
-    try:
-        numbers = [float(part) for part in parts]
-    except ValueError:
-        return False
-    return all(math.isfinite(number) for number in numbers) and (
+    numbers = _ease_config_numbers(name, args)
+    return numbers is not None and (
         name != "steps" or 1 <= numbers[0] <= 9999 and numbers[0].is_integer()
     )
 
@@ -124,7 +126,14 @@ def _valid_ease(value, unit):
 
 def _valid_position(value, unit):
     if unit == "position":
-        return type(value) is str and value in _POSITION
+        if type(value) is not str or len(value) > 64:
+            return False
+        # ScrollTrigger position grammar: https://gsap.com/docs/v3/Plugins/ScrollTrigger/
+        side = rf"(?:top|center|bottom|left|right|{_NUM}(?:px|%)?)(?:[+-]={_NUM}(?:px|%)?)?"
+        match = re.fullmatch(rf"{side} {side}", value)
+        if not match:
+            return False
+        return all(math.isfinite(float(number)) for number in re.findall(_NUM, value))
     return unit in ("px", "relative-px") and _finite(value)
 
 
@@ -338,8 +347,10 @@ def _position(raw):
     if re.fullmatch(_NUM, raw):
         return float(raw), "px"
     quoted = _string(raw)
-    if quoted and re.fullmatch(r"[+-]=[0-9]+", quoted):
-        return float(quoted[0] + quoted[2:]), "relative-px"
+    if quoted and (match := re.fullmatch(rf"([+-])=({_NUM})(px)?", quoted)):
+        number = float(match[2]) * (1 if match[1] == "+" else -1)
+        if math.isfinite(number):
+            return number, "relative-px"
     return quoted, "position"
 
 

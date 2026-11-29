@@ -136,6 +136,52 @@ class MotionExtractTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(motion.extract(f'e.to(t,{{ease:"{value}"}})'), ([], 1))
 
+    def test_scrolltrigger_position_grammar_and_offsets_keep_exact_spans(self):
+        values = [
+            ("start", "top 70%"),
+            ("start", "left 70%"),
+            ("start", "bottom 50%+=100px"),
+            ("start", "top bottom-=100px"),
+            ("end", "center 100px"),
+            ("end", "+=3000px"),
+        ]
+        source = "".join(
+            f'gsap.to(t,{{scrollTrigger:{{{prop}:"{value}"}}}});' for prop, value in values
+        )
+        rows, missed = motion.extract(source)
+        self.assertEqual(missed, 0)
+        self.assertEqual(
+            [(row[1], row[2], row[3]) for row in rows],
+            [
+                (
+                    prop,
+                    (3000.0 if value == "+=3000px" else value),
+                    ("relative-px" if value == "+=3000px" else "position"),
+                )
+                for prop, value in values
+            ],
+        )
+        self.assertEqual(
+            [source[a:b] for *_, a, b in rows],
+            [f'"{value}"' for _, value in values],
+        )
+
+    def test_scrolltrigger_positions_reject_malformed_or_oversized_values(self):
+        for value in (
+            "top secret",
+            "top  center",
+            "top",
+            "top center bottom",
+            "top 1e999%",
+            "clamp(top bottom)",
+            "top 70%+=",
+            "+=50%",
+            "x" * 65,
+        ):
+            with self.subTest(value=value):
+                source = f'gsap.to(t,{{scrollTrigger:{{start:"{value}"}}}});'
+                self.assertEqual(motion.extract(source), ([], 1))
+
     def test_timeline_defaults_and_offsets(self):
         source = """gsap.timeline({defaults:{duration:.5,ease:"linear"}, scrollTrigger:{
           trigger:"#pin", start:100, end:"+=500"}});"""
