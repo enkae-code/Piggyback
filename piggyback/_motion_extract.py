@@ -545,10 +545,10 @@ class _Scan:
             elif key == "defaults":
                 self.props(x, t, _GSAP)
 
-    def lenis_call(self, i, args, name):
+    def lenis_call(self, args, name):
         g = args[0][0]
         keys = {self.w[a] for a, b in self.fields(g) if a + 1 < b and self.w[a + 1] == ":"}
-        if keys & {"lerp", "duration"} and (name == "Lenis" or keys & _LENIS_ONLY):
+        if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.props(g, "unknown", {"lerp", "duration"})
 
     def call_method(self, i, name, args):
@@ -561,7 +561,7 @@ class _Scan:
         elif name == "animate" and len(args) == 3:
             self.props(args[2][0], self.target(*args[0]), _MOTION)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
-            self.lenis_call(i, args, name)
+            self.lenis_call(args, name)
 
     def call(self, i, name, group):
         args = list(self.fields(group))

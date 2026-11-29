@@ -333,6 +333,19 @@ class MotionExtractTests(unittest.TestCase):
             [r[:4] for r in motion.extract(named)[0]], [["unknown", "lerp", 0.1, "number"]]
         )
 
+    def test_named_lenis_counts_options_it_cannot_read(self):
+        for source in (
+            "new Lenis({...opts})",
+            "new Lenis({...opts,smoothWheel:!0})",
+            "new Lenis({lerp})",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], 1))
+
+        rows, missed = motion.extract("new Lenis({lerp:.1,smoothWheel:!0})")
+        self.assertEqual([row[:4] for row in rows], [["unknown", "lerp", 0.1, "number"]])
+        self.assertEqual(missed, 0)
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",
