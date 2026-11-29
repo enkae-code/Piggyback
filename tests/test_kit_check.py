@@ -421,9 +421,33 @@ class KitCheckTests(unittest.TestCase):
                     self.root,
                     reference,
                 )
-                self.assertEqual(
-                    "Borrow conflict" in output or "Possible borrow conflict" in output, marked
+                marks = sum(
+                    output.count(label)
+                    for label in ("Borrow conflict:", "Possible borrow conflict:")
                 )
+                self.assertEqual(marks, int(marked))
+
+    def test_repeated_reference_font_stacks_get_one_mark(self):
+        reference = {
+            "type": {
+                "families": [
+                    {"value": "Mona Sans, sans-serif", "share": 1},
+                    {"value": "Mona Sans, Arial", "share": 1},
+                ]
+            },
+            "palette": {},
+        }
+        output = kit._finding(
+            {
+                "name": "Overused font: Mona Sans",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "",
+            },
+            self.root,
+            reference,
+        )
+        self.assertEqual(output.count("Borrow conflict:"), 1)
 
     def test_large_warning_total_is_stored_within_history_bound(self):
         (self.fake.parent / "count").write_text("6", encoding="utf-8")

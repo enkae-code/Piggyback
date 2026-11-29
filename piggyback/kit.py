@@ -609,11 +609,13 @@ def _colour(value):
 def _reference_values(reference):
     families = fingerprints.get(reference, "type", "families")
     palette = fingerprints.get(reference, "palette")
-    fonts = [
-        family
-        for value, _ in fingerprints.pairs(families)
-        if (family := fingerprints.primary_font(value))
-    ]
+    fonts = []
+    seen_fonts = set()
+    for value, _ in fingerprints.pairs(families):
+        family = fingerprints.primary_font(value)
+        if family and family.casefold() not in seen_fonts:
+            fonts.append(family)
+            seen_fonts.add(family.casefold())
     colours = (
         [
             value
@@ -627,14 +629,14 @@ def _reference_values(reference):
 
 
 def _finding(item, stage, reference=None):
-    """One finding as a CHECK.md line; its file is shown relative to the staged site."""
+    """One finding's page-data block plus any borrow-conflict marks."""
     if not isinstance(item, dict):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
     where = _text(_relative(item.get("file"), stage), roots=roots)
     name = _text(item.get("name"), roots=roots)
     severity = _text(item.get("severity"), 20)
-    snippet = _text(item.get("snippet"), 6 * TEXT_MAX, roots=roots)
+    snippet = _text(item.get("snippet"), roots=roots)
     finding = f"{name} ({severity}) at {where}: {snippet}"
     text = " ".join(
         fingerprints.page_text(item.get(key), TEXT_MAX)
