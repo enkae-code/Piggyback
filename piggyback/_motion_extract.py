@@ -299,6 +299,16 @@ def _literal(p, raw):
     return None, None
 
 
+def span_value(prop, text):
+    if text.startswith(('"', "'")) and not text.endswith(text[0]):
+        return None, None
+    if m := _TIME_TOKEN.fullmatch(text):
+        return float(m[1]) / (1000 if m[2] == "ms" else 1), "s"
+    if prop == "ease" and not text.startswith(('"', "'", "[")):
+        return _css_ease(text)
+    return _literal(prop, text)
+
+
 _CSS_EASE = set("linear ease ease-in ease-out ease-in-out".split())
 _ANIM_FLAGS = {
     word: group

@@ -105,6 +105,65 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(result["unvalidated"], len(wrong) + 1)
         self.assertEqual(result["unmeasured_scripts"], len(replies) - 1)
 
+    def test_parent_drops_rows_whose_spans_do_not_hold_the_value(self):
+        cases = [
+            (
+                GOOD.decode(),
+                [
+                    ["unknown", "duration", 0.8, "s", 17, 19],
+                    ["unknown", "duration", 0.8, "s", 18, 20],
+                    ["unknown", "duration", 0.9, "s", 17, 19],
+                    ["unknown", "duration", 0.8, "s", 17, 20],
+                ],
+            ),
+            (
+                'e.to(t,{ease:"power2.out"})',
+                [
+                    ["unknown", "ease", "power2.out", "name", 13, 25],
+                    ["unknown", "ease", "power2.out", "name", 13, 24],
+                ],
+            ),
+            (
+                "🎈" + GOOD.decode(),
+                [
+                    ["unknown", "duration", 0.8, "s", 19, 21],
+                    ["unknown", "duration", 0.8, "s", 1, 3],
+                ],
+            ),
+            (
+                "e.to(t,{duration:" + ".8" + "0" * 1100 + "})",
+                [["unknown", "duration", 0.8, "s", 17, 1119]],
+            ),
+        ]
+        replies = []
+        for source, rows in cases:
+            data = source.encode()
+            replies.append([hashlib.sha256(data).hexdigest(), rows, 0])
+        with patch.object(recon, "_exchange", side_effect=replies):
+            result = recon.recover([source for source, _ in cases], CAPTURE)
+        self.assertEqual(len(result["values"]), 3)
+        self.assertEqual(result["unvalidated"], 6)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    def test_real_worker_rows_all_have_matching_spans(self):
+        source = (
+            '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
+            'e.to(t,{ease:[.4,0,.2,1],scrollTrigger:{start:"top center",end:"+=500",scrub:true}});'
+            "e.to(t,{scrollTrigger:{start:100}});"
+            'document.body.style.transition="1s ease 2s";'
+            'document.body.style.animation="1s cubic-bezier(0.4,0,0.2,1) both";'
+            "new Lenis({lerp:.1});"
+        )
+        result = recon.recover([source], CAPTURE)
+        rows, _ = recon.schema.extract(source)
+        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+        self.assertGreater(len(rows), 10)
+        self.assertEqual(
+            [(r["property"], r["value"], r["unit"], r["span"]) for r in result["values"]],
+            [(p, v, u, [a, b]) for _, p, v, u, a, b in rows],
+        )
+
     def test_total_input_refuses_whole_script_before_launch(self):
         with (
             patch.object(recon, "TOTAL_BYTES", 2 * len(GOOD) - 1),

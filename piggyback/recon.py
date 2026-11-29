@@ -21,6 +21,8 @@ TOTAL_BYTES = 4 * schema.MAX_SOURCE
 TOTAL_ROWS = 1024
 SCRIPT_SECONDS = 1.5
 TOTAL_SECONDS = 5.0
+# Worker values are capped at 512 code points (_Scan.css; _Scan.props uses 256).
+SPAN_MAX = 1024
 
 
 def _exchange(source, timeout):
@@ -53,13 +55,25 @@ def _exchange(source, timeout):
             timer.join()
 
 
-def _row(raw, length, capture, sha):
+def _span_matches(prop, value, unit, a, b, units):
+    if b - a > SPAN_MAX:
+        return False
+    try:
+        text = units[2 * a : 2 * b].decode("utf-16-le", errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return schema.span_value(prop, text) == (value, unit)
+
+
+def _row(raw, length, units, capture, sha):
     if not isinstance(raw, list) or len(raw) != 6:
         return None
     target, prop, v, unit, a, b = raw
     if not (schema.valid_target(target) and schema.valid_value(prop, v, unit)):
         return None
     if not (type(a) is int and type(b) is int and 0 <= a < b <= length):
+        return None
+    if not _span_matches(prop, v, unit, a, b, units):
         return None
     return dict(
         capture_id=capture,
@@ -83,8 +97,9 @@ def _validate(reply, data, capture):
         raise ValueError("bad count")
     if not (isinstance(items, list) and len(items) < schema.MAX_ROWS):
         raise ValueError("row limit")
-    length = len(data.decode("utf-8").encode("utf-16-le")) // 2
-    rows = [row for raw in items if (row := _row(raw, length, capture, sha)) is not None]
+    units = data.decode("utf-8").encode("utf-16-le")
+    length = len(units) // 2
+    rows = [row for raw in items if (row := _row(raw, length, units, capture, sha)) is not None]
     return rows, missed + len(items) - len(rows)
 
 
