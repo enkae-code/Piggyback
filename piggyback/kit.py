@@ -41,6 +41,7 @@ CAP = 3  # correction attempts per build; the attempt that reaches it ends the h
 CAP_REACHED = f"correction cap reached ({CAP} attempts): restart with a new build"
 UNSUMMARISED = "present (not summarised)"
 DETECT_MAX = 64  # findings listed per attempt
+WARNINGS_TOTAL_MAX = 100_000
 DETECT_S = 120
 TEXT_MAX = 120  # one finding's name, file or snippet, in CHECK.md
 WORKSPACE_MAX = 50 * 1024 * 1024  # bytes read from the workspace in total
@@ -584,28 +585,93 @@ def _relative(path, stage):
         return Path(path).name or "?"
 
 
-def _finding(item, stage):
+def _colour(value):
+    """A supported opaque CSS colour as lowercase #rrggbb, or None."""
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", value):
+        return "#" + "".join(char * 2 for char in value[1:].lower())
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value.lower()
+    match = re.fullmatch(
+        r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(1(?:\.0*)?))?\s*\)",
+        value,
+        re.I,
+    )
+    if not match:
+        return None
+    red, green, blue = map(int, match.group(1, 2, 3))
+    if max(red, green, blue) > 255:
+        return None
+    return f"#{red:02x}{green:02x}{blue:02x}"
+
+
+def _reference_values(reference):
+    families = fingerprints.get(reference, "type", "families")
+    palette = fingerprints.get(reference, "palette")
+    fonts = [
+        family
+        for value, _ in fingerprints.pairs(families)
+        if (family := fingerprints.primary_font(value))
+    ]
+    colours = (
+        [
+            value
+            for key in ("text", "background")
+            for value, _ in fingerprints.pairs(palette.get(key, []))
+        ]
+        if isinstance(palette, dict)
+        else []
+    )
+    return fonts, {colour for value in colours if (colour := _colour(value))}
+
+
+def _finding(item, stage, reference=None):
     """One finding as a CHECK.md line; its file is shown relative to the staged site."""
     if not isinstance(item, dict):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
     where = _text(_relative(item.get("file"), stage), roots=roots)
-    name, severity = _text(item.get("name"), roots=roots), _text(item.get("severity"), 20)
-    return f"{name} ({severity}) at {where}: {_text(item.get('snippet'), roots=roots)}"
+    name = _text(item.get("name"), roots=roots)
+    severity = _text(item.get("severity"), 20)
+    snippet = _text(item.get("snippet"), 6 * TEXT_MAX, roots=roots)
+    finding = f"{name} ({severity}) at {where}: {snippet}"
+    text = " ".join(
+        fingerprints.page_text(item.get(key), TEXT_MAX)
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+    )
+    fonts, colours = _reference_values(reference or {})
+    marks = [
+        f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+        f"{fingerprints.page_data(family)}"
+        for family in fonts
+        if re.search(rf"(?<!\w){re.escape(family)}(?!\w)", text, re.I)
+    ]
+    seen_colours = set()
+    for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):
+        colour = _colour(value)
+        if colour in colours and colour not in seen_colours:
+            marks.append(
+                "Possible borrow conflict: the reference's frozen fingerprint.json "
+                f"uses this colour:\n{fingerprints.page_data(colour)}"
+            )
+            seen_colours.add(colour)
+    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 
-def _detect(stage, workspace, skipped):
+def _detect(stage, workspace, skipped, reference):
     """Impeccable's findings for the staged site, with the kit's DESIGN.md beside the copy."""
     if workspace is None:
-        return {"impeccable": "not run: no --workspace", "warnings": []}
+        return {"impeccable": "not run: no --workspace", "warnings": [], "warning_total": 0}
     if skipped:
-        return {"impeccable": skipped, "warnings": []}
+        return {"impeccable": skipped, "warnings": [], "warning_total": 0}
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is None:
-        return {"impeccable": "not run: impeccable not found", "warnings": []}
+        return {"impeccable": "not run: impeccable not found", "warnings": [], "warning_total": 0}
     identity, reason = tools.tool_identity("impeccable", binary)
     if identity is None:
-        return {"impeccable": f"skipped: unverified: {reason}", "warnings": []}
+        return {"impeccable": f"skipped: unverified: {reason}", "warnings": [], "warning_total": 0}
     try:
         raw = tools.run(
             [binary, "detect", "--json", str(stage)],
@@ -613,10 +679,14 @@ def _detect(stage, workspace, skipped):
             cap=tools.IMPECCABLE_OUT_MAX,
             ok=(0, 2),  # 2: primary findings; 1: a target could not be scanned
         )
-        items = tools.json_list(raw)[:DETECT_MAX]
+        all_items = tools.json_list(raw)
     except tools.ToolError as exc:
-        return {"impeccable": f"failed: {exc.reason}", "warnings": []}
-    return {"impeccable": "ran", "warnings": [_finding(item, stage) for item in items]}
+        return {"impeccable": f"failed: {exc.reason}", "warnings": [], "warning_total": 0}
+    return {
+        "impeccable": "ran",
+        "warnings": [_finding(item, stage, reference) for item in all_items[:DETECT_MAX]],
+        "warning_total": len(all_items),
+    }
 
 
 def _ids(value):
@@ -646,7 +716,7 @@ def _stored_attempt(item, number):
         return None
     if not all(_ids(item.get(key)) for key in IDS):
         return None
-    if type(warnings) is not int or not 0 <= warnings <= DETECT_MAX:
+    if type(warnings) is not int or not 0 <= warnings <= WARNINGS_TOTAL_MAX:
         return None
     return {
         "n": number,
@@ -721,6 +791,7 @@ def stop_line(attempt):
 
 
 def attempt_text(attempt):
+    total = attempt.get("warning_total", len(attempt["warnings"]))
     lines = [
         f"## Attempt {attempt['n']}",
         "",
@@ -729,8 +800,18 @@ def attempt_text(attempt):
         f"Uncomparable: {_names(attempt['uncomparable'])}",
         "",
         attempt["diffs"],
-        f"Impeccable: {attempt['impeccable']}",
-        *[fingerprints.page_data(line, 6 * TEXT_MAX) for line in attempt["warnings"]],
+        "## Impeccable detect",
+        "",
+        (
+            f"Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            f"{len(attempt['warnings'])} of {total} listed."
+            if attempt["impeccable"] == "ran" and len(attempt["warnings"]) < total
+            else f"Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            f"All {total} listed."
+            if attempt["impeccable"] == "ran"
+            else f"Impeccable: {attempt['impeccable']}"
+        ),
+        *attempt["warnings"],
         "",
     ]
     return "\n".join(lines) + "\n"
@@ -740,7 +821,9 @@ def _stored(attempt):
     """What a later check needs from an attempt: ids and counts, never page or tool text."""
     return {
         **{key: attempt[key] for key in ("n", *IDS)},
-        "warnings": len(attempt["warnings"]),
+        "warnings": min(
+            attempt.get("warning_total", len(attempt.get("warnings", []))), WARNINGS_TOTAL_MAX
+        ),
         "anchors": attempt.get("anchors", {}),
     }
 
@@ -838,7 +921,7 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
         current = {
             "n": len(earlier) + 1,
             **compare(ref, build, before, earlier[-1].get("anchors") if earlier else None),
-            **_detect(stage, workspace, skipped),
+            **_detect(stage, workspace, skipped, ref),
         }
     notes = " ".join(filter(None, [note, copy_notes]))
     text = _check_text(digest, earlier, current, notes, urlsplit(url).hostname or "")

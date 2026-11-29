@@ -78,7 +78,7 @@ def _anchor_rows(ref, build):
             continue
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
-            detail += "\nmatched in the build: " + fp.page_data(
+            detail += "\nmatched in the build:\n" + fp.page_data(
                 [f'{build_anchor.get("tag", "unknown tag")} "{build_anchor.get("text", "")}"']
             )
             boxes = (fp.box(ref_anchor.get("box")), fp.box(build_anchor.get("box")))
