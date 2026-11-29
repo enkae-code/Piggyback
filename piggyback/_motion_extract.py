@@ -40,16 +40,8 @@ _REGISTERED_EASE = {
         *(f"{family}.ease{direction}" for direction in ("In", "Out", "InOut")),
     )
 }
-_BACK_CONFIG = {
-    f"{family}{suffix}"
-    for family in ("back", "Back")
-    for suffix in ("", ".in", ".out", ".inOut", ".easeIn", ".easeOut", ".easeInOut")
-}
-_ELASTIC_CONFIG = {
-    f"{family}{suffix}"
-    for family in ("elastic", "Elastic")
-    for suffix in ("", ".in", ".out", ".inOut", ".easeIn", ".easeOut", ".easeInOut")
-}
+_BACK_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith("back")}
+_ELASTIC_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith("elastic")}
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")

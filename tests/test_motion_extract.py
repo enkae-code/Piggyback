@@ -117,6 +117,21 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([row[2] for row in rows], forms)
         self.assertEqual([source[a:b] for *_, a, b in rows], [f'"{form}"' for form in forms])
 
+    def test_config_eases_need_a_registered_name(self):
+        values = [
+            f"{family}{suffix}(1.4)"
+            for family, suffixes in (
+                ("Back", ("", ".in", ".out", ".inOut")),
+                ("back", (".easeIn", ".easeOut", ".easeInOut")),
+                ("Elastic", ("", ".in", ".out", ".inOut")),
+                ("elastic", (".easeIn", ".easeOut", ".easeInOut")),
+            )
+            for suffix in suffixes
+        ]
+        for value in values:
+            with self.subTest(value=value):
+                self.assertEqual(motion.extract(f'e.to(t,{{ease:"{value}"}})'), ([], 1))
+
     def test_unregistered_and_malformed_eases_are_rejected(self):
         for value in (
             "Power4.inOut",
