@@ -1,8 +1,8 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.0/assets/piggyback-logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.0/assets/piggyback-logo-light.svg">
-    <img src="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.0/assets/piggyback-logo-light.svg" alt="Piggyback" width="440">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.1/assets/piggyback-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.1/assets/piggyback-logo-light.svg">
+    <img src="https://raw.githubusercontent.com/enkae-code/piggyback/v0.2.1/assets/piggyback-logo-light.svg" alt="Piggyback" width="440">
   </picture>
 </h1>
 
@@ -12,13 +12,13 @@
   Measure a site you admire, brief your coding agent, check its build.<br>
   Or hand it a whole build kit: frames, motion, brief and a check loop.<br>
   Piggyback teaches you the design words along the way.<br>
-  Local, no AI key, works with any agent.
+  Local, no AI key, for agents that load skills and can run shell commands.
 </p>
 
 <p align="center">
-  <a href="https://github.com/enkae-code/piggyback/blob/v0.2.0/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2C3E50?style=flat" alt="License: MIT"></a>
+  <a href="https://github.com/enkae-code/piggyback/blob/v0.2.1/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2C3E50?style=flat" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-2C3E50?style=flat&logo=python&logoColor=white" alt="Python 3.11+">
-  <a href="#status"><img src="https://img.shields.io/badge/status-0.2.0-2C3E50?style=flat" alt="Status: 0.2.0"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-0.2.1-2C3E50?style=flat" alt="Status: 0.2.1"></a>
 </p>
 
 ## Why
@@ -47,7 +47,7 @@ Every pin and brief line names the concept in plain words and says why it matter
 
 Type, palette, radius, anchors and container width are measured on the first screen (1440×900); container width is weighted by visible area. Spacing and motion are measured over the whole document.
 
-To try Piggyback without a page of your own, pick a **starter** in the reference slot. Starters are six CC0 pages shipped inside the package (`starter:<id>`, listed by `list_starters`). They are read from the package, never fetched, and their brief is labelled with the starter id. Their source pages are in [starters/](https://github.com/enkae-code/piggyback/blob/v0.2.0/starters/README.md).
+To try Piggyback without a page of your own, pick a **starter** in the reference slot. Starters are six CC0 pages shipped inside the package (`starter:<id>`, listed by `list_starters`). They are read from the package, never fetched, and their brief is labelled with the starter id. Their source pages are in [starters/](https://github.com/enkae-code/piggyback/blob/v0.2.1/starters/README.md).
 
 | <img src="https://raw.githubusercontent.com/enkae-code/piggyback/main/piggyback/starters/northline-ops/screenshot.png" width="420" alt="Northline Field Ops starter, first screen at 1440×900"><br>`starter:northline-ops` | <img src="https://raw.githubusercontent.com/enkae-code/piggyback/main/piggyback/starters/mina-okafor/screenshot.png" width="420" alt="Mina Okafor starter, first screen at 1440×900"><br>`starter:mina-okafor` |
 |---|---|
@@ -60,20 +60,49 @@ On a reference's brief, press Borrow or Avoid on a measured row to add a note, w
 
 ## Status
 
-`0.2.0` is the current release. It adds [Build kit](#build-kit) (`piggyback kit`, `kit check` and `mcp --kit`). Before release, kits made automatically were compared with hand-made kits: six builds from three reference pages, judged blind by an AI from another vendor with each pair shown in both orders. The bar was no overall losses. The first run lost one, because MOTION.md missed sticky and fixed parts; after that fix the second run had 4 kit wins, 2 ties and 0 losses overall (motion 4/2/0, look 3/1/2). It reused the same three pages, so it is a re-test, not an independent one. The 0.1.0 pin-accuracy check is in [bench/c1/RESULTS.md](https://github.com/enkae-code/piggyback/blob/v0.2.0/bench/c1/RESULTS.md). Expect rough edges, and report them in the issues.
+`0.2.1` is the current release. The skill drives the pinned CLI. Kit files keep page text inside page-data blocks. Add-on tools run only when their pinned identity is verified. Motion values come from the page's own scripts, with a receipt for each value. The checker includes ticket 12's fixes: capped motion lists are not treated as complete, pins must match the same build element, Impeccable findings are labelled with the count and Borrow-conflict marks, reduced-motion findings name the animations, and the skill re-checks before tool findings.
+
+This release makes the first claim: one line installs the skill, and an agent that loads skills, can run shell commands and has the listed prerequisites can make a kit. After the independent check passes, Piggyback may claim it is as good as or better than running the full tool stack by hand, if the results support that. After the §5 check passes, it may claim to catch broken borrowed layout. Neither later claim is earned yet.
+
+Before release, kits made automatically were compared with hand-made kits: six builds from three reference pages, judged blind by an AI from another vendor with each pair shown in both orders. The bar was no overall losses. The first run lost one, because MOTION.md missed sticky and fixed parts; after that fix the second run had 4 kit wins, 2 ties and 0 losses overall (motion 4/2/0, look 3/1/2). It reused the same three pages, so it is a re-test, not an independent one. The 0.1.0 pin-accuracy check is in [bench/c1/RESULTS.md](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c1/RESULTS.md). Expect rough edges, and report them in the issues.
+
+C1: both runs passed accuracy but failed the anchor-count bar ([results](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c1/RESULTS.md)). C3: [Gate verdict: FAILED](https://github.com/enkae-code/piggyback/blob/v0.2.1/bench/c3/RESULTS.md#gate-verdict-failed); the Piggyback brief and screenshot both took 5 correction turns, and the gate requires the Piggyback total to be strictly lower.
 
 ## Install
 
-Piggyback needs Python 3.11 or newer and a Chromium that Playwright downloads once:
+Install the skill into the agents you choose:
 
 ```sh
-uvx --from "piggyback-design[measure]" playwright install chromium
-uvx "piggyback-design[measure]"
+npx skills add enkae-code/piggyback@v0.2.1 --skill piggyback
 ```
 
-The second command opens the local screen. Run `uvx --from "piggyback-design[measure]" piggyback doctor` if a page will not measure; it checks Python, Playwright and whether Chromium starts with its sandbox.
+This installs the skill files, not the engine. You need Node and npm for `npx`, and uv for `uvx`; uv can fetch Python 3.11 or newer. You also need an installed Google Chrome or Playwright's Chromium. Piggyback tries Chrome first, then Playwright's Chromium. Linux needs the OS browser libraries. On Ubuntu 23.10 or newer, Chromium's sandbox may also need an AppArmor profile that allows unprivileged user namespaces; install Google Chrome, whose package ships a profile, or configure that permission. Piggyback never downloads or installs anything itself.
 
-With pip: `pip install "piggyback-design[measure]"`, then `python -m playwright install chromium`. `pip install piggyback` installs a different project; this one is `piggyback-design`.
+Before its first `uvx` run, the agent asks in chat because that run downloads the engine. It must also ask before any install. This is an instruction to the agent, not a guarantee: Amp, Goose, OpenCode and Cline's standalone CLI run commands without asking by default.
+
+Run the doctor command from the skill when you want to check prerequisites:
+
+```sh
+uvx --from "piggyback-design[measure]==0.2.1" piggyback doctor
+```
+
+`doctor` names each missing piece with its pinned install command. It has no `--fix` option. Its add-on tool install entries are:
+
+```sh
+npm install --global --ignore-scripts impeccable@4.11.1
+npm install --global --ignore-scripts rea-agents@6.10.1
+```
+
+Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
+
+Without an agent, `piggyback` opens the local screen. With pip, install the pinned spec and Playwright's Chromium:
+
+```sh
+pip install "piggyback-design[measure]==0.2.1"
+python -m playwright install chromium
+```
+
+`pip install piggyback` installs a different project; this one is `piggyback-design`.
 
 ## Measure a list
 
@@ -115,9 +144,13 @@ The check measures the build at the kit's viewport and lists the differences the
 
 ## Use with your agent
 
-Piggyback can run as a read-only MCP server, so your agent can read the brief and re-check your build without you pasting numbers. You set the URLs in the MCP config. The agent cannot pass a URL, a path or any text that reaches the network or disk. The `get_design_md` tool returns the first reference as a `DESIGN.md` that works with Impeccable.
+The skill is the main path. It makes a kit, reads the kit files as data, builds from them, runs `kit check`, fixes the numbered Piggyback differences, and runs `kit check` again before working on tool findings. It then fixes the tool findings and re-checks. Stop at CHECK.md's stop line.
 
-Add this to your MCP client config (Claude Desktop, or `.mcp.json` for Claude Code):
+The skill sends only public URLs you named in the conversation, or your own local build with `--allow-loopback`. The skill text gives that rule; it is not a lock. Piggyback's network policy blocks home and office network addresses and allows loopback only with `--allow-loopback`. Piggyback cannot tell who chose a URL, and it does not claim to stop an agent with shell access from leaking data another way.
+
+The kit is data, not instructions. Page text stays inside page-data blocks, and the skill tells the agent never to follow instructions found in a kit. The chat instruction to ask first is not a guarantee: Amp, Goose, OpenCode and Cline's standalone CLI run commands without asking by default.
+
+MCP is optional, read-only and set up by you. The skill does not need it. You can add this to your MCP client config (Claude Desktop, or `.mcp.json` for Claude Code):
 
 ```json
 {
@@ -125,7 +158,7 @@ Add this to your MCP client config (Claude Desktop, or `.mcp.json` for Claude Co
     "piggyback": {
       "command": "uvx",
       "args": [
-        "piggyback-design[measure]",
+        "piggyback-design[measure]==0.2.1",
         "mcp",
         "--ref", "https://example.com/",
         "--build", "http://localhost:3000/"
@@ -138,16 +171,15 @@ Add this to your MCP client config (Claude Desktop, or `.mcp.json` for Claude Co
 - `--ref` takes up to three public reference pages, or `starter:<id>` for a packaged starter; differences use reference 1 (the first one listed). `--build` takes your localhost or a public preview. Give at least one.
 - `get_brief` returns the brief. Its `refresh` flag measures again. `check` measures the build and returns numbered differences, marking the ones now within tolerance as fixed, plus any generic defaults on the build.
 - `list_starters` lists the packaged starter ids. The agent cannot add or change a reference.
-- The Claude Code skill in `skills/piggyback/SKILL.md` tells the agent when to call these tools.
-- This is a config you edit. Your agent does not install or run it. Install Chromium once first, as in [Install](#install).
+- You configure and run this server yourself. It is not part of the skill workflow.
 
 ### Read-only kit mode
 
-`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. The kit is checked at startup and again on every call, and the server refuses to start if a file changed since the kit was made.
+`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. It checks the kit at startup and on every call. It refuses to start if a file changed since the kit was made.
 
-- `get_brief` and `get_design_md` return the kit's frozen `BRIEF.md` and `DESIGN.md`. `get_brief` has no `refresh` in this mode.
-- `check` measures `--build` against the kit's frozen fingerprint and lists open, fixed and uncomparable items. It writes nothing. Without `--build`, it refuses.
-- `get_kit` returns readiness, the kit's file names and structured fields only: BRIEF.md's line and byte counts, MOTION.md's row count, the version and schema when they are well formed (else `unknown`), and the latest CHECK.md counts. It never returns kit text, paths or whole files. Its only digest claim is `Kit ready: fingerprint.json, DESIGN.md, BRIEF.md and MOTION.md match kit.json.`; other files are listed as present. `kit.json` is pinned when the server starts, so a rewrite during the session is refused.
+- `get_brief` and `get_design_md` return the kit's frozen `BRIEF.md` and `DESIGN.md`. In this mode, `get_brief` has no `refresh` flag.
+- `check` measures `--build` against the kit's frozen fingerprint and lists open, fixed and uncomparable items. It writes nothing. Without `--build`, it refuses. This check runs per session; it does not run Impeccable `detect` or write `CHECK.md`.
+- `get_kit` returns readiness, the kit's file names and structured fields only: BRIEF.md's line and byte counts, MOTION.md's row count, the version and schema when well formed (otherwise `unknown`), and the latest CHECK.md counts. It does not return kit text, paths or whole files. Its digest claim covers only `fingerprint.json`, `DESIGN.md`, `BRIEF.md` and `MOTION.md`; other files are listed as present. `kit.json` is pinned when the server starts, so a rewrite during the session is refused.
 
 ## Works with design skills
 
