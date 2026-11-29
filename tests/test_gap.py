@@ -52,6 +52,56 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
         now = gap_mod.differing(gap_mod.gap(ref, heading(56, 58)))
         self.assertEqual(gap_mod.fixed(before, now, ref, heading(56, 58)), {"heading_type"})
 
+    def test_anchor_render_names_matched_element_inside_page_data(self):
+        ref = {"anchors": {"body": {"font_size": "16px", "text": "reference"}}}
+        build = {"anchors": {"body": {"font_size": "12px", "tag": "body", "text": "CANARY <b>"}}}
+        rendered = gap_mod.render(gap_mod.gap(ref, build))
+        self.assertIn("matched in the build:", rendered)
+        lines = rendered.splitlines()
+        start = next(i for i, line in enumerate(lines) if "```page-data" in line)
+        end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("```"))
+        self.assertIn('body "CANARY <b>"', "\n".join(lines[start + 1 : end]))
+        self.assertNotIn("CANARY", "\n".join(lines[:start] + lines[end + 1 :]))
+
+    def test_still_groups_render_as_separate_lines_in_one_page_data_block(self):
+        ref, build = (
+            still(0),
+            {
+                "reduced_motion": {
+                    "still_running": 2,
+                    "groups": [
+                        {
+                            "kind": "animation",
+                            "name": "one",
+                            "duration": 1,
+                            "iterations": 1,
+                            "count": 1,
+                            "target": "a",
+                        },
+                        {
+                            "kind": "transition",
+                            "name": "two",
+                            "duration": 2,
+                            "iterations": 1,
+                            "count": 1,
+                            "target": "b",
+                        },
+                    ],
+                }
+            },
+        )
+        rendered = gap_mod.render(gap_mod.gap(ref, build))
+        lines = rendered.splitlines()
+        start = next(i for i, line in enumerate(lines) if "```page-data" in line)
+        end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("```"))
+        self.assertEqual(
+            lines[start + 1 : end],
+            [
+                "animation: one, 1ms, 1 iterations — 1 elements at a",
+                "transition: two, 2ms, 1 iterations — 1 elements at b",
+            ],
+        )
+
 
 class CappedMotionTests(unittest.TestCase):
     def test_missing_signature_in_capped_legacy_list_is_unknown(self):

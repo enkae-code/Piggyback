@@ -17,6 +17,7 @@ ANCHORS = {
     "nav": ("Navigation", "nav_type"),
     "card": ("Repeated card", "card_type"),
 }
+CONCEPT_ANCHORS = frozenset(concept for _, concept in ANCHORS.values())
 PX_TOLERANCE = 1.0  # the plan's pin gate: a value within 1px is right
 SHARE_TOLERANCE = 0.02  # ... and a share within 2% is right
 TRACKING_TOLERANCE = 0.01  # em
@@ -77,6 +78,9 @@ def _anchor_rows(ref, build):
             continue
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
+            detail += "\nmatched in the build: " + fp.page_data(
+                [f'{build_anchor.get("tag", "unknown tag")} "{build_anchor.get("text", "")}"']
+            )
             boxes = (fp.box(ref_anchor.get("box")), fp.box(build_anchor.get("box")))
             rows.append((concept, detail, *boxes))
     return rows, absent
@@ -200,7 +204,7 @@ def _still_rows(ref, build):
     ref_still, build_still = _still(ref), _still(build)
     if ref_still is not None and build_still is not None and build_still > ref_still:
         groups = fp.get(build, "reduced_motion", "groups") or []
-        details = "\n".join(_still_group_text(group) for group in groups)
+        details = [_still_group_text(group) for group in groups]
         detail = (
             "fix the build: more animations still running with reduced motion requested — "
             f"build: {fp.fmt(build_still)}, reference: {fp.fmt(ref_still)} (whole document)"

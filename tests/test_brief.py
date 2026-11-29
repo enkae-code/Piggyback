@@ -446,7 +446,9 @@ class GapTests(unittest.TestCase):
         pins = gap_mod.gap(self.ref, self.build)
         self.assertEqual([pin.number for pin in pins], [1, 2, 3, 4, 5, None])
         self.assertEqual(
-            pins[0].detail, "Heading at heading anchor: 36/44 → 56/58, tracking 0.00em → -0.02em"
+            pins[0].detail,
+            "Heading at heading anchor: 36/44 → 56/58, tracking 0.00em → -0.02em\n"
+            'matched in the build: ```page-data\nh1 "Build faster"\n```',
         )
         self.assertEqual(pins[1].detail, "accent share at first screen: 19% → 2%")
         self.assertEqual(pins[2].detail, "Container width at main content column: 1280px → 1200px")

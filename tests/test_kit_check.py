@@ -164,7 +164,13 @@ class KitCheckTests(unittest.TestCase):
 
     def test_a_difference_that_closes_is_listed_as_fixed_and_the_stop_line_says_so(self):
         self.check()
-        with mock.patch("piggyback.kit.write_measure", side_effect=write_build("ref.json")):
+        reference_build = load("ref.json")
+        first_build_anchors = load("build.json")["anchors"]
+        for name, anchor in reference_build["anchors"].items():
+            if anchor is not None and first_build_anchors.get(name) is not None:
+                anchor["tag"] = first_build_anchors[name].get("tag")
+                anchor["text"] = first_build_anchors[name].get("text")
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(reference_build)):
             kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
         self.assertIn("Still open: none", text)

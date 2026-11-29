@@ -1514,6 +1514,51 @@ class BuildPromptTests(unittest.TestCase):
         self.assertNotIn("rea/sources", kit.build_prompt("a landing page"))
 
 
+class AnchorHistoryTests(unittest.TestCase):
+    def page(self, text, size):
+        return {"anchors": {"body": {"tag": "body", "font_size": f"{size}px", "text": text}}}
+
+    def test_changed_anchor_is_uncomparable_when_its_gap_closes(self):
+        before = kit.compare(self.page("reference", 16), self.page("old build", 12), set())
+        prior = kit._stored(
+            {
+                "n": 1,
+                "open": before["open"],
+                "fixed": [],
+                "uncomparable": [],
+                "warnings": [],
+                "anchors": {"body_type": "a" * 16},
+            }
+        )
+        now = kit.compare(
+            self.page("reference", 16), self.page("new build", 16), {"body_type"}, prior["anchors"]
+        )
+        self.assertEqual(now["fixed"], [])
+        self.assertEqual(now["uncomparable"], ["body_type"])
+        self.assertIn("can't compare this round", now["diffs"])
+
+    def test_same_element_and_old_record_can_close_a_gap(self):
+        ref = self.page("reference", 16)
+        current = self.page("same", 16)
+        digest = hashlib.sha256(b"body\0same").hexdigest()[:16]
+        self.assertEqual(
+            kit.compare(ref, current, {"body_type"}, {"body_type": digest})["fixed"], ["body_type"]
+        )
+        self.assertEqual(kit.compare(ref, current, {"body_type"})["fixed"], ["body_type"])
+
+    def test_attempt_anchor_digests_are_strictly_validated(self):
+        for anchors in ({"bad": "a" * 16}, {"body_type": "A" * 16}, {"body_type": "a" * 15}):
+            record = {
+                "n": 1,
+                "open": [],
+                "fixed": [],
+                "uncomparable": [],
+                "warnings": 0,
+                "anchors": anchors,
+            }
+            self.assertIsNone(kit._stored_attempt(record, 1))
+
+
 class KitUnsafeStageTests(KitCase):
     def run_kit(self, out_name, craft=None, write=None):
         out = self.root / out_name

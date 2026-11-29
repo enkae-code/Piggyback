@@ -627,16 +627,33 @@ def _ids(value):
     )
 
 
+def _anchor_digests_valid(anchors):
+    return isinstance(anchors, dict) and all(
+        key in gap_mod.CONCEPT_ANCHORS
+        and isinstance(value, str)
+        and re.fullmatch(r"[0-9a-f]{16}", value)
+        for key, value in anchors.items()
+    )
+
+
 def _stored_attempt(item, number):
     """One stored attempt rebuilt from its known fields, or None if any field is not well formed."""
     if not isinstance(item, dict) or type(item.get("n")) is not int or item["n"] != number:
         return None
     warnings = item.get("warnings")
+    anchors = item.get("anchors", {})
+    if not _anchor_digests_valid(anchors):
+        return None
     if not all(_ids(item.get(key)) for key in IDS):
         return None
     if type(warnings) is not int or not 0 <= warnings <= DETECT_MAX:
         return None
-    return {"n": number, **{key: item[key] for key in IDS}, "warnings": warnings}
+    return {
+        "n": number,
+        **{key: item[key] for key in IDS},
+        "warnings": warnings,
+        "anchors": anchors,
+    }
 
 
 def _attempts(raw):
@@ -721,7 +738,11 @@ def attempt_text(attempt):
 
 def _stored(attempt):
     """What a later check needs from an attempt: ids and counts, never page or tool text."""
-    return {**{key: attempt[key] for key in ("n", *IDS)}, "warnings": len(attempt["warnings"])}
+    return {
+        **{key: attempt[key] for key in ("n", *IDS)},
+        "warnings": len(attempt["warnings"]),
+        "anchors": attempt.get("anchors", {}),
+    }
 
 
 def _check_text(digest, earlier, current, note, host):
@@ -736,16 +757,49 @@ def _check_text(digest, earlier, current, note, host):
     return body + MARKER + json.dumps(state) + " -->\n"
 
 
-def compare(ref, build, before):
+def _anchor_digests(build):
+    return {
+        concept: hashlib.sha256(
+            f"{anchor.get('tag', '')}\0{anchor.get('text', '')}".encode("utf-8")
+        ).hexdigest()[:16]
+        for name, (_, concept) in gap_mod.ANCHORS.items()
+        if (anchor := fingerprints.anchor(build, name)) is not None
+    }
+
+
+def compare(ref, build, before, prior_anchors=None):
     """The gap check: differences open now, those fixed since before, and those not comparable.
     An open difference is actionable even when another metric of it is missing."""
     pins = gap_mod.gap(ref, build)
     now = gap_mod.differing(pins)
+    fixed = gap_mod.fixed(before, now, ref, build)
+    digests = _anchor_digests(build)
+    moved = {
+        concept
+        for concept in fixed
+        if concept in digests
+        and prior_anchors is not None
+        and concept in prior_anchors
+        and prior_anchors[concept] != digests[concept]
+    }
+    uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
+    uncomparable |= moved
+    fixed -= moved
+    diffs = gap_mod.render(pins)
+    if moved:
+        labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
+        diffs += "".join(
+            f"- {labels[concept]}: can't compare this round. "
+            "The check matched a different build element than last time; "
+            "the next check compares again.\n"
+            for concept in sorted(moved)
+        )
     return {
         "open": sorted(now),
-        "fixed": sorted(gap_mod.fixed(before, now, ref, build)),
-        "uncomparable": sorted(gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now),
-        "diffs": gap_mod.render(pins),
+        "fixed": sorted(fixed),
+        "uncomparable": sorted(uncomparable),
+        "diffs": diffs,
+        "anchors": digests,
     }
 
 
@@ -783,7 +837,7 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
         before = set(earlier[-1]["open"]) if earlier else set()
         current = {
             "n": len(earlier) + 1,
-            **compare(ref, build, before),
+            **compare(ref, build, before, earlier[-1].get("anchors") if earlier else None),
             **_detect(stage, workspace, skipped),
         }
     notes = " ".join(filter(None, [note, copy_notes]))
