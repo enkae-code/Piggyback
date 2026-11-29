@@ -124,6 +124,18 @@ class ReconTests(unittest.TestCase):
                 ],
             ),
             (
+                'e.to(t,{ease:"x\'power2.out"})',
+                [["unknown", "ease", "power2.out", "name", 15, 27]],
+            ),
+            (
+                '"🎈.8"',
+                [["unknown", "duration", 0.8, "s", 2, 5]],
+            ),
+            (
+                'e.to(t,{scrollTrigger:{end:"+=500"}})',
+                [["unknown", "end", 500, "px", 27, 34]],
+            ),
+            (
                 "🎈" + GOOD.decode(),
                 [
                     ["unknown", "duration", 0.8, "s", 19, 21],
@@ -142,7 +154,7 @@ class ReconTests(unittest.TestCase):
         with patch.object(recon, "_exchange", side_effect=replies):
             result = recon.recover([source for source, _ in cases], CAPTURE)
         self.assertEqual(len(result["values"]), 3)
-        self.assertEqual(result["unvalidated"], 6)
+        self.assertEqual(result["unvalidated"], 9)
         self.assertEqual(result["unmeasured_scripts"], 0)
 
     def test_real_worker_rows_all_have_matching_spans(self):
@@ -150,7 +162,7 @@ class ReconTests(unittest.TestCase):
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
             'e.to(t,{ease:[.4,0,.2,1],scrollTrigger:{start:"top center",end:"+=500",scrub:true}});'
             "e.to(t,{scrollTrigger:{start:100}});"
-            'document.body.style.transition="1s ease 2s";'
+            'document.body.style.transition="1s ease 300ms";'
             'document.body.style.animation="1s cubic-bezier(0.4,0,0.2,1) both";'
             "new Lenis({lerp:.1});"
         )
