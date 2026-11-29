@@ -246,6 +246,30 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([r[:4] for r in rows], [["unknown", "duration", 0.8, "s"]])
         self.assertEqual(missed, 0)
 
+    def test_bundler_alias_lenis_and_near_misses(self):
+        source = "new f({anchors:e,lerp:.09,virtualScroll:()=>0})"
+        rows, missed = motion.extract(source)
+        self.assertEqual([row[:4] for row in rows], [["unknown", "lerp", 0.09, "number"]])
+        a, b = rows[0][4:]
+        self.assertEqual(source[a:b], ".09")
+        self.assertEqual(missed, 0)
+
+        for source, expected_missed in (
+            ("constructor({lerp:d=.1,smoothWheel:s=!0}={}){}", 0),
+            ("new Cursor({lerp:.15})", 0),
+            ("new X({duration:2,keyframes:k})", 0),
+            ("const x={lerp:.1,smoothWheel:!0}", 0),
+            ("new f(opts,{lerp:.5,smoothWheel:!0})", 0),
+            ("new f({...opts,lerp:.5,smoothWheel:!0})", 1),
+            ("new X({...opts})", 0),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], expected_missed))
+        named = "new Lenis({lerp:.1,smoothWheel:!0})"
+        self.assertEqual(
+            [r[:4] for r in motion.extract(named)[0]], [["unknown", "lerp", 0.1, "number"]]
+        )
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",

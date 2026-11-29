@@ -11,6 +11,12 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
+# Lenis options checked against its README: https://github.com/darkroomengineering/lenis
+_LENIS_ONLY = set(
+    "eventsTarget smoothWheel syncTouch syncTouchLerp touchInertiaExponent "
+    "gestureOrientation touchMultiplier wheelMultiplier virtualScroll autoRaf "
+    "allowNestedScroll naiveDimensions stopInertiaOnNavigate respectReducedMotion".split()
+)
 _EASE = set(
     "none linear ease ease-in ease-out ease-in-out easeIn easeOut easeInOut "
     "circIn circOut circInOut backIn backOut backInOut anticipate".split()
@@ -524,22 +530,28 @@ class _Scan:
             elif key == "defaults":
                 self.props(x, t, _GSAP)
 
-    def call(self, i, name):
-        args = list(self.fields(i + 1))
-        if not args:
-            return
+    def lenis_call(self, i, args, name):
+        g = args[0][0]
+        keys = {self.w[a] for a, b in self.fields(g) if a + 1 < b and self.w[a + 1] == ":"}
+        if keys & {"lerp", "duration"} and (name == "Lenis" or keys & _LENIS_ONLY):
+            self.props(g, "unknown", {"lerp", "duration"})
+
+    def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
             self.tween(args, name)
-        elif not self.object(*args[-1]):
-            return
         elif name == "timeline":
             self.gsap(args[-1][0], "unknown")
         elif name == "create":
             self.scroll(args[-1][0], "unknown")
-        elif name == "Lenis" and len(args) == 1:
-            self.props(args[-1][0], "unknown", {"lerp", "duration"})
         elif name == "animate" and len(args) == 3:
             self.props(args[2][0], self.target(*args[0]), _MOTION)
+        elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
+            self.lenis_call(i, args, name)
+
+    def call(self, i, name):
+        args = list(self.fields(i + 1))
+        if args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
+            self.call_method(i, name, args)
 
     def css(self, i, key):
         raw = _string(self.w[i])
@@ -578,9 +590,9 @@ class _Scan:
             return i > 0 and self.w[i - 1] == "."
         if name == "create":
             return self.w[max(0, i - 2) : i] == ["ScrollTrigger", "."]
-        if name == "Lenis":
-            return i > 0 and self.w[i - 1] == "new"
-        return name == "animate"
+        if name == "animate":
+            return True
+        return i > 0 and self.w[i - 1] == "new"
 
     def run(self):
         for i, word in enumerate(self.w[:-1]):
