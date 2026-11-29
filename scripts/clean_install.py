@@ -102,6 +102,7 @@ def main():
         for key in ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR")
         if key in os.environ and (key == "PATH" or os.name == "nt")
     }
+    inherited = set(env)
     env.update(
         HOME=str(home),
         TMPDIR=str(root / "tmp"),
@@ -130,7 +131,9 @@ def main():
 
     records, failures = [], []
 
-    def step(name, argv=None, *, cwd=None, timeout=300, input_text=None, acceptable=(0,)):
+    def step(
+        name, argv=None, *, cwd=root / "project", timeout=300, input_text=None, acceptable=(0,)
+    ):
         started = time.monotonic()
         record = {"name": name, "argv": argv, "exit_code": None, "seconds": 0.0, "output": ""}
         try:
@@ -149,9 +152,9 @@ def main():
                 record.update(exit_code=result.returncode, output=result.stdout)
                 if result.returncode not in acceptable:
                     failures.append(name)
-            else:
-                record.update(exit_code=0, output=input_text or "")
-                if input_text is None:
+            else:  # a step with no command: acceptable=() records why it could not run
+                record.update(exit_code=0 if acceptable else None, output=input_text or "")
+                if input_text is None or not acceptable:
                     failures.append(name)
         except subprocess.TimeoutExpired as exc:
             record.update(
@@ -213,11 +216,14 @@ def main():
     except (OSError, ValueError) as exc:
         spec = None
         step("spec", input_text=str(exc), acceptable=())
-        failures.append("spec")
     doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
     findings = [] if browser_present else ["doctor-cold: browser missing"]
+    # A plug already on the inherited PATH means this run never installs it.
+    for name, found in re.findall(r"^(\S+): found at (.+), verified", cold, re.M):
+        if not Path(found).is_relative_to(root):
+            findings.append(f"doctor-cold: {name} came from outside the clean HOME: {found}")
     if browser_present:
         step("browser-install", input_text="browser already present")
     else:
@@ -244,8 +250,9 @@ def main():
                 argv = plug_install_argv(line, pins)
             except ValueError as exc:
                 step("plug-invalid", input_text=str(exc), acceptable=())
-            else:
-                step("plug-" + argv[-1].split("@")[0], argv, timeout=900)
+            else:  # Windows runs npm.cmd only by its full path
+                npm = shutil.which("npm", path=env["PATH"]) or "npm"
+                step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
     if "browser: starts with sandbox" not in after:
         failures.append("doctor-after-browser")
@@ -342,7 +349,7 @@ def main():
     summary = {
         "version": version,
         "environment_keys": sorted(env),
-        "environment_values": env,
+        "environment_values": {k: v for k, v in env.items() if k not in inherited},
         "findings": findings,
         "node": versions["node"],
         "uv": versions["uv"],

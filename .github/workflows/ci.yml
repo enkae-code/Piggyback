@@ -164,6 +164,9 @@ jobs:
           else
             rm -rf "/c/Program Files/Google/Chrome" "/c/Program Files (x86)/Google/Chrome"
           fi
+      # Stands in for the README's Ubuntu 23.10+ AppArmor step for Chromium's sandbox. CI runners only.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: build wheel
         run: uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
       - name: clean install
