@@ -406,7 +406,10 @@ class KitScrollIntegration(unittest.TestCase):
             self.assertEqual(staged, [(out / "DESIGN.md").read_bytes()])
             self.assertFalse((out / "rea").exists())
             self.assertFalse((out / "impeccable").exists())
-            self.assertIn("Impeccable: ran", (out / "CHECK.md").read_text())
+            self.assertIn(
+                "Impeccable's own findings, a separate tool from Piggyback's reference check.",
+                (out / "CHECK.md").read_text(),
+            )
             fingerprint = json.loads((out / "fingerprint.json").read_text())
             heading = (
                 "pb7f3a-heading This owned fixture deliberately has more than eighty characters "
