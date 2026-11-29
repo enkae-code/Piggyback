@@ -268,7 +268,7 @@ def _source_receipt(text):
     }
 
 
-def clean_rea(raw, version, window_ms, pending=None):
+def clean_rea(raw, version, window_ms, pending=None, deadline=float("inf")):
     """Keep only execution metadata and receipts; never publish a page script."""
     normalized = _dict(_json(raw).get("normalized_result"))
     sources = _sources_by_script(normalized)
@@ -297,7 +297,7 @@ def clean_rea(raw, version, window_ms, pending=None):
         from .recon import recover
 
         # Keep candidates separate from publishable observations until the page thread confirms.
-        pending.update(recover(texts, uuid.uuid4().hex))
+        pending.update(recover(texts, uuid.uuid4().hex, deadline=deadline))
         pending["unmeasured_scripts"] += len(scripts) - len(texts)
     return observation
 

@@ -798,8 +798,13 @@ def _rea_observe(ctx, req, profile, result, deadline):
                 window_ms=REA_WINDOW_MS,
                 timeout_s=_ms(deadline) / 1000,
             )
+            if time.monotonic() >= deadline:
+                outcome["error"] = "timeout"  # join may return as this observer exits
+                return
             failure = "clean_error"  # navigation refusal takes precedence over malformed stdout
-            outcome["observation"] = tools.clean_rea(raw, result["version"], REA_WINDOW_MS, pending)
+            outcome["observation"] = tools.clean_rea(
+                raw, result["version"], REA_WINDOW_MS, pending, deadline
+            )
         except Exception as exc:
             outcome[failure] = getattr(exc, "reason", "page error")
 

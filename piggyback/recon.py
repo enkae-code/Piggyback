@@ -26,6 +26,7 @@ TOTAL_SECONDS = 5.0
 def _exchange(source, timeout):
     # The worker consumes stdin before emitting a reply. The timer also covers
     # a blocked pipe write/read. Never buffer unbounded stdout or log stderr.
+    deadline = time.monotonic() + timeout
     with (
         tempfile.TemporaryDirectory() as cwd,
         subprocess.Popen(
@@ -37,7 +38,7 @@ def _exchange(source, timeout):
             stderr=subprocess.DEVNULL,
         ) as proc,
     ):
-        timer = threading.Timer(timeout, proc.kill)
+        timer = threading.Timer(deadline - time.monotonic(), proc.kill)
         timer.start()
         try:
             proc.stdin.write(source)
@@ -109,21 +110,21 @@ def confirm(result, confirm_targets):
     return result
 
 
-def recover(scripts, capture_id):
+def recover(scripts, capture_id, *, deadline=float("inf")):
     """Abstain per whole script on failure/cap; never return a partial parse of it."""
     if not re.fullmatch("[0-9a-f]{32}", capture_id):
         raise ValueError("invalid capture id")
     rows = []
     lost = missed = 0
     remaining = TOTAL_BYTES
-    deadline = time.monotonic() + TOTAL_SECONDS
+    deadline = min(deadline, time.monotonic() + TOTAL_SECONDS)
     for source in scripts:
         try:
-            timeout = min(SCRIPT_SECONDS, deadline - time.monotonic())
-            if timeout <= 0:
-                raise ValueError("time limit")
             data = _source_bytes(source, remaining)
             remaining -= len(data)
+            timeout = min(SCRIPT_SECONDS, deadline - time.monotonic())
+            if timeout < 0.001:  # Don't spawn a worker with less than one stage clock tick.
+                raise ValueError("time limit")
             new, dropped = _validate(_exchange(data, timeout), data, capture_id)
             if len(rows) + len(new) > TOTAL_ROWS:
                 raise ValueError("total row limit")

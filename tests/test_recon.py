@@ -115,6 +115,12 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(len(result["values"]), 1)
         self.assertEqual(result["unmeasured_scripts"], 1)
 
+    def test_sub_millisecond_budget_counts_script_without_launching_worker(self):
+        with patch.object(recon, "_exchange") as worker:
+            result = recon.recover([GOOD], CAPTURE, deadline=time.monotonic() + 0.0004)
+        worker.assert_not_called()
+        self.assertEqual(result["unmeasured_scripts"], 1)
+
     def test_launch_and_effective_worker_limits(self):
         # An owned diagnostic entry point records limits at the actual parse boundary.
         worker = f"""import resource, runpy
