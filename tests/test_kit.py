@@ -25,6 +25,7 @@ URL = "https://93.184.216.34/"
 FAKE_FP = {
     "url": URL,
     "browser": "fake",
+    "viewport": {"width": 1440, "height": 900},
     "capture": {
         "status": 200,
         "final_url": URL,
@@ -32,6 +33,7 @@ FAKE_FP = {
         "browser_version": "1.0",
         "os": "test",
         "viewport": {"width": 1440, "height": 900},
+        "effective_viewport": {"window": [1440, 900], "layout_width": 1440, "dpr": 1},
         "captured_at": "2026-11-23T00:00:00+00:00",
     },
 }
@@ -43,6 +45,8 @@ def fake_write_measure(
     out = Path(out_dir)
     (out / "screenshot.png").write_bytes(b"\x89PNG shot")
     fp = dict(FAKE_FP)
+    fp["capture"] = dict(FAKE_FP["capture"])
+    fp["capture"]["viewport"] = {"width": viewport[0], "height": viewport[1]}
     if rea_binary:
         observation = tools.clean_rea(json.dumps(REA_HOSTILE).encode(), "6.7.0", 6000)
         fp["rea"] = tools.publish_rea(out, observation)
@@ -191,6 +195,64 @@ class PromptTests(unittest.TestCase):
 
 
 class KitFilesTests(KitCase):
+    def test_viewport_projection_records_requested_window_layout_and_dpr(self):
+        capture = {
+            "viewport": {"width": 1440, "height": 900},
+            "effective_viewport": {"window": [1440, 900], "layout_width": 1425, "dpr": 2},
+        }
+        record = kit.viewport_record(capture)
+        self.assertEqual(
+            record,
+            {"requested": [1440, 900], "window": [1440, 900], "layout_width": 1425, "dpr": 2},
+        )
+        kit.refuse_viewport(record)
+
+    def test_viewport_refuses_mismatched_window_width(self):
+        record = kit.viewport_record(
+            {
+                "viewport": {"width": 1440, "height": 900},
+                "effective_viewport": {"window": [1280, 900], "layout_width": 1265, "dpr": 1},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "window width of 1280 px"):
+            kit.refuse_viewport(record)
+
+    def test_kit_records_scrollbar_layout_and_dpr_without_refusing(self):
+        def scrollbar_capture(url, out_dir, **kwargs):
+            result = fake_write_measure(url, out_dir, **kwargs)
+            fp = json.loads(result[0].read_text(encoding="utf-8"))
+            fp["capture"]["effective_viewport"].update(layout_width=1425, dpr=1.25)
+            result[0].write_text(json.dumps(fp), encoding="utf-8")
+            return result
+
+        out = self.root / "scrollbar-kit"
+        with mock.patch("piggyback.kit.write_measure", side_effect=scrollbar_capture):
+            path = kit.make(URL, out, "a landing page")
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["viewport"],
+            {"requested": [1440, 900], "window": [1440, 900], "layout_width": 1425, "dpr": 1.25},
+        )
+
+    def test_kit_refuses_mismatched_capture_without_leaving_a_kit(self):
+        def mismatched(url, out_dir, **kwargs):
+            result = fake_write_measure(url, out_dir, **kwargs)
+            fp = json.loads(result[0].read_text(encoding="utf-8"))
+            fp["capture"]["effective_viewport"] = {
+                "window": [1280, 900],
+                "layout_width": 1280,
+                "dpr": 1,
+            }
+            result[0].write_text(json.dumps(fp), encoding="utf-8")
+            return result
+
+        out = self.root / "refused-kit"
+        with mock.patch("piggyback.kit.write_measure", side_effect=mismatched):
+            with self.assertRaisesRegex(ValueError, "window width of 1280 px"):
+                kit.make(URL, out, "a landing page for Tidewater")
+        self.assertFalse(out.exists())
+
     def make(self, out=None):
         out = out or self.root / "kit"
         with (
@@ -209,6 +271,10 @@ class KitFilesTests(KitCase):
         self.assertEqual(data["stages"]["motion"], "done")
         self.assertEqual(data["stages"]["scroll"], "done")
         self.assertEqual(data["browser"]["final_url"], URL)
+        self.assertEqual(
+            data["viewport"],
+            {"requested": [1440, 900], "window": [1440, 900], "layout_width": 1440, "dpr": 1},
+        )
         for name, digest in data["artifacts"].items():
             with self.subTest(artifact=name):
                 self.assertEqual(sha256(out / name), digest)

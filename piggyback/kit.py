@@ -21,6 +21,10 @@ from . import fingerprint as fingerprints
 from . import gap as gap_mod
 from . import motion as motion_mod
 from .measure import (
+    MAX_HEIGHT,
+    MAX_WIDTH,
+    MIN_HEIGHT,
+    MIN_WIDTH,
     MeasureError,
     check_url,
     publish_json,
@@ -35,7 +39,6 @@ SCHEMA = 1
 MAX_REQUEST = 500
 CAP = 3  # correction attempts per build; the attempt that reaches it ends the history
 CAP_REACHED = f"correction cap reached ({CAP} attempts): restart with a new build"
-MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT = 320, 320, 3840, 4320  # the reference's bounds
 UNSUMMARISED = "present (not summarised)"
 DETECT_MAX = 64  # findings listed per attempt
 DETECT_S = 120
@@ -213,6 +216,8 @@ def _build(url, folder, text, allow_loopback):
     """Every stage, into folder. A failed stage raises; the caller removes folder."""
     rea_binary = tools.find("PIGGYBACK_REA", "rea")
     fp, rea_identity = _rea_reference(url, folder, allow_loopback, rea_binary)
+    viewport = viewport_record(fp["capture"])
+    refuse_viewport(viewport)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
     write_new(folder / "DESIGN.md", brief_mod.design_md(fp))
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))
@@ -234,6 +239,7 @@ def _build(url, folder, text, allow_loopback):
         "request": text,
         "piggyback": __version__,
         "browser": fp["capture"],
+        "viewport": viewport,
         "stages": {
             "measure": "done",
             "scroll": samples["coverage"]["scroll"],
@@ -288,6 +294,26 @@ def ref_viewport(ref):
     if not (MIN_WIDTH <= width <= MAX_WIDTH and MIN_HEIGHT <= height <= MAX_HEIGHT):
         raise ValueError("the reference viewport is out of range")
     return width, height
+
+
+def viewport_record(capture):
+    """Project a checked capture into kit.json's requested/effective viewport record."""
+    requested = capture["viewport"]
+    effective = capture["effective_viewport"]
+    return {
+        "requested": [requested["width"], requested["height"]],
+        "window": effective["window"],
+        "layout_width": effective["layout_width"],
+        "dpr": effective["dpr"],
+    }
+
+
+def refuse_viewport(record):
+    if record["window"][0] != record["requested"][0]:
+        raise ValueError(
+            f"The page rendered at a window width of {record['window'][0]} px, "
+            f"not the requested {record['requested'][0]} px. Nothing was saved."
+        )
 
 
 def digest(raw):
@@ -752,6 +778,8 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
             except WorkspaceTooLarge as exc:
                 skipped = str(exc)
         build = _measure_build(url, viewport, allow_loopback)
+        build_viewport = viewport_record(build["capture"])
+        refuse_viewport(build_viewport)
         before = set(earlier[-1]["open"]) if earlier else set()
         current = {
             "n": len(earlier) + 1,

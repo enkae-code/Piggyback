@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import socket
 import subprocess
@@ -33,6 +34,8 @@ class FakePage:
     def evaluate(self, script):
         if "playState" in script:
             return 0
+        if "innerWidth" in script:
+            return {"window": [1440, 900], "layout_width": 1440, "dpr": 1}
         if "fonts" in script:
             return None
         return {"motion": []}
@@ -106,6 +109,34 @@ def run_capture(shot, on_shot):
 
 
 class MeasureRefusalTests(unittest.TestCase):
+    def test_page_viewport_rejects_invalid_values(self):
+        cases = [
+            {},
+            None,
+            "bad",
+            True,
+            {"window": [math.nan, 900], "layout_width": 1440, "dpr": 1},
+            {"window": [1440, 900], "layout_width": math.inf, "dpr": 1},
+            {"window": [0, 900], "layout_width": 1440, "dpr": 1},
+            {"window": [5000, 900], "layout_width": 1440, "dpr": 1},
+            {"window": [1440, 900], "layout_width": 1440, "dpr": 0},
+            {"window": [1440, 900], "layout_width": 1440, "dpr": 11},
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(MeasureError, "invalid viewport"):
+                    page = types.SimpleNamespace(evaluate=lambda _, value=value: value)
+                    measure_mod._page_viewport(page)
+
+    def test_page_viewport_accepts_fractional_dpr_and_scrollbar_layout(self):
+        page = types.SimpleNamespace(
+            evaluate=lambda _: {"window": [1440, 900], "layout_width": 1425, "dpr": 1.25}
+        )
+        self.assertEqual(
+            measure_mod._page_viewport(page),
+            {"window": [1440, 900], "layout_width": 1425, "dpr": 1.25},
+        )
+
     def test_motion_capture_orders_fingerprint_screenshot_then_reduced_motion(self):
         calls = []
 

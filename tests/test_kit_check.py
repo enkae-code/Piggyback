@@ -51,7 +51,18 @@ def write_data(data):
     def write(url, out_dir, **_):
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "fingerprint.json").write_text(json.dumps(data), encoding="utf-8")
+        result = json.loads(json.dumps(data))
+        requested_width, requested_height = _.get("viewport", (1440, 900))
+        page_width, page_height = result["viewport"]["width"], result["viewport"]["height"]
+        result["capture"] = {
+            "viewport": {"width": requested_width, "height": requested_height},
+            "effective_viewport": {
+                "window": [page_width, page_height],
+                "layout_width": page_width,
+                "dpr": 1,
+            },
+        }
+        (out / "fingerprint.json").write_text(json.dumps(result), encoding="utf-8")
         (out / "screenshot.png").write_bytes(b"\x89PNG")
         return out / "fingerprint.json", out / "screenshot.png"
 
@@ -110,6 +121,19 @@ class KitCheckTests(unittest.TestCase):
             return kit.check(
                 self.kit, build, workspace=workspace or self.workspace, allow_loopback=True
             )
+
+    def test_check_accepts_a_020_shaped_kit_json(self):
+        data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+        data["browser"] = {"viewport": {"width": 1440, "height": 900}}
+        data.pop("viewport", None)
+        (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
+
+        path = self.check()
+
+        self.assertIn("## Attempt 1", path.read_text(encoding="utf-8"))
+        saved = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+        self.assertNotIn("viewport", saved)
+        self.assertEqual(saved["browser"]["viewport"], {"width": 1440, "height": 900})
 
     def test_check_writes_check_md_with_an_attempt_and_the_detect_findings(self):
         path = self.check()
@@ -224,6 +248,18 @@ class KitCheckTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertTrue((self.kit / "CHECK.md").is_file())
+
+    def test_check_refuses_a_build_with_a_different_window_width_before_writing(self):
+        data = load("build.json")
+        data["viewport"]["width"] = 1280
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(data)):
+            with self.assertRaisesRegex(
+                ValueError,
+                "The page rendered at a window width of 1280 px, not the requested "
+                "1440 px. Nothing was saved\\.",
+            ):
+                kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertFalse((self.kit / "CHECK.md").exists())
 
     def make_build(self, data, **kwargs):
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(data)) as measure:
