@@ -418,6 +418,10 @@ class KitScrollIntegration(unittest.TestCase):
                 self.assertNotIn(url[:121], blocks[page])
                 self.assertIn(PAGE_MARK + "font", blocks[page])
             self.assertIn(DETECT_SNIPPET, blocks["CHECK.md"])
+            recon = blocks["MOTION.md"]
+            self.assertIn(".pb7f3a-panel duration: 1.375 s", recon)
+            self.assertIn(script_receipt(name)["sha256"], recon)
+            self.assertRegex(recon, r"capture [0-9a-f]{32}.*span \[\d+, \d+\)")
 
 
 if __name__ == "__main__":

@@ -456,6 +456,7 @@ class ReaPassTests(unittest.TestCase):
             for patcher in patches:
                 stack.enter_context(patcher)
             stack.enter_context(mock.patch.object(measure_mod, "_launch_rea", return_value=ctx))
+            self.pass_started = time.monotonic()
             return measure_mod._rea_pass(mock.Mock(), REA_REQ, mock.Mock(port=1, blocked=[]))
 
     def test_a_missing_target_is_a_failed_stage_and_nothing_is_observed(self):
@@ -485,9 +486,11 @@ class ReaPassTests(unittest.TestCase):
 
     def test_observer_cleans_stdout_before_context_close(self):
         cleaned_on = []
+        cleaned_args = []
         clean = tools.clean_rea
 
         def record_clean(*args):
+            cleaned_args.append(args)
             observation = clean(*args)
             cleaned_on.append(threading.current_thread())
             return observation
@@ -495,10 +498,15 @@ class ReaPassTests(unittest.TestCase):
         ctx = rea_context(rea_page())
         ctx.close.side_effect = lambda: self.assertEqual(len(cleaned_on), 1)
         patches = [*rea_tools(), mock.patch.object(tools, "clean_rea", new=record_clean)]
+        started = None
         with mock.patch.object(tools, "publish_rea") as published:
             result = self.run_pass(patches, ctx)
+            started = self.pass_started
         self.assertTrue(cleaned_on, "stdout was not cleaned before context close")
         self.assertIsNot(cleaned_on[0], threading.current_thread())
+        self.assertIsInstance(cleaned_args[0][4], float)
+        self.assertGreaterEqual(cleaned_args[0][4], started)
+        self.assertLessEqual(cleaned_args[0][4], started + measure_mod.REA_STAGE_S + 0.01)
         self.assertEqual(result, {"state": "captured", "version": "6.7.0", "blocked": 0})
         folder, observation = published.call_args.args
         self.assertEqual(folder, Path(REA_REQ["scroll_dir"]).parent)
@@ -743,12 +751,18 @@ class ReaBranchTests(unittest.TestCase):
 
     def test_an_observer_that_outlives_the_budget_is_a_timeout(self):
         """Checked on _rea_observe itself: _rea_pass would map any later error to a timeout too."""
+        release = threading.Event()
+        observers = []
 
         def hang(*_, **__):
-            time.sleep(10)
+            observers.append(threading.current_thread())
+            release.wait(3)
             return REA_STDOUT
 
-        with mock.patch.object(measure_mod, "REA_STAGE_S", 1):
+        with (
+            mock.patch.object(measure_mod, "REA_STAGE_S", 1),
+            mock.patch.object(tools, "clean_rea") as clean,
+        ):
             deadline = time.monotonic() + measure_mod.REA_STAGE_S
             started = time.monotonic()
             with (
@@ -771,6 +785,11 @@ class ReaBranchTests(unittest.TestCase):
                     rea_context(rea_page()), REA_REQ, Path("/tmp/unused"), {}, deadline
                 )
             elapsed = time.monotonic() - started
+            release.set()
+            (observer,) = observers
+            observer.join(1)
+            self.assertFalse(observer.is_alive())
+            clean.assert_not_called()
         self.assertEqual(ctx.exception.reason, "timeout")
         self.assertLess(elapsed, 8)
 

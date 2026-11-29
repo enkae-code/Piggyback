@@ -740,9 +740,31 @@ def _rea_pass(p, req, egress):
     return {**state, "blocked": len(egress.blocked) - before}
 
 
+def _confirm_targets(ctx, page, selectors):
+    """One isolated-world query batch: the page cannot replace querySelector or supply text."""
+    selectors = list(selectors)
+    session = ctx.new_cdp_session(page)
+    try:
+        frame = session.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        world = session.send("Page.createIsolatedWorld", {"frameId": frame})
+        reply = session.send(
+            "Runtime.callFunctionOn",
+            {
+                "executionContextId": world["executionContextId"],
+                "functionDeclaration": "function(a){return a.map(s=>!!document.querySelector(s))}",
+                "arguments": [{"value": selectors}],
+                "returnByValue": True,
+            },
+        )
+        flags = reply["result"]["value"]
+        return [s for s, found in zip(selectors, flags, strict=True) if found is True]
+    finally:
+        session.detach()
+
+
 def _rea_observe(ctx, req, profile, result, deadline):
     """Version, target and observation under one deadline. The wheel pass runs in observation."""
-    from . import tools  # tools imports this module: a top-level import would be circular
+    from . import recon, tools  # tools imports this module: a top-level import would be circular
 
     binary = req["rea"]
     width, height = req["viewport"]
@@ -763,6 +785,7 @@ def _rea_observe(ctx, req, profile, result, deadline):
     url = page.url  # read here: the observer thread must not call Playwright
     target = tools.rea_target(binary, endpoint, url, _ms(deadline) / 1000)
     outcome = {}
+    pending = {}
 
     def observe():
         failure = "error"
@@ -775,10 +798,15 @@ def _rea_observe(ctx, req, profile, result, deadline):
                 window_ms=REA_WINDOW_MS,
                 timeout_s=_ms(deadline) / 1000,
             )
+            if time.monotonic() >= deadline:
+                outcome["error"] = "timeout"  # join may return as this observer exits
+                return
             failure = "clean_error"  # navigation refusal takes precedence over malformed stdout
-            outcome["observation"] = tools.clean_rea(raw, result["version"], REA_WINDOW_MS)
+            outcome["observation"] = tools.clean_rea(
+                raw, result["version"], REA_WINDOW_MS, pending, deadline
+            )
         except Exception as exc:
-            outcome[failure] = getattr(exc, "reason", "page error")  # no stdout-bearing traceback
+            outcome[failure] = getattr(exc, "reason", "page error")
 
     observer = threading.Thread(target=observe, daemon=True)
     observer.start()
@@ -796,7 +824,12 @@ def _rea_observe(ctx, req, profile, result, deadline):
     _refuse_if_replaced(page, origin, navigations, status, req)
     if "clean_error" in outcome:
         raise tools.ToolError(outcome["clean_error"])
-    return outcome["observation"]
+    observation = outcome["observation"]
+    observation["recon"] = recon.confirm(
+        pending, lambda selectors: _confirm_targets(ctx, page, selectors)
+    )
+    _refuse_if_replaced(page, origin, navigations, status, req)
+    return observation
 
 
 def _sample(page, with_animations):
