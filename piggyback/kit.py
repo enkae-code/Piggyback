@@ -21,6 +21,10 @@ from . import fingerprint as fingerprints
 from . import gap as gap_mod
 from . import motion as motion_mod
 from .measure import (
+    MAX_HEIGHT,
+    MAX_WIDTH,
+    MIN_HEIGHT,
+    MIN_WIDTH,
     MeasureError,
     check_url,
     publish_json,
@@ -35,9 +39,9 @@ SCHEMA = 1
 MAX_REQUEST = 500
 CAP = 3  # correction attempts per build; the attempt that reaches it ends the history
 CAP_REACHED = f"correction cap reached ({CAP} attempts): restart with a new build"
-MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT = 320, 320, 3840, 4320  # the reference's bounds
 UNSUMMARISED = "present (not summarised)"
 DETECT_MAX = 64  # findings listed per attempt
+WARNINGS_TOTAL_MAX = 100_000
 DETECT_S = 120
 TEXT_MAX = 120  # one finding's name, file or snippet, in CHECK.md
 WORKSPACE_MAX = 50 * 1024 * 1024  # bytes read from the workspace in total
@@ -143,6 +147,9 @@ def _craft_stage(folder, host, samples):
     binary = tools.find("PIGGYBACK_CRAFT", "craft-anything-cli")
     if binary is None:
         return {"state": "missing"}
+    identity, reason = tools.tool_identity("craft-anything-cli", binary)
+    if identity is None:
+        return {"tool": "craft-anything-cli", "state": "skipped", "reason": f"unverified: {reason}"}
     stops = [
         (
             step["step"],
@@ -158,8 +165,13 @@ def _craft_stage(folder, host, samples):
         changed = tools.craft_steps(binary, stage, host, stops)
     except tools.ToolError as exc:
         tools.remove_tree(stage)
-        return {"state": "failed", "reason": exc.reason}
-    return {"state": "done", "version": version, "changed_steps": changed}
+        return {
+            "state": "failed",
+            "reason": exc.reason,
+            "version": identity["version"],
+            "identity": identity,
+        }
+    return {"state": "done", "version": version, "identity": identity, "changed_steps": changed}
 
 
 def _rea_stage(folder, rea):
@@ -176,23 +188,37 @@ def _rea_stage(folder, rea):
 def _impeccable_stage():
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is not None:
-        try:
-            return {"state": "done", "version": tools.impeccable_version(binary)}
-        except tools.ToolError:
-            pass
+        identity, reason = tools.tool_identity("impeccable", binary)
+        if identity is not None:
+            return {"state": "done", "version": identity["version"], "identity": identity}
+        return {"tool": "impeccable", "state": "skipped", "reason": f"unverified: {reason}"}
     return {"state": "missing"}
 
 
-def _build(url, folder, text, allow_loopback):
-    """Every stage, into folder. A failed stage raises; the caller removes folder."""
+def _rea_reference(url, folder, allow_loopback, rea_binary):
+    rea_identity, rea_reason = (
+        tools.tool_identity("rea", rea_binary) if rea_binary else (None, None)
+    )
     write_measure(
         url,
         folder,
         allow_loopback=allow_loopback,
         scroll=True,
-        rea_binary=tools.find("PIGGYBACK_REA", "rea"),
+        rea_binary=rea_binary if rea_identity else None,
     )
     fp = fingerprints.load(folder / "fingerprint.json")
+    if rea_binary and not rea_identity:
+        fp["rea"] = {"tool": "rea", "state": "skipped", "reason": f"unverified: {rea_reason}"}
+        publish_json(folder / "fingerprint.json", fp)
+    return fp, rea_identity
+
+
+def _build(url, folder, text, allow_loopback):
+    """Every stage, into folder. A failed stage raises; the caller removes folder."""
+    rea_binary = tools.find("PIGGYBACK_REA", "rea")
+    fp, rea_identity = _rea_reference(url, folder, allow_loopback, rea_binary)
+    viewport = viewport_record(fp["capture"])
+    refuse_viewport(viewport)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
     write_new(folder / "DESIGN.md", brief_mod.design_md(fp))
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))
@@ -201,6 +227,9 @@ def _build(url, folder, text, allow_loopback):
     write_new(folder / "CHECK.md", CHECK_NOT_RUN)
     craft = _craft_stage(folder, urlsplit(fp["url"]).hostname or "", samples)
     rea = _rea_stage(folder, fp.get("rea", {"state": "missing"}))
+    if rea_identity is not None and rea.get("state") not in ("missing", "skipped"):
+        rea["version"] = rea_identity["version"]
+        rea["identity"] = rea_identity
     recon = None
     if rea["state"] == "captured":
         raw = _read(folder, "rea-observation.json", tools.REA_OUT_MAX)
@@ -215,6 +244,7 @@ def _build(url, folder, text, allow_loopback):
         "request": text,
         "piggyback": __version__,
         "browser": fp["capture"],
+        "viewport": viewport,
         "stages": {
             "measure": "done",
             "scroll": samples["coverage"]["scroll"],
@@ -269,6 +299,26 @@ def ref_viewport(ref):
     if not (MIN_WIDTH <= width <= MAX_WIDTH and MIN_HEIGHT <= height <= MAX_HEIGHT):
         raise ValueError("the reference viewport is out of range")
     return width, height
+
+
+def viewport_record(capture):
+    """Project a checked capture into kit.json's requested/effective viewport record."""
+    requested = capture["viewport"]
+    effective = capture["effective_viewport"]
+    return {
+        "requested": [requested["width"], requested["height"]],
+        "window": effective["window"],
+        "layout_width": effective["layout_width"],
+        "dpr": effective["dpr"],
+    }
+
+
+def refuse_viewport(record):
+    if record["window"][0] != record["requested"][0]:
+        raise ValueError(
+            f"The page rendered at a window width of {record['window'][0]} px, "
+            f"not the requested {record['requested'][0]} px. Nothing was saved."
+        )
 
 
 def digest(raw):
@@ -539,25 +589,95 @@ def _relative(path, stage):
         return Path(path).name or "?"
 
 
-def _finding(item, stage):
-    """One finding as a CHECK.md line; its file is shown relative to the staged site."""
+def _colour(value):
+    """A supported opaque CSS colour as lowercase #rrggbb, or None."""
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", value):
+        return "#" + "".join(char * 2 for char in value[1:].lower())
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value.lower()
+    match = re.fullmatch(
+        r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(1(?:\.0*)?))?\s*\)",
+        value,
+        re.I,
+    )
+    if not match:
+        return None
+    red, green, blue = map(int, match.group(1, 2, 3))
+    if max(red, green, blue) > 255:
+        return None
+    return f"#{red:02x}{green:02x}{blue:02x}"
+
+
+def _reference_values(reference):
+    families = fingerprints.get(reference, "type", "families")
+    palette = fingerprints.get(reference, "palette")
+    fonts = []
+    seen_fonts = set()
+    for value, _ in fingerprints.pairs(families):
+        family = fingerprints.primary_font(value)
+        if family and family.casefold() not in seen_fonts:
+            fonts.append(family)
+            seen_fonts.add(family.casefold())
+    colours = (
+        [
+            value
+            for key in ("text", "background")
+            for value, _ in fingerprints.pairs(palette.get(key, []))
+        ]
+        if isinstance(palette, dict)
+        else []
+    )
+    return fonts, {colour for value in colours if (colour := _colour(value))}
+
+
+def _finding(item, stage, reference=None):
+    """One finding's page-data block plus any borrow-conflict marks."""
     if not isinstance(item, dict):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
     where = _text(_relative(item.get("file"), stage), roots=roots)
-    name, severity = _text(item.get("name"), roots=roots), _text(item.get("severity"), 20)
-    return f"{name} ({severity}) at {where}: {_text(item.get('snippet'), roots=roots)}"
+    name = _text(item.get("name"), roots=roots)
+    severity = _text(item.get("severity"), 20)
+    snippet = _text(item.get("snippet"), roots=roots)
+    finding = f"{name} ({severity}) at {where}: {snippet}"
+    text = " ".join(
+        fingerprints.page_text(item.get(key), TEXT_MAX)
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+    )
+    fonts, colours = _reference_values(reference or {})
+    marks = [
+        f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+        f"{fingerprints.page_data(family)}"
+        for family in fonts
+        if re.search(rf"(?<!\w){re.escape(family)}(?!\w)", text, re.I)
+    ]
+    seen_colours = set()
+    for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):
+        colour = _colour(value)
+        if colour in colours and colour not in seen_colours:
+            marks.append(
+                "Possible borrow conflict: the reference's frozen fingerprint.json "
+                f"uses this colour:\n{fingerprints.page_data(colour)}"
+            )
+            seen_colours.add(colour)
+    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 
-def _detect(stage, workspace, skipped):
+def _detect(stage, workspace, skipped, reference):
     """Impeccable's findings for the staged site, with the kit's DESIGN.md beside the copy."""
     if workspace is None:
-        return {"impeccable": "not run: no --workspace", "warnings": []}
+        return {"impeccable": "not run: no --workspace", "warnings": [], "warning_total": 0}
     if skipped:
-        return {"impeccable": skipped, "warnings": []}
+        return {"impeccable": skipped, "warnings": [], "warning_total": 0}
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is None:
-        return {"impeccable": "not run: impeccable not found", "warnings": []}
+        return {"impeccable": "not run: impeccable not found", "warnings": [], "warning_total": 0}
+    identity, reason = tools.tool_identity("impeccable", binary)
+    if identity is None:
+        return {"impeccable": f"skipped: unverified: {reason}", "warnings": [], "warning_total": 0}
     try:
         raw = tools.run(
             [binary, "detect", "--json", str(stage)],
@@ -565,10 +685,14 @@ def _detect(stage, workspace, skipped):
             cap=tools.IMPECCABLE_OUT_MAX,
             ok=(0, 2),  # 2: primary findings; 1: a target could not be scanned
         )
-        items = tools.json_list(raw)[:DETECT_MAX]
+        all_items = tools.json_list(raw)
     except tools.ToolError as exc:
-        return {"impeccable": f"failed: {exc.reason}", "warnings": []}
-    return {"impeccable": "ran", "warnings": [_finding(item, stage) for item in items]}
+        return {"impeccable": f"failed: {exc.reason}", "warnings": [], "warning_total": 0}
+    return {
+        "impeccable": "ran",
+        "warnings": [_finding(item, stage, reference) for item in all_items[:DETECT_MAX]],
+        "warning_total": len(all_items),
+    }
 
 
 def _ids(value):
@@ -579,16 +703,33 @@ def _ids(value):
     )
 
 
+def _anchor_digests_valid(anchors):
+    return isinstance(anchors, dict) and all(
+        key in gap_mod.CONCEPT_ANCHORS
+        and isinstance(value, str)
+        and re.fullmatch(r"[0-9a-f]{16}", value)
+        for key, value in anchors.items()
+    )
+
+
 def _stored_attempt(item, number):
     """One stored attempt rebuilt from its known fields, or None if any field is not well formed."""
     if not isinstance(item, dict) or type(item.get("n")) is not int or item["n"] != number:
         return None
     warnings = item.get("warnings")
+    anchors = item.get("anchors", {})
+    if not _anchor_digests_valid(anchors):
+        return None
     if not all(_ids(item.get(key)) for key in IDS):
         return None
-    if type(warnings) is not int or not 0 <= warnings <= DETECT_MAX:
+    if type(warnings) is not int or not 0 <= warnings <= WARNINGS_TOTAL_MAX:
         return None
-    return {"n": number, **{key: item[key] for key in IDS}, "warnings": warnings}
+    return {
+        "n": number,
+        **{key: item[key] for key in IDS},
+        "warnings": warnings,
+        "anchors": anchors,
+    }
 
 
 def _attempts(raw):
@@ -656,6 +797,7 @@ def stop_line(attempt):
 
 
 def attempt_text(attempt):
+    total = attempt.get("warning_total", len(attempt["warnings"]))
     lines = [
         f"## Attempt {attempt['n']}",
         "",
@@ -664,8 +806,18 @@ def attempt_text(attempt):
         f"Uncomparable: {_names(attempt['uncomparable'])}",
         "",
         attempt["diffs"],
-        f"Impeccable: {attempt['impeccable']}",
-        *[fingerprints.page_data(line, 6 * TEXT_MAX) for line in attempt["warnings"]],
+        "## Impeccable detect",
+        "",
+        (
+            f"Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            f"{len(attempt['warnings'])} of {total} listed."
+            if attempt["impeccable"] == "ran" and len(attempt["warnings"]) < total
+            else f"Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            f"All {total} listed."
+            if attempt["impeccable"] == "ran"
+            else f"Impeccable: {attempt['impeccable']}"
+        ),
+        *attempt["warnings"],
         "",
     ]
     return "\n".join(lines) + "\n"
@@ -673,7 +825,13 @@ def attempt_text(attempt):
 
 def _stored(attempt):
     """What a later check needs from an attempt: ids and counts, never page or tool text."""
-    return {**{key: attempt[key] for key in ("n", *IDS)}, "warnings": len(attempt["warnings"])}
+    return {
+        **{key: attempt[key] for key in ("n", *IDS)},
+        "warnings": min(
+            attempt.get("warning_total", len(attempt.get("warnings", []))), WARNINGS_TOTAL_MAX
+        ),
+        "anchors": attempt.get("anchors", {}),
+    }
 
 
 def _check_text(digest, earlier, current, note, host):
@@ -688,16 +846,49 @@ def _check_text(digest, earlier, current, note, host):
     return body + MARKER + json.dumps(state) + " -->\n"
 
 
-def compare(ref, build, before):
+def _anchor_digests(build):
+    return {
+        concept: hashlib.sha256(
+            f"{anchor.get('tag', '')}\0{anchor.get('text', '')}".encode("utf-8")
+        ).hexdigest()[:16]
+        for name, (_, concept) in gap_mod.ANCHORS.items()
+        if (anchor := fingerprints.anchor(build, name)) is not None
+    }
+
+
+def compare(ref, build, before, prior_anchors=None):
     """The gap check: differences open now, those fixed since before, and those not comparable.
     An open difference is actionable even when another metric of it is missing."""
     pins = gap_mod.gap(ref, build)
     now = gap_mod.differing(pins)
+    fixed = gap_mod.fixed(before, now, ref, build)
+    digests = _anchor_digests(build)
+    moved = {
+        concept
+        for concept in fixed
+        if concept in digests
+        and prior_anchors is not None
+        and concept in prior_anchors
+        and prior_anchors[concept] != digests[concept]
+    }
+    uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
+    uncomparable |= moved
+    fixed -= moved
+    diffs = gap_mod.render(pins)
+    if moved:
+        labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
+        diffs += "".join(
+            f"- {labels[concept]}: can't compare this round. "
+            "The check matched a different build element than last time; "
+            "the next check compares again.\n"
+            for concept in sorted(moved)
+        )
     return {
         "open": sorted(now),
-        "fixed": sorted(gap_mod.fixed(before, now, ref, build)),
-        "uncomparable": sorted(gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now),
-        "diffs": gap_mod.render(pins),
+        "fixed": sorted(fixed),
+        "uncomparable": sorted(uncomparable),
+        "diffs": diffs,
+        "anchors": digests,
     }
 
 
@@ -730,11 +921,13 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
             except WorkspaceTooLarge as exc:
                 skipped = str(exc)
         build = _measure_build(url, viewport, allow_loopback)
+        build_viewport = viewport_record(build["capture"])
+        refuse_viewport(build_viewport)
         before = set(earlier[-1]["open"]) if earlier else set()
         current = {
             "n": len(earlier) + 1,
-            **compare(ref, build, before),
-            **_detect(stage, workspace, skipped),
+            **compare(ref, build, before, earlier[-1].get("anchors") if earlier else None),
+            **_detect(stage, workspace, skipped, ref),
         }
     notes = " ".join(filter(None, [note, copy_notes]))
     text = _check_text(digest, earlier, current, notes, urlsplit(url).hostname or "")

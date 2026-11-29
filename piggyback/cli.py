@@ -19,11 +19,6 @@ from . import kit as kit_mod
 from .browser import BrowserUnavailable, launch
 from .measure import MeasureError, write_measure
 
-PINS = {
-    "impeccable": "npm install --global --ignore-scripts impeccable@4.10.0",
-    "rea": "npm install --global --ignore-scripts rea-agents@6.7.0",
-    "craft-anything-cli": "release v0.6.1: https://github.com/storytold/craft-anything/releases/tag/v0.6.1",
-}
 INSTALL_SPEC = f"piggyback-design[measure]=={__version__}"
 
 
@@ -237,6 +232,22 @@ def _unwind_on_stop():
             signal.signal(sig, signal.SIG_DFL if old is None else old)
 
 
+def _doctor_tool(name, env):
+    found = tools.find(env, name)
+    if found:
+        identity, reason = tools.tool_identity(name, found)
+        if identity:
+            print(f"{name}: found at {found}, verified ({identity['version']})")
+            return
+        install = tools.PINS[name]["install"]
+        print(
+            f"{name}: found at {found}, unverified: {reason}; "
+            f"Piggyback won't run it. Install the pinned version with: {install}"
+        )
+        return
+    print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
+
+
 def doctor():
     print(
         f"python: {sys.version.split()[0]}",
@@ -249,11 +260,7 @@ def doctor():
         ("rea", "PIGGYBACK_REA"),
         ("craft-anything-cli", "PIGGYBACK_CRAFT"),
     ):
-        found = tools.find(env, name)
-        if found:
-            print(f"{name}: found at {found} (not verified)")
-        else:
-            print(f"{name}: missing (optional stage); install with: {PINS[name]}")
+        _doctor_tool(name, env)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:

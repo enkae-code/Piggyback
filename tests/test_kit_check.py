@@ -15,6 +15,7 @@ from unittest import mock
 from piggyback import kit
 from piggyback.cli import main
 from piggyback.measure import MeasureError
+from tests.test_tool_fakes import verify_fake
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 URL = "https://93.184.216.34/"
@@ -50,7 +51,18 @@ def write_data(data):
     def write(url, out_dir, **_):
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "fingerprint.json").write_text(json.dumps(data), encoding="utf-8")
+        result = json.loads(json.dumps(data))
+        requested_width, requested_height = _.get("viewport", (1440, 900))
+        page_width, page_height = result["viewport"]["width"], result["viewport"]["height"]
+        result["capture"] = {
+            "viewport": {"width": requested_width, "height": requested_height},
+            "effective_viewport": {
+                "window": [page_width, page_height],
+                "layout_width": page_width,
+                "dpr": 1,
+            },
+        }
+        (out / "fingerprint.json").write_text(json.dumps(result), encoding="utf-8")
         (out / "screenshot.png").write_bytes(b"\x89PNG")
         return out / "fingerprint.json", out / "screenshot.png"
 
@@ -86,10 +98,20 @@ class KitCheckTests(unittest.TestCase):
         self.workspace = self.root / "site"
         self.workspace.mkdir()
         (self.workspace / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
-        self.fake = self.root / "impeccable"
+        self.fake = self.root / "node_modules" / "impeccable" / "cli.js"
+        self.fake.parent.mkdir(parents=True)
+        (self.fake.parent / "package.json").write_text(
+            json.dumps({"name": "impeccable", "version": "4.11.1"}), encoding="utf-8"
+        )
+        engine = self.fake.parent / "node_modules/@impeccable/cli-linux-x64/bin/impeccable"
+        engine.parent.mkdir(parents=True)
+        engine.write_bytes(b"verified test engine")
+        identity_patch = verify_fake("impeccable", self.fake, engine=engine)
+        identity_patch.start()
+        self.addCleanup(identity_patch.stop)
         self.fake.write_text(f"#!{sys.executable}\n{FAKE_DETECT}", encoding="utf-8")
         self.fake.chmod(0o755)
-        (self.root / "count").write_text("1", encoding="utf-8")
+        (self.fake.parent / "count").write_text("1", encoding="utf-8")
         env = mock.patch.dict(os.environ, {"PIGGYBACK_IMPECCABLE": str(self.fake)})
         env.start()
         self.addCleanup(env.stop)
@@ -99,6 +121,19 @@ class KitCheckTests(unittest.TestCase):
             return kit.check(
                 self.kit, build, workspace=workspace or self.workspace, allow_loopback=True
             )
+
+    def test_check_accepts_a_020_shaped_kit_json(self):
+        data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+        data["browser"] = {"viewport": {"width": 1440, "height": 900}}
+        data.pop("viewport", None)
+        (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
+
+        path = self.check()
+
+        self.assertIn("## Attempt 1", path.read_text(encoding="utf-8"))
+        saved = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+        self.assertNotIn("viewport", saved)
+        self.assertEqual(saved["browser"]["viewport"], {"width": 1440, "height": 900})
 
     def test_check_writes_check_md_with_an_attempt_and_the_detect_findings(self):
         path = self.check()
@@ -129,7 +164,13 @@ class KitCheckTests(unittest.TestCase):
 
     def test_a_difference_that_closes_is_listed_as_fixed_and_the_stop_line_says_so(self):
         self.check()
-        with mock.patch("piggyback.kit.write_measure", side_effect=write_build("ref.json")):
+        reference_build = load("ref.json")
+        first_build_anchors = load("build.json")["anchors"]
+        for name, anchor in reference_build["anchors"].items():
+            if anchor is not None and first_build_anchors.get(name) is not None:
+                anchor["tag"] = first_build_anchors[name].get("tag")
+                anchor["text"] = first_build_anchors[name].get("text")
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(reference_build)):
             kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
         self.assertIn("Still open: none", text)
@@ -214,6 +255,18 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue((self.kit / "CHECK.md").is_file())
 
+    def test_check_refuses_a_build_with_a_different_window_width_before_writing(self):
+        data = load("build.json")
+        data["viewport"]["width"] = 1280
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(data)):
+            with self.assertRaisesRegex(
+                ValueError,
+                "The page rendered at a window width of 1280 px, not the requested "
+                "1440 px. Nothing was saved\\.",
+            ):
+                kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertFalse((self.kit / "CHECK.md").exists())
+
     def make_build(self, data, **kwargs):
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(data)) as measure:
             path = kit.check(self.kit, BUILD, allow_loopback=True, **kwargs)
@@ -286,10 +339,181 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("Impeccable: skipped: workspace too large", text)
 
     def test_detect_lists_at_most_detect_max_findings(self):
-        (self.root / "count").write_text("5", encoding="utf-8")
+        (self.fake.parent / "count").write_text("5", encoding="utf-8")
         with mock.patch.object(kit, "DETECT_MAX", 2):
             text, _ = self.make_build(load("build.json"), workspace=self.workspace)
         self.assertEqual(text.count("```page-data\nSide-tab accent border"), 2)
+
+    def test_detect_section_reports_listed_and_total_findings(self):
+        (self.fake.parent / "count").write_text("88", encoding="utf-8")
+        with mock.patch.object(kit, "DETECT_MAX", 64):
+            text, _ = self.make_build(load("build.json"), workspace=self.workspace)
+        self.assertIn(
+            "Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            "64 of 88 listed.",
+            text,
+        )
+        self.assertEqual(text.count("```page-data\nSide-tab accent border"), 64)
+
+    def test_detect_not_run_has_its_status_in_the_labelled_section(self):
+        with mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure):
+            text = kit.check(self.kit, BUILD, allow_loopback=True).read_text(encoding="utf-8")
+        self.assertIn("## Impeccable detect\n\nImpeccable: not run: no --workspace", text)
+
+    def test_attempt_stores_the_total_and_accepts_legacy_count(self):
+        (self.fake.parent / "count").write_text("88", encoding="utf-8")
+        self.check()
+        state = json.loads(
+            (self.kit / "CHECK.md").read_text().split("<!-- piggyback-check ")[1].split(" -->")[0]
+        )
+        self.assertEqual(state["attempts"][0]["warnings"], 88)
+        old = {"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 64}
+        parsed = kit._stored_attempt(old, 1)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["warnings"], 64)
+
+    def test_font_and_colour_borrow_conflicts_are_marked_from_frozen_reference(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        fingerprint["palette"]["text"] = [{"value": "rgb(255, 255, 255)", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: mona sans #FFF', "
+            "'severity':'warning', 'file':'index.html', "
+            "'snippet':'#ffffff and rgb(255, 255, 255)'}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+        self.assertIn(
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:",
+            text,
+        )
+        self.assertIn("```page-data\nMona Sans\n```", text)
+        self.assertIn("```page-data\n#ffffff\n```", text)
+
+    def test_each_opaque_colour_and_primary_font_form_is_matched(self):
+        reference = {
+            "type": {"families": [{"value": "Mona Sans, Arial, sans-serif", "share": 1}]},
+            "palette": {"text": [{"value": "#ffffff", "share": 1}]},
+        }
+        cases = (
+            ("#FFF", True),
+            ("#ffffff", True),
+            ("rgb(255, 255, 255)", True),
+            ("rgba(255, 255, 255, 1)", True),
+            ("Overused font: mona sans", True),
+            ("rgba(255, 255, 255, 0)", False),
+            ("#ffffff80", False),
+            ("Overused font: arial", False),
+        )
+        for value, marked in cases:
+            with self.subTest(value=value):
+                output = kit._finding(
+                    {"name": value, "severity": "warning", "file": "index.html", "snippet": ""},
+                    self.root,
+                    reference,
+                )
+                marks = sum(
+                    output.count(label)
+                    for label in ("Borrow conflict:", "Possible borrow conflict:")
+                )
+                self.assertEqual(marks, int(marked))
+
+    def test_repeated_reference_font_stacks_get_one_mark(self):
+        reference = {
+            "type": {
+                "families": [
+                    {"value": "Mona Sans, sans-serif", "share": 1},
+                    {"value": "Mona Sans, Arial", "share": 1},
+                ]
+            },
+            "palette": {},
+        }
+        output = kit._finding(
+            {
+                "name": "Overused font: Mona Sans",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "",
+            },
+            self.root,
+            reference,
+        )
+        self.assertEqual(output.count("Borrow conflict:"), 1)
+
+    def test_large_warning_total_is_stored_within_history_bound(self):
+        (self.fake.parent / "count").write_text("6", encoding="utf-8")
+        with mock.patch.object(kit, "WARNINGS_TOTAL_MAX", 5):
+            self.check()
+            text = self.check().read_text(encoding="utf-8")
+        self.assertIn("## Attempt 2", text)
+        self.assertNotIn("could not be read", text)
+
+    def test_canary_family_name_is_only_emitted_inside_page_data(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Canary Typeface", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: canary typeface', "
+            "'severity':'warning', 'file':'index.html', 'snippet':''}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertEqual(text.count("Canary Typeface"), 1)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+        self.assertIn("```page-data\nOverused font: canary typeface", text)
+        lines = text.splitlines()
+        inside = False
+        page_data = []
+        outside = []
+        for line in lines:
+            if line.endswith("page-data") and line.startswith("```"):
+                inside = True
+                continue
+            if inside and line.startswith("```"):
+                inside = False
+                continue
+            (page_data if inside else outside).append(line)
+        self.assertIn("Canary Typeface", "\n".join(page_data))
+        self.assertNotIn("Canary Typeface", "\n".join(outside))
+        self.assertIn("Borrow conflict", "\n".join(outside))
+        self.assertNotIn("Borrow conflict", "\n".join(page_data))
+
+    def test_marked_findings_keep_each_page_data_fence_on_a_whole_line(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Mona Sans', 'severity':'warning', "
+            "'file':'index.html', 'snippet':''}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertIn("matched in the build:", text)
+        self.assertIn("Borrow conflict", text)
+        for line in text.splitlines():
+            if "page-data" in line:
+                self.assertRegex(line, r"^`{3,}page-data$")
 
     def test_detect_text_never_shows_an_absolute_path(self):
         text = self.check().read_text(encoding="utf-8")
@@ -481,7 +705,9 @@ class KitCheckTests(unittest.TestCase):
             text = self.check().read_text(encoding="utf-8")
         self.assertIn("workspace DESIGN.md ignored", text)
         self.assertNotIn("skipped: workspace too large", text)
-        self.assertIn("Impeccable: ran", text)
+        self.assertIn(
+            "Impeccable's own findings, a separate tool from Piggyback's reference check.", text
+        )
 
     def test_the_cli_error_names_no_absolute_temp_path(self):
         full = OSError(28, "No space left", str(self.root / "stage" / "DESIGN.md"))
@@ -562,7 +788,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("## Attempt 1", text)
 
     def test_a_history_warning_count_must_be_a_small_int(self):
-        for bad in (-1, kit.DETECT_MAX + 1, True, "1"):
+        for bad in (-1, kit.WARNINGS_TOTAL_MAX + 1, True, "1"):
             with self.subTest(warnings=bad):
                 self.write_history(
                     [{"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": bad}]

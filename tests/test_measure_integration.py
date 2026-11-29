@@ -109,6 +109,11 @@ class MeasureIntegration(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_motion_types_counts_distinct_signatures_beyond_the_cap(self):
+        result = measure(f"{self.base}/motion-25-types.html", allow_loopback=True)
+        self.assertEqual(result["motion_types"], 25)
+        self.assertEqual(len(result["motion"]), 20)
+
     def test_text_anchor_boxes_hug_the_text(self):
         # The h1 block spans the viewport; its pin box must be the "Fixture heading" ink only.
         anchors = measure(f"{self.base}/index.html", allow_loopback=True)["anchors"]

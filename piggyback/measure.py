@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, netpolicy
 from .browser import ARGS, CHANNELS, NO_WEBRTC, launch
-from .fingerprint import CAPTURE_FIELDS, page_fields, page_text
+from .fingerprint import CAPTURE_FIELDS, number, page_fields, page_text
 from .proxy import EgressProxy
 
 SCRIPT = (Path(__file__).parent / "measure.js").read_text(encoding="utf-8").strip().rstrip(";")
@@ -51,6 +51,7 @@ NAVIGATED = "the scroll page navigated during its capture; measure a page that s
 SCROLL_WAIT_MS = 3_000  # the scroll page settles before its first frame
 SCROLL_ARRIVE_MS = 1_000  # a wheel move that never scrolls is recorded as null, then carried on
 SCROLL_STEPS = 5  # six frames: the top, then five equal steps down to the bottom
+MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT = 320, 320, 3840, 4320
 DENSE_MS = (0, 200, 500, 900)  # samples after each wheel move: the first second of motion
 REA_ARM_MS = 500  # REA attaches before the first wheel move
 REA_STEP_MS = 700  # pause after each wheel move, so REA sees the page's own work
@@ -538,6 +539,32 @@ def _checked_fields(value, fields):
         raise MeasureError(f"invalid capture: {exc}", kind="data") from None
 
 
+REDUCED_MOTION_SCRIPT = """() => {
+  const groups = new Map();
+  for (const a of document.getAnimations().filter((x) => x.playState === 'running')) {
+    const t = a.effect?.getComputedTiming() || {};
+    const kind = a instanceof CSSTransition ? 'transition'
+      : a instanceof CSSAnimation ? 'animation' : 'waapi';
+    const target = a.effect?.target;
+    const token = (s, max) => typeof s === 'string'
+      && new RegExp(`^[A-Za-z0-9_-]{1,${max}}$`).test(s) ? s : null;
+    const name = kind === 'animation' ? token(a.animationName, 40)
+      : kind === 'transition' ? token(a.transitionProperty, 40) : null;
+    const tag = String(target?.localName || 'other').toLowerCase();
+    const id = token(target?.id, 32), cls = token(target?.classList?.[0], 32);
+    const label = `${tag}${id ? `#${id}` : ''}${cls ? `.${cls}` : ''}`.slice(0, 64);
+    const duration = Number.isFinite(t.duration) ? t.duration : null;
+    const iterations = Number.isFinite(t.iterations) ? t.iterations : 'infinite';
+    const key = JSON.stringify([kind, name, duration, iterations]);
+    const old = groups.get(key) || {kind, name, duration, iterations, count: 0, target: label};
+    old.count++;
+    groups.set(key, old);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+  return {still_running: [...groups.values()].reduce((n, g) => n + g.count, 0), groups: rows};
+}"""
+
+
 def _capture_motion(page, screenshot, evidence=None):
     fingerprint = _checked_fields(page.evaluate(f"({SCRIPT})()"), CAPTURE_FIELDS)
     if evidence:  # opt-in: before the screenshot and reduced-motion emulation, same session
@@ -545,15 +572,13 @@ def _capture_motion(page, screenshot, evidence=None):
     if screenshot:
         page.screenshot(path=screenshot, type="png")
     page.emulate_media(reduced_motion="reduce")
-    fingerprint["reduced_motion"] = {
-        "still_running": _checked_fields(
-            page.evaluate(
-                "() => document.getAnimations()"
-                ".filter((animation) => animation.playState === 'running').length"
-            ),
-            0,
-        )
-    }
+    reduced_motion = page.evaluate(REDUCED_MOTION_SCRIPT)
+    if not isinstance(reduced_motion, dict) or number(reduced_motion.get("still_running")) is None:
+        raise MeasureError("invalid reduced-motion answer", kind="data")
+    fingerprint["reduced_motion"] = _checked_fields(
+        reduced_motion,
+        CAPTURE_FIELDS["reduced_motion"],
+    )
     return fingerprint
 
 
@@ -591,6 +616,33 @@ def _guard(egress, loopback):
     return guard
 
 
+def _page_viewport(page):
+    raw = page.evaluate(
+        """() => ({
+            window: [innerWidth, innerHeight],
+            layout_width: document.documentElement.clientWidth,
+            dpr: devicePixelRatio
+        })"""
+    )
+    try:
+        window = raw["window"]
+        values = (*window, raw["layout_width"], raw["dpr"])
+        bounds = (
+            (MIN_WIDTH, MAX_WIDTH),
+            (MIN_HEIGHT, MAX_HEIGHT),
+            (MIN_WIDTH, MAX_WIDTH),
+            (0.1, 10),
+        )
+        if len(window) != 2 or any(
+            type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high
+            for value, (low, high) in zip(values, bounds, strict=True)
+        ):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise MeasureError("the page returned an invalid viewport") from None
+    return {"window": list(window), "layout_width": values[2], "dpr": values[3]}
+
+
 def _capture_page(req, tmp):
     from playwright.sync_api import sync_playwright
 
@@ -619,6 +671,7 @@ def _capture_page(req, tmp):
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
             fingerprint = _capture_motion(page, tmp, req.get("evidence"))
+            effective_viewport = _page_viewport(page)
             try:
                 _refuse_if_moved(status, req, page, tmp)  # a script may redirect while it settles
             except MeasureError as exc:
@@ -633,6 +686,7 @@ def _capture_page(req, tmp):
                 "browser_version": browser.version,
                 "os": f"{platform.system()} {platform.release()}",
                 "viewport": {"width": width, "height": height},
+                "effective_viewport": effective_viewport,
                 "captured_at": captured_at,
             }
             scroll = _capture_scroll(ctx, req, page) if req.get("scroll_dir") else None
