@@ -176,6 +176,25 @@ class ReconTests(unittest.TestCase):
             [(p, v, u, [a, b]) for _, p, v, u, a, b in rows],
         )
 
+    def test_real_worker_recovers_use_scroll_offsets(self):
+        source = (
+            'useScroll({offset:["start 0.85","start 0.4"]});'
+            'motion.useScroll({offset:["start 0.85","start 0.4"]});'
+            '(0,motion.useScroll)({offset:["start 0.85","start 0.4"]});'
+        )
+        result = recon.recover([source], CAPTURE)
+        rows, _ = recon.schema.extract(source)
+        self.assertEqual([row[2] for row in rows], [["start 0.85", "start 0.4"]] * 3)
+        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+        self.assertEqual(
+            [
+                (r["target"], r["property"], r["value"], r["unit"], r["span"])
+                for r in result["values"]
+            ],
+            [(t, p, v, u, [a, b]) for t, p, v, u, a, b in rows],
+        )
+
     def test_total_input_refuses_whole_script_before_launch(self):
         with (
             patch.object(recon, "TOTAL_BYTES", 2 * len(GOOD) - 1),

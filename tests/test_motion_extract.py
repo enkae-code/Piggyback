@@ -246,6 +246,54 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([r[:4] for r in rows], [["unknown", "duration", 0.8, "s"]])
         self.assertEqual(missed, 0)
 
+    def test_use_scroll_offset_calls_and_rejections(self):
+        forms = [
+            'useScroll({offset:["start 0.85","start 0.4"]})',
+            'motion.useScroll({offset:["start 0.85","start 0.4"]})',
+            '(0,motion.useScroll)({offset:["start 0.85","start 0.4"]})',
+        ]
+        for source in forms:
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual(missed, 0)
+                self.assertEqual(
+                    [row[:4] for row in rows],
+                    [["unknown", "offset", ["start 0.85", "start 0.4"], "intersections"]],
+                )
+                a, b = rows[0][4:]
+                self.assertEqual(source[a:b], '["start 0.85","start 0.4"]')
+        for source in (
+            'useScroll({offset:["start end","end end","center start"]})',
+            "useScroll({offset:[[0,1],[1,0]]})",
+            'useScroll({offset:["start banana","end end"]})',
+            "useScroll({offset:x})",
+            "useScroll({offset:[`start end`,`end end`]})",
+            "useScroll(opts)",
+            'useScroll({offset:["start end","end end"]}, extra)',
+            'function useScroll({offset:["start end","end end"]}){}',
+            'wrap(motion.useScroll)({offset:["start end","end end"]})',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source)[0], [])
+
+    def test_offset_validation(self):
+        for value in (
+            ["start end", "center 0.5"],
+            ["-20px 110%", "end 100vh"],
+            ["0.5vw start", "1.2 -0.5"],
+        ):
+            self.assertTrue(motion.valid_value("offset", value, "intersections"))
+        for value in (
+            ["start end"],
+            ["start end", "end end", "center start"],
+            ["start banana", "end end"],
+            ["start 1e999", "end end"],
+            ["start end", 1],
+            [[0, 1], [1, 0]],
+            ["x" * 33, "end end"],
+        ):
+            self.assertFalse(motion.valid_value("offset", value, "intersections"))
+
     def test_bundler_alias_lenis_and_near_misses(self):
         source = "new f({anchors:e,lerp:.09,virtualScroll:()=>0})"
         rows, missed = motion.extract(source)

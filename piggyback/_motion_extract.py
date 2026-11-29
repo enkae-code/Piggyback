@@ -1,5 +1,6 @@
 """Inert literal matcher, not a JS interpreter. Ambiguous lexical goals abstain."""
 
+import json
 import math
 import re
 
@@ -143,10 +144,25 @@ def _valid_position(value, unit):
     return unit in ("px", "relative-px") and _finite(value)
 
 
+def _valid_offset(value):
+    if type(value) is not list or len(value) != 2:
+        return False
+    side = rf"(?:start|center|end|{_NUM}(?:px|%|vh|vw)?)"
+    pattern = re.compile(rf"{side} {side}")
+    for item in value:
+        if type(item) is not str or len(item) > 32 or not pattern.fullmatch(item):
+            return False
+        if any(not math.isfinite(float(number)) for number in re.findall(_NUM, item)):
+            return False
+    return True
+
+
 def valid_value(property, value, unit):
     """Parent-side schema only: no coercion and no source text required."""
     if type(property) is not str or type(unit) is not str:
         return False
+    if property == "offset":
+        return unit == "intersections" and _valid_offset(value)
     if property == "ease":
         return _valid_ease(value, unit)
     if property in ("start", "end"):
@@ -361,6 +377,13 @@ def _position(raw):
 
 
 def _literal(p, raw):
+    if p == "offset":
+        try:
+            value = json.loads(raw)
+        except (ValueError, TypeError):
+            return None, None
+        # Framer Motion useScroll: https://motion.dev/docs/react-use-scroll
+        return (value, "intersections") if _valid_offset(value) else (None, None)
     if p == "ease":
         return _ease(raw)
     if p in ("start", "end"):
@@ -548,9 +571,12 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(i, args, name)
 
-    def call(self, i, name):
-        args = list(self.fields(i + 1))
-        if args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
+    def call(self, i, name, group):
+        args = list(self.fields(group))
+        if name == "useScroll":
+            if len(args) == 1 and self.object(*args[0]):
+                self.props(args[0][0], "unknown", {"offset"})
+        elif args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
             self.call_method(i, name, args)
 
     def css(self, i, key):
@@ -586,6 +612,8 @@ class _Scan:
             self.missed += 1
 
     def is_call(self, i, name):
+        if name == "useScroll":
+            return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
         if name == "create":
@@ -594,11 +622,22 @@ class _Scan:
             return True
         return i > 0 and self.w[i - 1] == "new"
 
+    def indirect_scroll(self, i, word):
+        return (
+            word == "useScroll"
+            and i >= 5
+            and self.w[i - 5 : i - 2] == ["(", "0", ","]
+            and self.w[i - 2].isidentifier()
+            and self.w[i - 1 : i + 3] == [".", "useScroll", ")", "("]
+        )
+
     def run(self):
         for i, word in enumerate(self.w[:-1]):
             key = _string(word) or word
             if self.w[i + 1] == "(" and self.is_call(i, word):
-                self.call(i, word)
+                self.call(i, word, i + 1)
+            elif self.indirect_scroll(i, word):
+                self.call(i, word, i + 2)
             elif (
                 key in ("transition", "animation")
                 and self.w[i + 1] in (":", "=")
