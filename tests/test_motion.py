@@ -537,6 +537,28 @@ class DesignMotionTests(unittest.TestCase):
             ]
         )
 
+    def test_groups_keep_separate_properties_for_the_same_role(self):
+        first = element(index=1, tag="x-fade", opacity=1, transform=[1, 0, 0, 1, 0, 0])
+        last = element(index=1, tag="x-fade", opacity=0.5, transform=[1, 0, 0, 1, 0, 40])
+        samples = data([step(0, 0, elements=[first]), step(1, 200, elements=[last])])
+        table_rows = [line for line in motion.build(samples).splitlines() if line.startswith("| M")]
+        section = motion.design_section(samples, None)
+        block = re.search(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
+        self.assertIsNotNone(block)
+        groups = [line for line in block[2].splitlines() if "x-fade" in line]
+        expected = {}
+        for row in table_rows:
+            cells = [cell.strip() for cell in row.strip("| ").split("|")]
+            expected.setdefault((cells[1], cells[3]), []).append(cells[0])
+        self.assertEqual(len(groups), 2)
+        for prop in ("opacity (observed/runtime)", "transform (observed/runtime)"):
+            line = next(line for line in groups if f"; {prop};" in line)
+            ids, values = line.split(": ", 1)
+            cells = values.split("; ")
+            self.assertEqual(cells[0], "x-fade (observed/runtime)")
+            self.assertEqual(cells[1], prop)
+            self.assertEqual(ids.split(", "), expected[(cells[0], cells[1])])
+
     def test_summary_ids_and_unassigned_animation_match_motion_rows(self):
         table = motion.build(self.data)
         section = motion.design_section(self.data, None)
@@ -594,7 +616,7 @@ class DesignMotionTests(unittest.TestCase):
         self.assertEqual(
             sum(".box duration:" in line for line in motion.recon_section(recon).splitlines()), 2
         )
-        self.assertIn("not measured", motion.design_section(self.data, None))
+        self.assertIn("Script motion values: not measured.", motion.design_section(self.data, None))
         self.assertIn("0 found", motion.design_section(self.data, {**recon, "values": []}))
 
     def test_group_cap_keeps_section_under_24_lines(self):

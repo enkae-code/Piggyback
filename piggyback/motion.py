@@ -15,6 +15,7 @@ from .measure import PINNED
 MAX_ROWS = 40
 PIN_ROWS = MAX_ROWS // 4  # pins get their own cap, so animations cannot crowd them out
 ANIMATION_ROWS = MAX_ROWS // 2  # animations never take more than half the table
+DESIGN_GROUPS = 12  # group lines in DESIGN.md's motion summary; the rest are only in MOTION.md
 HELD_PX = 1  # a pin's top that moves this little between two samples is held
 BAR_SHARE = 0.5  # a full-width bar is shorter than this share of the viewport height
 PLACE_MAX = 120  # a pin's place text holds bounded numbers only; it is never cut short
@@ -396,6 +397,7 @@ def recon_section(recon):
 
 
 def _recon_rows(recon):
+    """MOTION.md's valid recon lines, or None when MOTION.md says Not measured."""
     if not isinstance(recon, dict) or not isinstance(recon.get("values"), list):
         return None
     missed, lost = (recon.get(k) for k in ("unvalidated", "unmeasured_scripts"))
@@ -405,6 +407,7 @@ def _recon_rows(recon):
 
 
 def _table(data):
+    """MOTION.md's rows in table order, and how many the caps left out."""
     samples = list(_samples(data))
     viewport = data.get("viewport") or {}
     pins = _pin_rows(samples, viewport)
@@ -447,9 +450,6 @@ def build(data):
     return "\n".join(lines) + "\n"
 
 
-DESIGN_GROUPS = 12
-
-
 def _design_recon_line(recon):
     rows = _recon_rows(recon)
     if rows is None:
@@ -464,6 +464,7 @@ def _design_recon_line(recon):
 
 
 def design_section(data, recon):
+    """DESIGN.md's motion summary, from MOTION.md's own rows and recon checks."""
     rows, _ = _table(data)
     viewport = data.get("viewport") or {}
     lines = [

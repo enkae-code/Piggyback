@@ -220,7 +220,6 @@ def _build(url, folder, text, allow_loopback):
     viewport = viewport_record(fp["capture"])
     refuse_viewport(viewport)
     write_new(folder / "BRIEF.md", brief_mod.brief([fp]))
-
     write_new(folder / "BUILD-PROMPT.md", build_prompt(text))
     samples = fingerprints.load(folder / "scroll-samples.json")
 
