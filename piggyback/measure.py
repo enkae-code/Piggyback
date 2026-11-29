@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, netpolicy
 from .browser import ARGS, CHANNELS, NO_WEBRTC, launch
-from .fingerprint import CAPTURE_FIELDS, page_fields, page_text
+from .fingerprint import CAPTURE_FIELDS, number, page_fields, page_text
 from .proxy import EgressProxy
 
 SCRIPT = (Path(__file__).parent / "measure.js").read_text(encoding="utf-8").strip().rstrip(";")
@@ -539,6 +539,32 @@ def _checked_fields(value, fields):
         raise MeasureError(f"invalid capture: {exc}", kind="data") from None
 
 
+REDUCED_MOTION_SCRIPT = """() => {
+  const groups = new Map();
+  for (const a of document.getAnimations().filter((x) => x.playState === 'running')) {
+    const t = a.effect?.getComputedTiming() || {};
+    const kind = a instanceof CSSTransition ? 'transition'
+      : a instanceof CSSAnimation ? 'animation' : 'waapi';
+    const target = a.effect?.target;
+    const token = (s, max) => typeof s === 'string'
+      && new RegExp(`^[A-Za-z0-9_-]{1,${max}}$`).test(s) ? s : null;
+    const name = kind === 'animation' ? token(a.animationName, 40)
+      : kind === 'transition' ? token(a.transitionProperty, 40) : null;
+    const tag = String(target?.localName || 'other').toLowerCase();
+    const id = token(target?.id, 32), cls = token(target?.classList?.[0], 32);
+    const label = `${tag}${id ? `#${id}` : ''}${cls ? `.${cls}` : ''}`.slice(0, 64);
+    const duration = Number.isFinite(t.duration) ? t.duration : null;
+    const iterations = Number.isFinite(t.iterations) ? t.iterations : 'infinite';
+    const key = JSON.stringify([kind, name, duration, iterations]);
+    const old = groups.get(key) || {kind, name, duration, iterations, count: 0, target: label};
+    old.count++;
+    groups.set(key, old);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+  return {still_running: [...groups.values()].reduce((n, g) => n + g.count, 0), groups: rows};
+}"""
+
+
 def _capture_motion(page, screenshot, evidence=None):
     fingerprint = _checked_fields(page.evaluate(f"({SCRIPT})()"), CAPTURE_FIELDS)
     if evidence:  # opt-in: before the screenshot and reduced-motion emulation, same session
@@ -546,15 +572,13 @@ def _capture_motion(page, screenshot, evidence=None):
     if screenshot:
         page.screenshot(path=screenshot, type="png")
     page.emulate_media(reduced_motion="reduce")
-    fingerprint["reduced_motion"] = {
-        "still_running": _checked_fields(
-            page.evaluate(
-                "() => document.getAnimations()"
-                ".filter((animation) => animation.playState === 'running').length"
-            ),
-            0,
-        )
-    }
+    reduced_motion = page.evaluate(REDUCED_MOTION_SCRIPT)
+    if not isinstance(reduced_motion, dict) or number(reduced_motion.get("still_running")) is None:
+        raise MeasureError("invalid reduced-motion answer", kind="data")
+    fingerprint["reduced_motion"] = _checked_fields(
+        reduced_motion,
+        CAPTURE_FIELDS["reduced_motion"],
+    )
     return fingerprint
 
 

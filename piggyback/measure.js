@@ -405,6 +405,7 @@
     spacing,
     container_width: container,
     motion,
+    motion_types: motionCounts.size,
     effects: {
       gradient_text: gradientTexts.length,
       tinted_icon_squares: tintedIconSquares.length,

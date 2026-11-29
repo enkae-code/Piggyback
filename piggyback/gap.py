@@ -160,6 +160,12 @@ def _valid_motion(page):
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
+def _motion_capped(page):
+    rows = _valid_motion(page)
+    total = fp.number(fp.get(page, "motion_types"))
+    return total > len(rows) if total is not None else len(rows) >= 20
+
+
 def _absent_rows(counts, other, side):
     """Signatures in `counts` that `other` lacks, as motion rows labelled with `side`."""
     rows = []
@@ -193,43 +199,104 @@ def _still_rows(ref, build):
     """Animations still running under reduced motion; only more than the reference is a fix."""
     ref_still, build_still = _still(ref), _still(build)
     if ref_still is not None and build_still is not None and build_still > ref_still:
-        return [
-            (
-                "reduced_motion",
-                "fix the build: more animations still running with reduced motion requested — "
-                f"build: {fp.fmt(build_still)}, reference: {fp.fmt(ref_still)} (whole document)",
-            )
-        ]
+        groups = fp.get(build, "reduced_motion", "groups") or []
+        details = "\n".join(_still_group_text(group) for group in groups)
+        detail = (
+            "fix the build: more animations still running with reduced motion requested — "
+            f"build: {fp.fmt(build_still)}, reference: {fp.fmt(ref_still)} (whole document)"
+            + ("\n" + fp.page_data(details, 512) if details else "")
+        )
+        return [("reduced_motion", detail)]
     return []
+
+
+def _still_group_text(group):
+    duration = group.get("duration")
+    duration_text = (
+        f"{fp.fmt(duration)}ms" if fp.number(duration) is not None else "unknown duration"
+    )
+    return (
+        f"{group.get('kind')}: {group.get('name') or 'unnamed'}, {duration_text}, "
+        f"{group.get('iterations')} iterations — {group.get('count')} elements at "
+        f"{group.get('target')}"
+    )
 
 
 def _motion_rows(ref, build):
     """Evidence-shaped motion differences; signatures are compared by kind and properties."""
     ref_rows, build_rows = _valid_motion(ref), _valid_motion(build)
+    ref_counts, build_counts = _counts(ref_rows), _counts(build_rows)
+    return (
+        _motion_total_rows(ref, build, ref_rows, build_rows)
+        + _motion_absence_rows(ref, build, ref_counts, build_counts)
+        + _count_rows(build_counts, ref_counts)
+        + _still_rows(ref, build)
+    )
+
+
+def _motion_total_rows(ref, build, ref_rows, build_rows):
     rows = []
-    if len(ref_rows) != len(build_rows):
+    ref_total, build_total = (
+        fp.number(fp.get(ref, "motion_types")),
+        fp.number(fp.get(build, "motion_types")),
+    )
+    if ref_total is not None and build_total is not None:
+        if ref_total != build_total:
+            rows.append(
+                (
+                    "motion_total",
+                    "motion signatures in whole document: "
+                    f"{fp.fmt(build_total)} → {fp.fmt(ref_total)}",
+                )
+            )
+    elif not _motion_capped(ref) and not _motion_capped(build) and len(ref_rows) != len(build_rows):
         rows.append(
             (
                 "motion_total",
                 f"motion signatures in whole document: {len(build_rows)} → {len(ref_rows)}",
             )
         )
-    ref_counts, build_counts = _counts(ref_rows), _counts(build_rows)
-    rows += _absent_rows(build_counts, ref_counts, "present in build, absent in reference")
-    rows += _absent_rows(ref_counts, build_counts, "present in reference, absent in build")
-    rows += _count_rows(build_counts, ref_counts)
-    return rows + _still_rows(ref, build)
+    return rows
+
+
+def _motion_absence_rows(ref, build, ref_counts, build_counts):
+    rows = []
+    for page, counts, other, side in (
+        (ref, build_counts, ref_counts, "reference"),
+        (build, ref_counts, build_counts, "build"),
+    ):
+        missing = counts.keys() - other.keys()
+        if missing and _motion_capped(page):
+            total = fp.number(fp.get(page, "motion_types"))
+            suffix = f" ({fp.fmt(total)} in all)" if total is not None else ""
+            rows.append(
+                (
+                    None,
+                    f"Motion: the {side} capture lists only the 20 motion types used by the most "
+                    f"elements{suffix}, so types beyond those weren't compared.",
+                )
+            )
+        else:
+            rows += _absent_rows(
+                counts,
+                other,
+                f"present in {'build' if page is ref else 'reference'}, absent in {side}",
+            )
+    return rows
 
 
 def gap(ref, build):
     """Pins for the differences between a reference and a build fingerprint."""
     anchor_rows, anchor_absent = _anchor_rows(ref, build)
     page_rows, page_absent = _page_rows(ref, build)
-    motion_rows = [(concept, detail, None, None) for concept, detail in _motion_rows(ref, build)]
+    motion = _motion_rows(ref, build)
+    motion_rows = [(concept, detail, None, None) for concept, detail in motion if concept]
+    not_found = (
+        anchor_absent + page_absent + [(None, detail) for concept, detail in motion if not concept]
+    )
     pins = [
         Pin(number, *row) for number, row in enumerate(anchor_rows + page_rows + motion_rows, 1)
     ]
-    not_found = anchor_absent + page_absent
     return pins + [Pin(None, None, text, None, None) for _, text in not_found]
 
 
@@ -256,12 +323,25 @@ def _counts_known(ref, build):
 def _motion_compared(ref, build):
     found = set()
     if _has_motion(ref) and _has_motion(build):
-        found |= {"motion_total", "motion_only_one_page"}
+        if _totals_known(ref, build):
+            found.add("motion_total")
+        elif _both_uncapped(ref, build):
+            found.add("motion_total")
+        if _both_uncapped(ref, build):
+            found.add("motion_only_one_page")
         if _counts_known(ref, build):
             found.add("motion_reach")
     if _still(ref) is not None and _still(build) is not None:
         found.add("reduced_motion")
     return found
+
+
+def _totals_known(ref, build):
+    return all(fp.number(fp.get(page, "motion_types")) is not None for page in (ref, build))
+
+
+def _both_uncapped(ref, build):
+    return not _motion_capped(ref) and not _motion_capped(build)
 
 
 def _kept(ref, build, name):

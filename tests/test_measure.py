@@ -33,7 +33,7 @@ class FakePage:
 
     def evaluate(self, script):
         if "playState" in script:
-            return 0
+            return {"still_running": 0, "groups": []}
         if "innerWidth" in script:
             return {"window": [1440, 900], "layout_width": 1440, "dpr": 1}
         if "fonts" in script:
@@ -109,6 +109,11 @@ def run_capture(shot, on_shot):
 
 
 class MeasureRefusalTests(unittest.TestCase):
+    def test_capture_receipt_keeps_requested_viewport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_capture(Path(tmp) / "shot.png", lambda _page, path: Path(path).touch())
+        self.assertEqual(result["capture"]["viewport"], {"width": 1440, "height": 900})
+
     def test_page_viewport_rejects_invalid_values(self):
         cases = [
             {},
@@ -143,7 +148,9 @@ class MeasureRefusalTests(unittest.TestCase):
         class FakePage:
             def evaluate(self, script):
                 calls.append("count" if "playState" in script else "fingerprint")
-                return 2 if "playState" in script else {"motion": []}
+                if "playState" in script:
+                    return {"still_running": 2, "groups": []}
+                return {"motion": []}
 
             def screenshot(self, **kwargs):
                 calls.append("screenshot")
@@ -153,7 +160,7 @@ class MeasureRefusalTests(unittest.TestCase):
 
         result = measure_mod._capture_motion(FakePage(), "capture.png")
         self.assertEqual(calls, ["fingerprint", "screenshot", "emulate", "count"])
-        self.assertEqual(result["reduced_motion"], {"still_running": 2})
+        self.assertEqual(result["reduced_motion"], {"still_running": 2, "groups": []})
 
     def test_hint_only_when_loopback_would_be_allowed(self):
         with self.assertRaises(MeasureError) as ctx:

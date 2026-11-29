@@ -122,6 +122,22 @@ CAPTURE_FIELDS = {
             "box": (BOX_FIELDS,),
         }
     ],
+    "motion_types": (0,),
+    "reduced_motion": {
+        "still_running": 0,
+        "groups": (
+            "bounded_items",
+            {
+                "kind": "motion_kind",
+                "name": ("motion_name",),
+                "duration": ("motion_duration",),
+                "iterations": "iterations",
+                "count": 0,
+                "target": 64,
+            },
+            5,
+        ),
+    },
     "effects": {
         "gradient_text": 0,
         "tinted_icon_squares": 0,
@@ -133,6 +149,8 @@ CAPTURE_FIELDS = {
 
 
 def _page_scalar(value, spec):
+    if spec in {"iterations", "motion_duration", "motion_name", "motion_kind"}:
+        return _motion_scalar(value, spec)
     if spec == 0:
         if number(value) is None:
             raise ValueError("expected finite page number")
@@ -148,19 +166,63 @@ def _page_scalar(value, spec):
     return value
 
 
+def _motion_scalar(value, spec):
+    if spec in {"iterations", "motion_duration"}:
+        return "infinite" if value == "infinite" and spec == "iterations" else number(value)
+    return _motion_text(value, spec)
+
+
+def _motion_text(value, spec):
+    if spec == "motion_name":
+        return (
+            value
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", value)
+            else None
+        )
+    if not isinstance(value, str):
+        raise ValueError("expected page string")
+    return value if value in {"animation", "transition", "waapi"} else None
+
+
 def page_fields(value, fields):
     """Project only producer-owned fields; reject malformed shapes before publishing."""
+    if isinstance(fields, tuple) and fields and fields[0] == "bounded_items":
+        return _bounded_items(value, fields[1], fields[2])
     if isinstance(fields, tuple):
         return None if value is None else page_fields(value, fields[0])
     if isinstance(fields, dict):
-        if not isinstance(value, dict):
-            raise ValueError("expected page object")
-        return {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
+        return _page_object(value, fields)
     if isinstance(fields, list):
-        if not isinstance(value, list):
-            raise ValueError("expected page array")
-        return [page_fields(item, fields[0]) for item in value]
+        return _page_array(value, fields[0])
     return _page_scalar(value, fields)
+
+
+def _page_object(value, fields):
+    if not isinstance(value, dict):
+        raise ValueError("expected page object")
+    return {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
+
+
+def _page_array(value, item_spec):
+    if not isinstance(value, list):
+        raise ValueError("expected page array")
+    return [page_fields(item, item_spec) for item in value]
+
+
+def _bounded_items(value, item_spec, maximum):
+    if not isinstance(value, list):
+        raise ValueError("expected page array")
+    found = []
+    for item in value:
+        try:
+            projected = page_fields(item, item_spec)
+        except (ValueError, TypeError):
+            continue
+        if projected.get("kind") is not None and number(projected.get("count")) is not None:
+            found.append(projected)
+        if len(found) == maximum:
+            break
+    return found
 
 
 def page_data(value, limit=MAX_TEXT):

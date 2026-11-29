@@ -8,6 +8,36 @@ from piggyback import fingerprint, measure
 
 
 class PageJsonTests(unittest.TestCase):
+    def test_reduced_motion_groups_drop_malformed_and_normalize_values(self):
+        projected = fingerprint.page_fields(
+            [
+                {
+                    "kind": "animation",
+                    "name": 3,
+                    "duration": float("inf"),
+                    "iterations": "infinite",
+                    "count": 2,
+                    "target": "div.good",
+                },
+                {"kind": "bad", "name": "valid", "count": 1, "target": "p"},
+                {"kind": "transition", "count": "bad", "target": "p"},
+            ],
+            fingerprint.CAPTURE_FIELDS["reduced_motion"]["groups"],
+        )
+        self.assertEqual(
+            projected,
+            [
+                {
+                    "kind": "animation",
+                    "name": None,
+                    "duration": None,
+                    "iterations": "infinite",
+                    "count": 2,
+                    "target": "div.good",
+                }
+            ],
+        )
+
     def test_shared_text(self):
         self.assertEqual(fingerprint.page_text("a\x00\u202e\u2069\nb`c", 4), "a b`")
         self.assertEqual(len(fingerprint.page_text("x" * 1000)), 60)
@@ -21,7 +51,7 @@ class PageJsonTests(unittest.TestCase):
                 "anchors": {"heading": {"text": "a" * 300, "box": {"x": 1, "canary": 1}}},
                 "motion": [{"props": ["--page\x00prop"]}],
             },
-            0,
+            {"still_running": 0, "groups": []},
         ]
         result = measure._capture_motion(page, None)
         self.assertNotIn("canary", json.dumps(result))
@@ -53,7 +83,7 @@ class PageJsonTests(unittest.TestCase):
                     },
                     "motion": [{"kind": kind}],
                 },
-                1,
+                {"still_running": 1, "groups": []},
             ]
             return measure._capture_motion(page, None)
 

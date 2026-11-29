@@ -833,7 +833,7 @@ class MeasureHookOff(unittest.TestCase):
             def evaluate(self, script, *_):
                 self.calls.append(("evaluate", script[:20]))
                 if "playState" in script:
-                    return 0
+                    return {"still_running": 0, "groups": []}
                 return {"anchors": {"heading": None}}
 
             def screenshot(self, **_):
@@ -852,7 +852,7 @@ class MeasureHookOff(unittest.TestCase):
         page = Page()
         out = m._capture_motion(page, None)
         self.assertEqual(out["anchors"], {"heading": None})
-        self.assertEqual(out["reduced_motion"], {"still_running": 0})
+        self.assertEqual(out["reduced_motion"], {"still_running": 0, "groups": []})
         self.assertNotIn("context", [c[0] for c in page.calls])
 
 
