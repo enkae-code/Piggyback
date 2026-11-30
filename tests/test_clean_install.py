@@ -547,10 +547,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                         ],
                     ),
                 ):
-                    clean_install.main()
+                    status = clean_install.main()
 
                 failures = json.loads((out / "clean-install.json").read_text())["failures"]
                 self.assertEqual(set(failures), expected)
+                # The hosted job passes or fails on this exit status, not on the report.
+                self.assertEqual(status, 1 if expected else 0)
                 self.assertEqual(checked, ["kit-1", "kit-2"])
                 self.assertTrue((out / "07-check-cold.log").exists())
                 self.assertTrue((out / "09-check-warm.log").exists())
