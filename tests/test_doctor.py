@@ -237,6 +237,73 @@ print(out.getvalue())
             'uvx --from "piggyback-design[measure]==0.2.1" playwright install chromium', output
         )
 
+    def test_browser_hint_uses_bundled_missing_executable_error(self):
+        from piggyback.browser import BrowserUnavailable
+
+        errors = {
+            "chrome": (
+                "BrowserType.launch: Chromium distribution 'chrome' is not found at "
+                "/opt/google/chrome/chrome"
+            ),
+            "bundled chromium": (
+                "BrowserType.launch: Executable doesn't exist at "
+                "/home/runner/.cache/ms-playwright/chromium_headless_shell-1255/"
+                "chrome-headless-shell-linux64/chrome-headless-shell"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(
+                tmp,
+                launch_error=BrowserUnavailable(
+                    "; ".join(f"{k}: {v}" for k, v in errors.items()), errors=errors
+                ),
+            )
+
+        self.assertEqual(code, 1)
+        self.assertIn("browser: FAILED chrome: BrowserType.launch:", output)
+        self.assertIn("Install the browser with:", output)
+
+    def test_browser_hint_uses_bundled_sandbox_error_not_chrome_text(self):
+        from piggyback.browser import BrowserUnavailable
+
+        errors = {
+            "chrome": "BrowserType.launch: Executable doesn't exist at /opt/google/chrome/chrome",
+            "bundled chromium": (
+                "BrowserType.launch: Target page, context or browser has been closed"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(
+                tmp,
+                launch_error=BrowserUnavailable(
+                    "; ".join(f"{k}: {v}" for k, v in errors.items()), errors=errors
+                ),
+            )
+
+        self.assertEqual(code, 1)
+        self.assertNotIn("Install the browser with:", output)
+        self.assertIn("Chromium would not start with its sandbox", output)
+
+    def test_browser_hint_uses_install_command_when_both_are_missing(self):
+        from piggyback.browser import BrowserUnavailable
+
+        errors = {
+            "chrome": "BrowserType.launch: Executable doesn't exist at /opt/google/chrome/chrome",
+            "bundled chromium": (
+                "BrowserType.launch: Executable doesn't exist at /home/runner/chrome"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output = self.run_doctor(
+                tmp,
+                launch_error=BrowserUnavailable(
+                    "; ".join(f"{k}: {v}" for k, v in errors.items()), errors=errors
+                ),
+            )
+
+        self.assertEqual(code, 1)
+        self.assertIn("Install the browser with:", output)
+
 
 if __name__ == "__main__":
     unittest.main()
