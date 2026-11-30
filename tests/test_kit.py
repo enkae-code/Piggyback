@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from piggyback import kit, tools
+from piggyback import __version__, kit, tools
 from piggyback import measure as measure_mod
 from piggyback.cli import main
 from tests.test_mcp import call
@@ -1796,7 +1796,9 @@ class SigtermUnwinds(unittest.TestCase):
             name: hashlib.sha256((kit_dir / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (kit_dir / "kit.json").write_text(json.dumps({"artifacts": digests}), encoding="utf-8")
+        (kit_dir / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
         proc, pid = self.run_then_sigterm(
             "kit",
             "check",

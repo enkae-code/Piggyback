@@ -240,12 +240,21 @@ def _motion_rows(ref, build):
     """Evidence-shaped motion differences; signatures are compared by kind and properties."""
     ref_rows, build_rows = _valid_motion(ref), _valid_motion(build)
     ref_counts, build_counts = _counts(ref_rows), _counts(build_rows)
-    return (
-        _motion_total_rows(ref, build, ref_rows, build_rows)
-        + _motion_absence_rows(ref, build, ref_counts, build_counts)
-        + _count_rows(build_counts, ref_counts)
-        + _still_rows(ref, build)
-    )
+    rows = _motion_total_rows(ref, build, ref_rows, build_rows)
+    if _exact(ref, build):
+        rows += _motion_absence_rows(ref, build, ref_counts, build_counts)
+        rows += _count_rows(build_counts, ref_counts)
+    else:
+        rows.extend(
+            (
+                None,
+                f"Motion: the {side} capture has motion whose easing or properties were too long "
+                "to record, so motion signatures weren't compared.",
+            )
+            for page, side in ((ref, "reference"), (build, "build"))
+            if _lossy(page)
+        )
+    return rows + _still_rows(ref, build)
 
 
 def _motion_total_rows(ref, build, ref_rows, build_rows):
@@ -328,9 +337,7 @@ def _has_motion(page):
 def _counts_known(ref, build):
     """Every signature on both pages has a numeric count on both sides."""
     ref_counts, build_counts = _counts(_valid_motion(ref)), _counts(_valid_motion(build))
-    if (ref_counts.keys() - build_counts.keys() and _motion_capped(build)) or (
-        build_counts.keys() - ref_counts.keys() and _motion_capped(ref)
-    ):
+    if _capped_motion_missing(ref_counts, build_counts, ref, build):
         return False
     return all(
         ref_counts[key] is not None and build_counts[key] is not None
@@ -338,20 +345,39 @@ def _counts_known(ref, build):
     )
 
 
+def _lossy(page):
+    """A motion row whose easing or properties the capture projection dropped or cut."""
+    return any(row.get("lossy") is True for row in _valid_motion(page))
+
+
+def _exact(ref, build):
+    """Motion signatures compare exactly unless cut. A capture compared with itself is exact."""
+    return ref is build or not (_lossy(ref) or _lossy(build))
+
+
+def _capped_motion_missing(ref_counts, build_counts, ref, build):
+    return bool(
+        (ref_counts.keys() - build_counts.keys() and _motion_capped(build))
+        or (build_counts.keys() - ref_counts.keys() and _motion_capped(ref))
+    )
+
+
 def _motion_compared(ref, build):
     found = set()
     if _has_motion(ref) and _has_motion(build):
-        if _totals_known(ref, build):
-            found.add("motion_total")
-        elif _both_uncapped(ref, build):
-            found.add("motion_total")
-        if _both_uncapped(ref, build):
-            found.add("motion_only_one_page")
-        if _counts_known(ref, build):
-            found.add("motion_reach")
+        found |= _motion_concepts_compared(ref, build)
     if _still(ref) is not None and _still(build) is not None:
         found.add("reduced_motion")
     return found
+
+
+def _motion_concepts_compared(ref, build):
+    total = {"motion_total"} if _totals_known(ref, build) or _both_uncapped(ref, build) else set()
+    signatures = (
+        {"motion_only_one_page"} if _both_uncapped(ref, build) and _exact(ref, build) else set()
+    )
+    reach = {"motion_reach"} if _counts_known(ref, build) and _exact(ref, build) else set()
+    return total | signatures | reach
 
 
 def _totals_known(ref, build):

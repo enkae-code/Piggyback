@@ -104,6 +104,28 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
 
 
 class CappedMotionTests(unittest.TestCase):
+    def test_lossy_motion_is_uncomparable_but_same_capture_is_exact(self):
+        lossy = {"motion": [{"kind": "animation", "props": ["opacity"], "count": 1, "lossy": True}]}
+        build = {"motion": [{"kind": "transition", "props": ["transform"], "count": 1}]}
+
+        pins = gap_mod.gap(lossy, build)
+        self.assertTrue(
+            any("reference capture has motion whose easing or properties" in p.detail for p in pins)
+        )
+        self.assertFalse(any("lists only the 20 motion types" in p.detail for p in pins))
+        self.assertFalse(any(p.concept in {"motion_only_one_page", "motion_reach"} for p in pins))
+        self.assertFalse({"motion_only_one_page", "motion_reach"} & gap_mod.compared(lossy, build))
+        self.assertTrue({"motion_only_one_page", "motion_reach"} <= gap_mod.compared(lossy, lossy))
+        self.assertFalse(any("too long to record" in p.detail for p in gap_mod.gap(lossy, lossy)))
+        self.assertFalse(
+            any(p.concept and p.concept.startswith("motion_") for p in gap_mod.gap(lossy, lossy))
+        )
+
+    def test_lossy_rows_do_not_change_unknown_total_comparison(self):
+        ref = {"motion": [{"kind": "a", "count": 1, "lossy": True}, {"kind": "b", "count": 1}]}
+        build = {"motion": [{"kind": "a", "count": 1}]}
+        self.assertIn("motion_total", [p.concept for p in gap_mod.gap(ref, build)])
+
     def test_motion_signatures_are_literal_inside_fenced_rows(self):
         common = {
             "kind": "fade_in",

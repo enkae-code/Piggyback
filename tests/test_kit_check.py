@@ -12,7 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from piggyback import kit, tools
+from piggyback import __version__, kit, tools
+from piggyback import fingerprint as fp
 from piggyback.cli import main
 from piggyback.measure import MeasureError
 from tests.test_tool_fakes import impeccable_engine, impeccable_engine_key, verify_fake
@@ -94,7 +95,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
         self.workspace = self.root / "site"
         self.workspace.mkdir()
         (self.workspace / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
@@ -116,8 +119,8 @@ class KitCheckTests(unittest.TestCase):
         identity_patch.start()
         self.addCleanup(identity_patch.stop)
         self.fake.write_text(
-            f"#!{sys.executable}\\nfrom pathlib import Path\\n"
-            f"Path({str(self.root / 'shim-marker')!r}).touch()\\n",
+            f"#!{sys.executable}\nfrom pathlib import Path\n"
+            f"Path({str(self.root / 'shim-marker')!r}).touch()\n",
             encoding="utf-8",
         )
         self.fake.chmod(0o755)
@@ -138,6 +141,21 @@ class KitCheckTests(unittest.TestCase):
             return kit.check(
                 self.kit, build, workspace=workspace or self.workspace, allow_loopback=True
             )
+
+    def test_check_refuses_a_kit_from_another_version_without_echoing_it(self):
+        for version in ("0.0.0", None, "/home/brodey/0.2"):
+            with self.subTest(version=version):
+                data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+                if version is None:
+                    data.pop("piggyback", None)
+                else:
+                    data["piggyback"] = version
+                (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ValueError, "^kit made by another Piggyback version; make a new kit$"
+                ) as caught:
+                    self.check()
+                self.assertNotIn("/home/brodey/0.2", str(caught.exception))
 
     def test_check_accepts_a_020_shaped_kit_json(self):
         data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
@@ -175,7 +193,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
         seen = self.engine.parent / "seen-design.md"
         self.write_engine(
             f"#!{sys.executable}\nimport json, os, shutil, sys\n"
@@ -245,15 +265,16 @@ class KitCheckTests(unittest.TestCase):
             "count": 1,
         }
         reference["motion"] = [signature]
-        reference["motion_types"] = 1
+        reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         (self.kit / "kit.json").write_text(
             json.dumps(
                 {
+                    "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
                         for name in ("fingerprint.json", "DESIGN.md")
-                    }
+                    },
                 }
             ),
             encoding="utf-8",
@@ -295,10 +316,11 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "kit.json").write_text(
             json.dumps(
                 {
+                    "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
                         for name in ("fingerprint.json", "DESIGN.md")
-                    }
+                    },
                 }
             ),
             encoding="utf-8",
@@ -313,38 +335,114 @@ class KitCheckTests(unittest.TestCase):
         )
 
         reference["motion"] = [
-            {
-                "kind": f"other_{index}",
-                "duration": 100,
-                "delay": 0,
-                "props": ["opacity"],
-                "easing": "linear",
-                "count": 1,
-            }
-            for index in range(20)
+            signature,
+            *[
+                {
+                    "kind": f"other_{index}",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": "linear",
+                    "count": 1,
+                }
+                for index in range(19)
+            ],
         ]
         reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         (self.kit / "kit.json").write_text(
             json.dumps(
                 {
+                    "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
                         for name in ("fingerprint.json", "DESIGN.md")
-                    }
+                    },
                 }
             ),
             encoding="utf-8",
         )
-        build = load("build.json")
-        build["motion"] = [signature]
-        build["motion"][0]["count"] = 1
-        build["motion_types"] = 1
+        build = json.loads(json.dumps(reference))
+        build["motion"] = [
+            signature,
+            *[
+                {
+                    "kind": f"build_other_{index}",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": "linear",
+                    "count": 1,
+                }
+                for index in range(19)
+            ],
+        ]
+        build["motion_types"] = 21
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
             kit.check(self.kit, BUILD, allow_loopback=True)
 
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
-        self.assertIn("Uncomparable: motion_reach", text.split("## Attempt 2", 1)[1])
+        attempt_two = text.split("## Attempt 2", 1)[1]
+        self.assertIn("Still open: none", attempt_two)
+        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            attempt_two,
+        )
+
+    def test_distinct_long_easings_are_uncomparable_through_kit_check(self):
+        reference = load("ref.json")
+        long_easings = [
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")",
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5 + 1:g}%" for i in range(41)) + ")",
+        ]
+        reference["motion"] = fp.page_fields(
+            [
+                {
+                    "kind": "animation",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": long_easings[0],
+                    "count": 1,
+                }
+            ],
+            fp.CAPTURE_FIELDS["motion"],
+        )
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
+        build = json.loads(json.dumps(reference))
+        build["motion"] = fp.page_fields(
+            [
+                {
+                    "kind": "animation",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": long_easings[1],
+                    "count": 1,
+                }
+            ],
+            fp.CAPTURE_FIELDS["motion"],
+        )
+
+        text, measure = self.make_build(build)
+
+        measure.assert_called_once()
+        self.assertIn("Still open: none", text)
+        self.assertIn("Uncomparable: motion_only_one_page", text)
+        self.assertRegex(text, r"Uncomparable: [^\n]*motion_reach")
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            text,
+        )
 
     def test_uncapped_one_page_signature_is_still_compared_as_absent(self):
         build = load("build.json")
@@ -377,7 +475,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
         with mock.patch("piggyback.kit.write_measure") as measure:
             with self.assertRaisesRegex(ValueError, "the reference viewport is out of range"):
                 self.check()
@@ -567,7 +667,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
         self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: mona sans #FFF', "
@@ -631,6 +733,65 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("Borrow conflict:", output)
 
+    def test_font_marks_match_only_the_capped_snippet(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        finding = {
+            "name": "Overused font",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "x " * (kit.TEXT_MAX // 2) + "Primary font: inter",
+        }
+        output = kit._finding(finding, self.root, reference)
+        self.assertNotIn("Borrow conflict:", output)
+
+        finding["snippet"] = "Primary font: inter"
+        output = kit._finding(finding, self.root, reference)
+        self.assertIn("Borrow conflict:", output)
+
+    def test_font_marks_match_complete_families_in_name_or_snippet(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        cases = (
+            ("Overused font", "Primary font: inter display", False),
+            ("Overused font", "Primary font: google inter", False),
+            ("Overused font", "Primary font: inter", True),
+            ("Overused font", 'font-family: "Inter", sans-serif', True),
+            ("Overused font: inter", "body text", True),
+        )
+        for name, snippet, marked in cases:
+            with self.subTest(name=name, snippet=snippet):
+                output = kit._finding(
+                    {"name": name, "severity": "warning", "file": "index.html", "snippet": snippet},
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
+
+        reference["type"]["families"] = [{"value": "serif", "share": 1}]
+        output = kit._finding(
+            {
+                "name": "Overused font",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: sans-serif",
+            },
+            self.root,
+            reference,
+        )
+        self.assertNotIn("Borrow conflict:", output)
+
+        reference["type"]["families"] = [{"value": "Roboto", "share": 1}]
+        output = kit._finding(
+            {
+                "name": "Overused font",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: roboto",
+            },
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
     def test_repeated_reference_font_stacks_get_one_mark(self):
         reference = {
             "type": {
@@ -669,7 +830,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
         self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: canary typeface', "
@@ -706,7 +869,9 @@ class KitCheckTests(unittest.TestCase):
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
             for name in ("fingerprint.json", "DESIGN.md")
         }
-        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
         self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: Mona Sans', 'severity':'warning', "

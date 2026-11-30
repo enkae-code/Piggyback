@@ -200,7 +200,20 @@ def page_fields(value, fields):
 def _page_object(value, fields):
     if not isinstance(value, dict):
         raise ValueError("expected page object")
-    return {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
+    projected = {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
+    if fields is CAPTURE_FIELDS["motion"][0] and _motion_projection_is_lossy(value, projected):
+        projected["lossy"] = True
+    return projected
+
+
+def _motion_projection_is_lossy(source, projected):
+    easing = source.get("easing")
+    if isinstance(easing, str) and projected.get("easing") is None:
+        return True
+    props = source.get("props")
+    return isinstance(props, list) and any(
+        isinstance(prop, str) and len(prop) > 40 for prop in props
+    )
 
 
 def _page_array(value, item_spec):

@@ -409,7 +409,10 @@ def verified(kit_dir, names):
         raise ValueError("the kit must be a real folder, not a link")
     files = {name: _read(folder, name, FROZEN_MAX[name]) for name in names}
     kit_raw = _read(folder, "kit.json", KIT_JSON_MAX)
-    _frozen(_kit_json(kit_raw), files)
+    _kit_data = _kit_json(kit_raw)
+    if _kit_data.get("piggyback") != __version__:
+        raise ValueError("kit made by another Piggyback version; make a new kit")
+    _frozen(_kit_data, files)
     return {**files, "kit.json": kit_raw}
 
 
@@ -430,45 +433,21 @@ def _is_file(folder, name):
         return False
 
 
-def _count(block, key):
-    """How many ids the '<key>: ' line of an attempt lists, or None if the line is missing."""
-    line = next((line for line in block if line.startswith(f"{key}:")), None)
-    if line is None:
-        return None
-    names = line.split(":", 1)[1].strip()
-    return 0 if names in ("", "none") else len(names.split(", "))
-
-
 def _check_summary(folder):
-    """The latest attempt's number and counts, from one '## Attempt ' block: the number and the
-    counts always belong to the same attempt. None when no attempt is recorded."""
+    """The latest attempt's number and counts from CHECK.md's validated footer record."""
     if not os.path.lexists(folder / "CHECK.md"):
         return None
-    try:
-        raw = read_plain(folder / "CHECK.md", CHECK_MAX)
-    except (OSError, ValueError):
+    state = _state(folder)
+    if not isinstance(state, dict):
         return UNSUMMARISED
-    if raw is None:
+    attempts = _attempts(state.get("attempts"))
+    if attempts is None or not attempts:
         return UNSUMMARISED
-    lines = raw.decode("utf-8", "replace").splitlines()
-    starts = [i for i, line in enumerate(lines) if line.startswith("## Attempt ")]
-    if not starts:
-        return None
-    block = lines[starts[-1] :]
-    number = _attempt_number(block[0])
-    counts = {key: _count(block, key) for key in ("Fixed", "Still open", "Uncomparable")}
-    if number is None or None in counts.values():
-        return UNSUMMARISED
+    latest = attempts[-1]
     return (
-        f"Attempt {number}: open {counts['Still open']}, fixed {counts['Fixed']}, "
-        f"uncomparable {counts['Uncomparable']}"
+        f"Attempt {latest['n']}: open {len(latest['open'])}, fixed {len(latest['fixed'])}, "
+        f"uncomparable {len(latest['uncomparable'])}"
     )
-
-
-def _attempt_number(heading):
-    """The attempt number of a '## Attempt N' heading: a short ASCII number, or None."""
-    number = heading[len("## Attempt ") :].strip()
-    return number if number.isascii() and number.isdigit() and len(number) <= 6 else None
 
 
 def readiness(kit_dir, files):
@@ -644,6 +623,18 @@ def _reference_values(reference):
     return fonts, {colour for value in colours if (colour := _colour(value))}
 
 
+def _complete_family(text, family):
+    """Whether text contains family as a complete, case-insensitive name."""
+    for match in re.finditer(re.escape(family), text, re.I):
+        before = text[: match.start()].rstrip()
+        after = text[match.end() :].lstrip()
+        if (not before or not re.match(r"[\w-]", before[-1])) and (
+            not after or not re.match(r"[\w-]", after[0])
+        ):
+            return True
+    return False
+
+
 def _finding(item, stage, reference=None):
     """One finding's page-data block plus any borrow-conflict marks."""
     if not isinstance(item, dict):
@@ -660,21 +651,33 @@ def _finding(item, stage, reference=None):
         if isinstance(item.get(key), str)
     )
     fonts, colours = _reference_values(reference or {})
+
+    font_text = tuple(
+        fingerprints.page_text(item.get(key), TEXT_MAX)
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+    )
     marks = [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family)}"
-        for family in fonts
-        if re.search(rf"(?<![\w-]){re.escape(family)}(?![\w-])", text, re.I)
+        for family in filter(
+            lambda family: any(_complete_family(text, family) for text in font_text), fonts
+        )
     ]
-    seen_colours = set()
-    for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):
-        colour = _colour(value)
-        if colour in colours and colour not in seen_colours:
-            marks.append(
-                "Possible borrow conflict: the reference's frozen fingerprint.json "
-                f"uses this colour:\n{fingerprints.page_data(colour)}"
-            )
-            seen_colours.add(colour)
+    matched_colours = dict.fromkeys(
+        filter(
+            colours.__contains__,
+            map(
+                _colour,
+                re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text),
+            ),
+        )
+    )
+    marks.extend(
+        "Possible borrow conflict: the reference's frozen fingerprint.json "
+        f"uses this colour:\n{fingerprints.page_data(colour)}"
+        for colour in matched_colours
+    )
     return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 

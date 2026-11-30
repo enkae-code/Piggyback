@@ -40,6 +40,33 @@ def rewrite(kit, name, text):
     (kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
 
 
+def check_record(*attempts):
+    previous = [
+        {
+            "n": n,
+            "open": opened,
+            "fixed": fixed,
+            "uncomparable": [],
+            "warnings": 0,
+            "anchors": {},
+        }
+        for n, opened, fixed in attempts[:-1]
+    ]
+    n, opened, fixed = attempts[-1]
+    current = {
+        "n": n,
+        "open": opened,
+        "fixed": fixed,
+        "uncomparable": [],
+        "warnings": [],
+        "warning_total": 0,
+        "anchors": {},
+        "diffs": "",
+        "impeccable": "not run",
+    }
+    return kit_mod._check_text("0" * 64, previous, current, "", "example.com")
+
+
 def with_fingerprint(kit, change):
     """The kit's frozen fingerprint with change(data) applied, its digests kept consistent."""
     data = load("ref.json")
@@ -74,6 +101,22 @@ class KitStartup(unittest.TestCase):
     def test_kit_and_ref_are_mutually_exclusive(self):
         done = cli("--kit", str(self.kit), "--ref", REF_URL)
         self.assertEqual(done.returncode, 2, done.stderr)
+
+    def test_a_kit_from_another_version_refuses_to_start_without_echoing_it(self):
+        message = b"kit made by another Piggyback version; make a new kit"
+        for version in ("0.0.0", None, "/home/brodey/0.2"):
+            with self.subTest(version=version):
+                data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+                if version is None:
+                    data.pop("piggyback", None)
+                else:
+                    data["piggyback"] = version
+                (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
+                done = cli("--kit", str(self.kit))
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(message, done.stderr)
+                self.assertNotIn(b"/home/brodey/0.2", done.stderr)
+                self.assertEqual(done.stdout, b"")
 
     def test_a_clean_kit_serves_and_lists_get_kit(self):
         done = cli("--kit", str(self.kit), "--build", BUILD_URL, stdin=json.dumps(LIST).encode())
@@ -307,9 +350,6 @@ class KitMode(unittest.TestCase):
 
     def test_get_kit_renders_structured_fields_only(self):
         rewrite(self.kit, "BRIEF.md", "# Brief\n\nSee /home/brodey/notes.md\n")
-        data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
-        data["piggyback"] = "/home/brodey/0.2"
-        (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
         brief = (self.kit / "BRIEF.md").read_bytes()
         session = kit_session(self.kit, BUILD_URL, self.fake)
         text = self.text(exchange(session, call("get_kit"))[0])
@@ -319,7 +359,7 @@ class KitMode(unittest.TestCase):
             body.splitlines(),
             [
                 "Kit ready: fingerprint.json, DESIGN.md, BRIEF.md and MOTION.md match kit.json.",
-                "Piggyback unknown, kit schema 1.",
+                f"Piggyback {__version__}, kit schema 1.",
                 "Other files present: none.",
                 f"BRIEF.md: 3 lines, {len(brief)} bytes.",
                 "MOTION.md: 2 rows.",
@@ -387,14 +427,15 @@ class KitMode(unittest.TestCase):
         text = self.text(exchange(session, call("get_kit"))[0])
         self.assertLess(len(text), 2000)
 
-    def test_a_long_valid_looking_version_is_shown_as_unknown(self):
+    def test_a_long_valid_looking_version_is_refused(self):
         data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
         data["piggyback"] = "1.2.3-" + "a" * 8192
         (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
-        session = kit_session(self.kit, BUILD_URL, self.fake)
-        text = self.text(exchange(session, call("get_kit"))[0])
-        self.assertIn("Piggyback unknown, kit schema 1.", text)
-        self.assertLess(len(text), 2000)
+        done = cli("--kit", str(self.kit))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"kit made by another Piggyback version; make a new kit", done.stderr)
+        self.assertNotIn(b"a" * 7, done.stderr)
+        self.assertLess(len(done.stderr), 2000)
 
     def test_a_huge_integer_schema_is_shown_as_unknown(self):
         data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
@@ -417,13 +458,21 @@ class KitMode(unittest.TestCase):
 
     def test_get_kit_shows_the_latest_check_md_attempt_as_counts(self):
         (self.kit / "CHECK.md").write_text(
-            "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: accent\nUncomparable: none\n\n"
-            "## Attempt 2\n\nFixed: accent\nStill open: heading type\nUncomparable: none\n",
+            check_record((1, ["accent"], []), (2, ["heading_type"], ["accent"])),
             encoding="utf-8",
         )
         text = self.text(self.replies(call("get_kit"))[0])
         self.assertIn("Attempt 2: open 1, fixed 1, uncomparable 0", text)
         self.assertNotIn("heading type", text)
+
+    def test_get_kit_summary_ignores_attempt_heading_in_detector_quote(self):
+        check = check_record((1, ["accent"], []))
+        marker = check.rfind(kit_mod.MARKER)
+        check = check[:marker] + "```\n## Attempt sample\n```\n\n" + check[marker:]
+        (self.kit / "CHECK.md").write_text(check, encoding="utf-8")
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Attempt 1: open 1, fixed 0, uncomparable 0", text)
+        self.assertNotIn("present (not summarised)", text)
 
     def test_an_unparseable_check_md_is_only_present(self):
         (self.kit / "CHECK.md").write_text("## Attempt 3\n\njunk\n", encoding="utf-8")
@@ -431,11 +480,10 @@ class KitMode(unittest.TestCase):
         self.assertIn("present (not summarised)", text)
 
     def test_kit_mode_errors_and_check_md_carry_no_absolute_path(self):
-        (self.kit / "CHECK.md").write_text(
-            f"# Check\n\n## Attempt 1\n\nFixed: none\nStill open: accent\nUncomparable: none\n\n"
-            f"- found at {self.root}/site/x.html\n",
-            encoding="utf-8",
-        )
+        check = check_record((1, ["accent"], []))
+        marker = check.rfind(kit_mod.MARKER)
+        check = check[:marker] + f"- found at {self.root}/site/x.html\n" + check[marker:]
+        (self.kit / "CHECK.md").write_text(check, encoding="utf-8")
 
         def boom(url, **_):
             raise MeasureError(f"browser failed in {self.root}/tmp/run")
