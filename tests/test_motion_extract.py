@@ -165,8 +165,10 @@ class MotionExtractTests(unittest.TestCase):
 
     def test_scrolltrigger_uses_trigger_or_literal_pin_not_tween_target(self):
         cases = {
-            ("gsap.to('.animated', {duration: 1, scrollTrigger: {pin: '.pinned', "
-             "start: 'top bottom', end: '+=500', scrub: 0.5}})"): [
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: {pin: '.pinned', "
+                "start: 'top bottom', end: '+=500', scrub: 0.5}})"
+            ): [
                 [".animated", "duration", 1.0, "s"],
                 [".pinned", "start", "top bottom", "position"],
                 [".pinned", "end", 500.0, "relative-px"],
