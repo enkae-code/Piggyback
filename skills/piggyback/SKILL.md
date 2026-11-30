@@ -7,6 +7,8 @@ description: Use when comparing a UI build with a reference design or creating a
 
 Use Piggyback's pinned CLI to measure a reference and check your build. Every Piggyback command uses this exact package pin: `uvx --from "piggyback-design[measure]==0.2.1" piggyback …`.
 
+That pin installs Playwright 1.65.2, whose Chromium is version 159.0.8154.6 (Playwright build 1255): the pairing the cold installs were tested with on Linux, macOS and Windows.
+
 ## Permission and URLs
 
 Ask the user in chat and wait for a yes before your first `uvx` run: it downloads the engine. Ask and wait before any install, including the browser, Impeccable, REA or Craft. Nothing is installed as a side effect. Run `uvx --from "piggyback-design[measure]==0.2.1" piggyback doctor` first. It names each missing piece and its exact install command or release link; ask before running any install command.

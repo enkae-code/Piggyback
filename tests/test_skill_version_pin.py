@@ -59,13 +59,27 @@ class VersionPinTests(unittest.TestCase):
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
-                    # Any runner (npx, bunx, pnpm dlx) counts: the pins are what's checked.
-                    for command in re.findall(r"\bskills(?:@[^\s]+)?\s+add\b[^\n]*", invocation):
-                        if not re.search(rf"\bskills@{re.escape(cli_version)}\s+add\b", command):
-                            bad.append("skills CLI unpinned or wrong")
-                        if not re.search(
-                            rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command
+                    try:
+                        tokens = [
+                            token.strip("`.,") for token in shlex.split(invocation, comments=True)
+                        ]
+                    except ValueError:
+                        if re.search(r"\bskills(@\S+)?\s+add\b", invocation):
+                            bad.append("skills install line doesn't parse")
+                        continue
+                    for index, token in enumerate(tokens):
+                        if (
+                            not re.fullmatch(r"skills(?:@\S+)?", token)
+                            or index + 1 >= len(tokens)
+                            or tokens[index + 1] != "add"
                         ):
+                            continue
+                        if token != f"skills@{cli_version}":
+                            bad.append("skills CLI unpinned or wrong")
+                        target = next(
+                            (arg for arg in tokens[index + 2 :] if not arg.startswith("-")), None
+                        )
+                        if target != f"enkae-code/piggyback@v{__version__}":
                             bad.append("Piggyback skill tag unpinned or wrong")
             for snippet in re.findall(r"`([^`]+)`", text):
                 for invocation in shell_invocations(snippet):
@@ -156,6 +170,11 @@ class VersionPinTests(unittest.TestCase):
             "impeccable@latest",
             "https://github.com/enkae-code/piggyback/blob/v0.2.0/LICENSE",
             "npx skills add enkae-code/piggyback@v0.2.0 --skill piggyback",
+            (
+                "npx skills@1.9.0 add enkae-code/piggyback --skill piggyback "
+                "# enkae-code/piggyback@v0.2.1"
+            ),
+            'npx "skills" add enkae-code/piggyback@v0.2.1 --skill piggyback',
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
@@ -278,6 +297,18 @@ class VersionPinTests(unittest.TestCase):
         for mutated, reason in mutations:
             with self.subTest(rejects=reason):
                 self.assertNotEqual(drift(mutated), [], reason)
+
+    def test_measure_extra_and_skill_name_the_tested_playwright_version(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        requirements = project["project"]["optional-dependencies"]["measure"]
+
+        self.assertEqual(len(requirements), 1)
+        match = re.fullmatch(r"playwright==(\d+\.\d+\.\d+)", requirements[0])
+        if match is None:
+            self.fail(f"measure extra must pin Playwright exactly: {requirements}")
+        version = match.group(1)
+        skill = (ROOT / "skills/piggyback/SKILL.md").read_text()
+        self.assertIn(f"Playwright {version}", skill)
 
     def test_skill_uvx_commands_and_project_version_match_package_version(self):
         skill = (ROOT / "skills/piggyback/SKILL.md").read_text()
