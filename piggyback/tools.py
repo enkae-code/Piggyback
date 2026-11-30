@@ -736,10 +736,13 @@ def craft_steps(binary, folder, host, stops):
     stops: (step, scroll_y, arrival_png, late_png). Returns the step numbers whose frames changed.
     Creates folder exclusively, with only Piggyback's numeric HANDOFF.md.
     """
-    with tempfile.TemporaryDirectory(prefix="piggyback-craft-") as scratch:
-        changed, text = _craft_compare(binary, Path(scratch) / "recon.cany", host, stops)
-        if unsafe_tree(scratch):
-            raise ToolError("unsafe output")
+    try:
+        with tempfile.TemporaryDirectory(prefix="piggyback-craft-") as scratch:
+            changed, text = _craft_compare(binary, Path(scratch) / "recon.cany", host, stops)
+            if unsafe_tree(scratch):
+                raise ToolError("unsafe output")
+    except OSError:
+        raise ToolError("cannot start") from None
     try:
         folder.mkdir()
     except OSError:  # never publish into an existing folder or through a link

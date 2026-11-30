@@ -1365,6 +1365,24 @@ class CraftStageTests(KitCase):
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
+    def test_craft_scratch_setup_failure_fails_the_stage_and_keeps_the_kit(self):
+        real_temporary_directory = tools.tempfile.TemporaryDirectory
+
+        def fail_craft_scratch(*args, **kwargs):
+            if kwargs.get("prefix") == "piggyback-craft-":
+                raise PermissionError(13, "Permission denied")
+            return real_temporary_directory(*args, **kwargs)
+
+        with mock.patch.object(
+            tools.tempfile, "TemporaryDirectory", side_effect=fail_craft_scratch
+        ):
+            data, out, _ = self.make()
+        self.assertEqual(data["stages"]["craft"], failed_craft(data, "cannot start"))
+        self.assertTrue((out / "kit.json").exists())
+
+    @unittest.skipUnless(
+        os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
+    )
     def test_identical_frames_have_a_null_box_and_no_hypothesis(self):
         same = {
             "id": EVIDENCE,
