@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from piggyback import format as ref_format
-from piggyback.cli import check_refs, run_measure, viewport_arg
-from piggyback.measure import MeasureError
+from piggyback.cli import check_refs, main, run_measure, viewport_arg
+from piggyback.measure import MeasureError, receipt_refusal
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
 
@@ -24,6 +24,58 @@ class StderrErrorTests(unittest.TestCase):
         self.assertEqual(
             stderr.getvalue(), "measure failed: net::ERR_HTTP_RESPONSE_CODE_FAILURE second line\n"
         )
+
+    def test_kit_commands_do_not_print_page_chosen_redirect_host(self):
+        marker = "pb-marker-7f3a"
+        error = MeasureError(
+            receipt_refusal(200, "https://ref.example/", f"https://{marker}.example/x")
+        )
+        commands = (
+            ["kit", "https://ref.example/", "--out", "kit", "--request", "test"],
+            ["kit", "check", "--kit", "kit", "--build", "https://build.example/"],
+        )
+        seams = ("piggyback.cli.kit_mod.make", "piggyback.cli.kit_mod.check")
+        for argv, seam in zip(commands, seams, strict=True):
+            with self.subTest(argv=argv), patch(seam, side_effect=error):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(main(argv), 1)
+                message = stderr.getvalue()
+                self.assertIn(
+                    "page redirected to another host: ask the user for the address to measure",
+                    message,
+                )
+                self.assertNotIn(marker, message)
+
+
+class SkillOptionTests(unittest.TestCase):
+    def test_dynamic_options_use_equals_form(self):
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        text = skill.read_text(encoding="utf-8")
+        for option in ("out", "request", "kit", "build", "workspace"):
+            with self.subTest(option=option):
+                self.assertNotIn(f"--{option} '", text)
+
+    def test_kit_parser_accepts_leading_dash_request_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp) / "kit.json"
+            kit.write_text(
+                '{"stages": {"craft": {"state": "done"}, "rea": {"state": "done"}, '
+                '"impeccable": {"state": "done"}}}',
+                encoding="utf-8",
+            )
+            with patch("piggyback.cli.kit_mod.make", return_value=kit) as make:
+                self.assertEqual(
+                    main(["kit", "https://example.com", "--out=kit", "--request=-polish"]), 0
+                )
+        self.assertEqual(make.call_args.args[2], "-polish")
+
+    def test_kit_check_parser_accepts_leading_dash_kit_value(self):
+        with patch("piggyback.cli.kit_mod.check", return_value="CHECK.md") as check:
+            self.assertEqual(
+                main(["kit", "check", "--kit=-work", "--build=https://example.com"]), 0
+            )
+        self.assertEqual(check.call_args.args[0], "-work")
 
 
 class ViewportArgTests(unittest.TestCase):

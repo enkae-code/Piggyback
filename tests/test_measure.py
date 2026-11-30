@@ -242,9 +242,19 @@ class ReceiptAndLoopbackTests(unittest.TestCase):
                 refusal = receipt_refusal(status, "https://ref.example/", "https://ref.example/")
                 self.assertEqual(
                     refusal,
-                    f"page answered HTTP {status} from ref.example: measure a page that loads "
-                    "with 2xx",
+                    f"page answered HTTP {status}: measure a page that loads with 2xx",
                 )
+
+    def test_refusals_never_include_page_chosen_host(self):
+        marker = "pb-marker-7f3a"
+        self.assertNotIn(
+            marker,
+            receipt_refusal(200, "https://ref.example/", f"https://{marker}.example/x"),
+        )
+        self.assertNotIn(
+            marker,
+            receipt_refusal(404, "https://ref.example/", f"https://{marker}.example/"),
+        )
 
     def test_no_http_response_is_refused(self):
         self.assertEqual(
@@ -255,15 +265,17 @@ class ReceiptAndLoopbackTests(unittest.TestCase):
     def test_2xx_on_same_host_passes(self):
         self.assertIsNone(receipt_refusal(200, "https://ref.example/a", "https://ref.example/b"))
 
-    def test_redirect_to_another_host_is_refused_by_name(self):
+    def test_redirect_to_another_host_is_refused_without_name(self):
         refusal = receipt_refusal(200, "https://ref.example/", "https://other.example/")
-        self.assertIn("https://other.example/", refusal)
+        self.assertEqual(
+            refusal, "page redirected to another host: ask the user for the address to measure"
+        )
 
     def test_a_redirect_while_the_page_settles_is_refused(self):
         class Moved:
             url = "https://other.example/"
 
-        with self.assertRaisesRegex(MeasureError, "redirected to https://other.example/"):
+        with self.assertRaisesRegex(MeasureError, "redirected to another host"):
             measure_mod._refuse_if_moved(200, {"url": "https://ref.example/"}, Moved())
 
     def test_subdomain_of_localhost_is_refused_even_with_loopback_allowed(self):
