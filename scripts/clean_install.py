@@ -426,6 +426,7 @@ def main():
             versions[name] = "missing"
     t = time.monotonic()
     sizes = {}
+    components = {}
     for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
         if label == "warm":
             spans["cold"] = round(time.monotonic() - t, 3)
@@ -501,36 +502,38 @@ def main():
                 )
                 for item in home.iterdir()
             }
+
+            def configured_path(argv, fallback):
+                executable = shutil.which(argv[0], path=env["PATH"])
+                if not executable:
+                    return fallback
+                result = subprocess.run(
+                    [executable, *argv[1:]],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    check=False,
+                )
+                return (
+                    Path(result.stdout.strip())
+                    if result.returncode == 0 and result.stdout.strip()
+                    else fallback
+                )
+
+            uv_cache = configured_path(["uv", "cache", "dir"], root / "uv-cache-missing")
+            npm_cache = configured_path(
+                ["npm", "config", "get", "cache"], root / "npm-cache-missing"
+            )
+            browser_dirs = list(root.rglob("ms-playwright"))
+            browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
+            components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
     spans["warm"] = round(time.monotonic() - t, 3)
     server.shutdown()
     server.server_close()
-
-    def configured_path(argv, fallback):
-        executable = shutil.which(argv[0], path=env["PATH"])
-        if not executable:
-            return fallback
-        result = subprocess.run(
-            [executable, *argv[1:]],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            check=False,
-        )
-        return (
-            Path(result.stdout.strip())
-            if result.returncode == 0 and result.stdout.strip()
-            else fallback
-        )
-
-    uv_cache = configured_path(["uv", "cache", "dir"], root / "uv-cache-missing")
-    npm_cache = configured_path(["npm", "config", "get", "cache"], root / "npm-cache-missing")
-    browser_dirs = list(root.rglob("ms-playwright"))
-    browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
-    components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
 
     browser_is_cold = browser_cold(
         cold,
