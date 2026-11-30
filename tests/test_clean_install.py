@@ -531,6 +531,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                         side_effect=lambda name, **_kw: f"/stub/{name}",
                     ),
                     patch.object(clean_install.subprocess, "run", side_effect=run),
+                    # On macOS, platform.platform() runs `file` through the stubbed run.
+                    patch.object(clean_install.platform, "platform", return_value="stub"),
                     patch.object(
                         sys,
                         "argv",

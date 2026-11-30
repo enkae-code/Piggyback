@@ -16,6 +16,11 @@ GOOD = b"e.to(t,{duration:.8})"
 
 
 class ReconTests(unittest.TestCase):
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_confirmed_boundary_selector_is_published_unchanged(self):
         selector = "." + "x" * 59
         source = f'e.to("{selector}",{{duration:1}})'
@@ -35,6 +40,11 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(stored["recon"]["values"][0]["target"], selector)
         self.assertIn(f"{selector} duration:", motion_report.recon_section(result))
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_over_limit_selector_recovers_as_unknown(self):
         selector = "." + "x" * 60
         result = recon.recover([f'e.to("{selector}",{{duration:1}})'], CAPTURE)
