@@ -1,3 +1,4 @@
+import json
 import re
 import shlex
 import tomllib
@@ -28,8 +29,6 @@ def shell_invocations(text):
             parts.append(text[start:index].strip())
             if char == "|" and index + 1 < len(text) and text[index + 1] == "|":
                 index += 1
-            elif char == "&" and index + 1 < len(text) and text[index + 1] == "&":
-                index += 1
             start = index + 1
         elif char == "&":
             parts.append(text[start:index].strip())
@@ -59,11 +58,18 @@ class VersionPinTests(unittest.TestCase):
             """Check each documented install command at its own target boundary."""
             bad = []
             for line in text.splitlines():
-                for command in re.findall(r"\bskills(?:@[^\s]+)?\s+add\b[^\n]*", line):
-                    if not re.search(rf"\bskills@{re.escape(cli_version)}\s+add\b", line):
-                        bad.append("skills CLI unpinned or wrong")
-                    if not re.search(rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command):
-                        bad.append("Piggyback skill tag unpinned or wrong")
+                for invocation in shell_invocations(line):
+                    for command in re.findall(
+                        r"\bnpx\s+skills(?:@[^\s]+)?\s+add\b[^\n]*", invocation
+                    ):
+                        if not re.search(
+                            rf"\bnpx\s+skills@{re.escape(cli_version)}\s+add\b", command
+                        ):
+                            bad.append("skills CLI unpinned or wrong")
+                        if not re.search(
+                            rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command
+                        ):
+                            bad.append("Piggyback skill tag unpinned or wrong")
             for snippet in re.findall(r"`([^`]+)`", text):
                 for invocation in shell_invocations(snippet):
                     try:
@@ -96,6 +102,36 @@ class VersionPinTests(unittest.TestCase):
                                         bad.append(
                                             f"{name} install unpinned or wrong: {invocation}"
                                         )
+            for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
+                try:
+                    config = json.loads(block)
+                except json.JSONDecodeError:
+                    continue
+                servers = config.get("mcpServers")
+                if not isinstance(servers, dict):
+                    continue
+                for server in servers.values():
+                    if not isinstance(server, dict):
+                        continue
+                    command, args = server.get("command"), server.get("args")
+                    if command == "uvx":
+                        if not isinstance(args, list):
+                            bad.append("JSON uvx invocation unpinned or wrong")
+                            continue
+                        short = args[:1] == [f"piggyback-design[measure]=={__version__}"]
+                        long = args[:3] == [
+                            "--from",
+                            f"piggyback-design[measure]=={__version__}",
+                            "piggyback",
+                        ]
+                        if not (short or long):
+                            bad.append("JSON uvx invocation unpinned or wrong")
+                    elif command == "npx" and (
+                        not isinstance(args, list)
+                        or "-y" not in args
+                        or f"rea-agents@{pins['rea-agents']}" not in args
+                    ):
+                        bad.append("JSON rea-agents invocation unpinned or wrong")
             for spec in re.findall(r"piggyback-design\[[^\]]+\](?:==[^\s\"'`)]+)?", text):
                 if spec.rstrip(".,;:").partition("==")[2] != __version__:
                     bad.append(spec)
@@ -175,6 +211,47 @@ class VersionPinTests(unittest.TestCase):
                 f'`uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor; '
                 "uvx piggyback kit`",
                 "second uvx invocation",
+            ),
+            (
+                readme.replace(
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback",
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback "
+                    "&& npx skills add enkae-code/piggyback",
+                    1,
+                ),
+                "second skills invocation without a tag",
+            ),
+            (
+                readme.replace(
+                    '"piggyback-design[measure]==0.2.1",',
+                    '"piggyback-design",',
+                    1,
+                ),
+                "bare JSON engine argument",
+            ),
+            (
+                readme.replace(
+                    '"piggyback-design[measure]==0.2.1",',
+                    '"piggyback-design[measure]",',
+                    1,
+                ),
+                "JSON engine argument without version",
+            ),
+            (
+                readme.replace(
+                    '"piggyback-design[measure]==0.2.1",',
+                    '"piggyback-design[measure]==0.2.0",',
+                    1,
+                ),
+                "wrong JSON engine version",
+            ),
+            (
+                readme.replace(
+                    '"--from", "piggyback-design[measure]==0.2.1", "piggyback",',
+                    '"--from", "piggyback-design[measure]", "piggyback",',
+                    1,
+                ),
+                "JSON --from argument without version",
             ),
         )
         for mutated, reason in mutations:
