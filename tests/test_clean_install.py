@@ -15,7 +15,8 @@ class CleanInstallParsingTests(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "clean"
+            temp = Path(temp).resolve()  # the record holds resolved paths (/private/var, RUNNER~1)
+            root = temp / "clean"
             root.mkdir()
             uv = root / ".cache/uv"
             browsers = root / ".cache/ms-playwright"
@@ -25,7 +26,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 folder.mkdir(parents=True)
                 (folder / "data").write_bytes(b"x" * size)
 
-            outside = Path(temp) / "external-npm-cache"
+            outside = temp / "external-npm-cache"
             outside.mkdir()
             result = clean_install.component_footprints(root, uv, browsers, prefix, outside)
 
@@ -41,7 +42,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             missing = root / "home/.cache/uv"
             result = clean_install.component_footprints(root, missing, missing, missing, missing)
             self.assertEqual(

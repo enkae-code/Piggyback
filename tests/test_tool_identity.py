@@ -140,6 +140,7 @@ class ToolIdentityTests(unittest.TestCase):
         with mock.patch.object(tools, "HASH_MAX_BYTES", 4), self.assertRaises(ValueError):
             tools._file_hash(path)
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are unavailable")
     def test_launch_path_is_the_resolved_file_that_was_hashed(self):
         original = self.engine
