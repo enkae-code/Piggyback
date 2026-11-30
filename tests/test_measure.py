@@ -544,7 +544,9 @@ class ReaPassTests(unittest.TestCase):
         self.assertIsNot(cleaned_on[0], threading.current_thread())
         self.assertIsInstance(cleaned_args[0][4], float)
         self.assertGreaterEqual(cleaned_args[0][4], started)
-        self.assertLessEqual(cleaned_args[0][4], started + measure_mod.REA_STAGE_S + 0.01)
+        # On Windows before Python 3.13, time.monotonic ticks about every 15.6 ms: allow one tick.
+        tick = time.get_clock_info("monotonic").resolution
+        self.assertLessEqual(cleaned_args[0][4], started + measure_mod.REA_STAGE_S + 0.01 + tick)
         self.assertEqual(result, {"state": "captured", "version": "6.7.0", "blocked": 0})
         folder, observation = published.call_args.args
         self.assertEqual(folder, Path(REA_REQ["scroll_dir"]).parent)
