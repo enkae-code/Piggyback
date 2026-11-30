@@ -691,7 +691,11 @@ class KitCheckTests(unittest.TestCase):
 
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
-        for stack, marked in (('"Acme, Inter, Display", Arial', False), ("Inter, Arial", True)):
+        for stack, marked in (
+            ('"Acme, Inter, Display", Arial', False),
+            ("Inter, Arial", True),
+            ('Inter, "O\\"Brien", Arial', True),
+        ):
             with self.subTest(stack=stack):
                 reference = {
                     "type": {

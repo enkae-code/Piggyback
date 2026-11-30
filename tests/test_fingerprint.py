@@ -99,6 +99,21 @@ class MotionProjectionTests(unittest.TestCase):
         self.assertTrue(projected[3]["lossy"])
         self.assertEqual(projected[3]["props"], ["x" * 40])
 
+    def test_motion_property_projection_loss_is_recorded(self):
+        rows = [
+            {"easing": "ease-in", "props": ["--A\u200cB"]},
+            {"easing": "ease-in", "props": ["--A\u200dB"]},
+            {"easing": "ease-in", "props": ["opacity", "transform"]},
+        ]
+
+        projected: list[dict] = fp.page_fields(rows, fp.CAPTURE_FIELDS["motion"])
+
+        self.assertNotIn("lossy", projected[2])
+        self.assertEqual(projected[0]["props"], ["--A B"])
+        self.assertEqual(projected[1]["props"], ["--A B"])
+        self.assertTrue(projected[0]["lossy"])
+        self.assertTrue(projected[1]["lossy"])
+
 
 class LoadTests(unittest.TestCase):
     def write(self, data):
@@ -141,6 +156,9 @@ class FontTests(unittest.TestCase):
             ('"Inter, Arial', None, None),
             ('Inter, "Font+Co", Arial', "Inter, Arial", "Inter"),
             ('Inter, "A, Roboto, B", Arial', "Inter, Arial", "Inter"),
+            ('Inter, "O\\"Brien", Arial', "Inter, Arial", "Inter"),
+            ('Inter, "O\\\\", Arial', "Inter, Arial", "Inter"),
+            ('"A\\"B, C", Arial', None, None),
             ('"Helvetica Neue", Arial', "Helvetica Neue, Arial", "Helvetica Neue"),
             ("Inter, Arial", "Inter, Arial", "Inter"),
             ('"Font+Co"', None, None),

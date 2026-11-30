@@ -215,9 +215,7 @@ def _motion_projection_is_lossy(source, projected):
     props = source.get("props")
     if any(key in source and projected.get(key) is None for key in ("duration", "delay")):
         return True
-    return isinstance(props, list) and any(
-        isinstance(prop, str) and len(prop) > 40 for prop in props
-    )
+    return isinstance(props, list) and projected.get("props") != props
 
 
 def _page_array(value, item_spec):
@@ -329,8 +327,13 @@ def _font_parts(value):
     parts = []
     start = 0
     quote = None
+    escaped = False
     for index, char in enumerate(value):
-        if quote:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote:
             if char == quote:
                 quote = None
         elif char in "'\"":
