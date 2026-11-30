@@ -345,7 +345,8 @@ def main():
     except (OSError, ValueError) as exc:
         spec = None
         step("spec", input_text=str(exc), acceptable=())
-    doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
+    engine = f"piggyback-design[measure] @ {wheels[0].as_uri()}"
+    doctor_cmd = ["uvx", "--from", engine, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
     label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
@@ -439,7 +440,7 @@ def main():
             [
                 "uvx",
                 "--from",
-                spec,
+                engine,
                 "piggyback",
                 "kit",
                 url,
@@ -454,7 +455,10 @@ def main():
         )
         step(f"kit-{label}", cmd, timeout=600) if cmd else None
         try:
-            data = json.loads((kit / "kit.json").read_text(encoding="utf-8"))
+            raw_manifest = kit_mod.read_plain(kit / "kit.json", kit_mod.KIT_JSON_MAX)
+            if raw_manifest is None:
+                raise ValueError("kit.json is not a plain file")
+            data = json.loads(raw_manifest.decode("utf-8"))
             if data.get("piggyback") != version:
                 raise ValueError("kit version mismatch")
             records[-1]["stages"] = data.get("stages", {})
@@ -469,7 +473,7 @@ def main():
             [
                 "uvx",
                 "--from",
-                spec,
+                engine,
                 "piggyback",
                 "kit",
                 "check",
@@ -570,12 +574,16 @@ def main():
         "steps": records,
         "failures": sorted(set(failures)),
     }
-    for _key, source, name in (
-        ("kit-1/CHECK.md", root / "kit-1/CHECK.md", "CHECK.md"),
-        ("kit-1/kit.json", root / "kit-1/kit.json", "kit.json"),
+    for source, name, cap in (
+        (root / "kit-1/CHECK.md", "CHECK.md", kit_mod.CHECK_MAX),
+        (root / "kit-1/kit.json", "kit.json", kit_mod.KIT_JSON_MAX),
     ):
-        if source.is_file():
-            shutil.copyfile(source, out / name)
+        try:
+            archived = kit_mod.read_plain(source, cap)
+        except (OSError, ValueError):
+            continue
+        if archived is not None:
+            (out / name).write_bytes(archived)
     (out / "clean-install.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     rows = []
     for record in records:
