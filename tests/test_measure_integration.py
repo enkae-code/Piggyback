@@ -202,6 +202,11 @@ class MeasureIntegration(unittest.TestCase):
         self.assertEqual(len(result["groups"]), 1)
         self.assertEqual(result["groups"][0]["count"], 1)
 
+    def test_unbounded_timing_keeps_other_motion_rows(self):
+        result = measure(f"{self.base}/motion-unbounded-timing.html", allow_loopback=True)
+        self.assertTrue(any(row["duration"] == 1000 for row in result["motion"]))
+        self.assertTrue(any(row["duration"] is None and row["lossy"] for row in result["motion"]))
+
     def test_motion_types_counts_distinct_signatures_beyond_the_cap(self):
         result = measure(f"{self.base}/motion-25-types.html", allow_loopback=True)
         self.assertEqual(result["motion_types"], 25)

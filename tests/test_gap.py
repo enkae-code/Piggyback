@@ -104,6 +104,37 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
 
 
 class CappedMotionTests(unittest.TestCase):
+    def test_non_fixed_timing_uses_lossy_notice(self):
+        lossy = {
+            "motion": [
+                {
+                    "kind": "animation",
+                    "duration": None,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "count": 1,
+                    "lossy": True,
+                }
+            ]
+        }
+        build = {
+            "motion": [
+                {
+                    "kind": "animation",
+                    "duration": 1000,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "count": 1,
+                }
+            ]
+        }
+        expected = (
+            "Motion: the reference capture has motion whose easing or properties were too long "
+            "to record, or whose timing isn't a fixed number of milliseconds, so motion "
+            "signatures weren't compared."
+        )
+        self.assertIn(expected, [pin.detail for pin in gap_mod.gap(lossy, build)])
+
     def test_lossy_motion_is_uncomparable_but_same_capture_is_exact(self):
         lossy = {"motion": [{"kind": "animation", "props": ["opacity"], "count": 1, "lossy": True}]}
         build = {"motion": [{"kind": "transition", "props": ["transform"], "count": 1}]}
@@ -199,6 +230,40 @@ class CappedMotionTests(unittest.TestCase):
         self.assertEqual(len(notes), 2)
         self.assertTrue(any("reference capture" in note for note in notes))
         self.assertTrue(any("build capture" in note for note in notes))
+
+    def test_cap_notes_are_emitted_even_when_lossy_rows_stop_comparison(self):
+        capped = {
+            "motion": [{"kind": f"type_{i}", "count": 1} for i in range(20)],
+            "motion_types": 25,
+        }
+        lossy_capped = {
+            **capped,
+            "motion": [{**row, "lossy": i == 0} for i, row in enumerate(capped["motion"])],
+        }
+        uncapped_lossy = {
+            "motion": [{"kind": f"type_{i}", "count": 1, "lossy": i == 0} for i in range(3)],
+            "motion_types": 3,
+        }
+        cases = (
+            ("both capped and build lossy", capped, lossy_capped, 1, 1),
+            ("reference capped and build uncapped lossy", capped, uncapped_lossy, 1, 0),
+            ("both capped and exact", capped, dict(capped), 1, 1),
+        )
+        for name, ref, build, reference_notes, build_notes in cases:
+            with self.subTest(name=name):
+                details = [pin.detail for pin in gap_mod.gap(ref, build)]
+                self.assertEqual(
+                    sum("reference capture lists only the 20 motion types" in d for d in details),
+                    reference_notes,
+                )
+                self.assertEqual(
+                    sum("build capture lists only the 20 motion types" in d for d in details),
+                    build_notes,
+                )
+                self.assertEqual(
+                    sum("too long to record" in d for d in details),
+                    int(name != "both capped and exact"),
+                )
 
     def test_identical_uncapped_pair_has_no_cap_note_and_compares_cleanly(self):
         capture = {"motion": [{"kind": "fade", "count": 1}], "motion_types": 1}

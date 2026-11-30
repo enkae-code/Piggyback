@@ -780,6 +780,10 @@ def _attempts(raw):
     return None if None in clean else clean
 
 
+def _valid_build_digest(build):
+    return isinstance(build, str) and re.fullmatch("[0-9a-f]{64}", build) is not None
+
+
 def _state(folder):
     """CHECK.md's marker as a dict. None when there is no marker; False when it cannot be read."""
     try:
@@ -795,7 +799,9 @@ def _state(folder):
         state = json.loads(lines[-1][len(MARKER) : -len(" -->")])
     except (ValueError, RecursionError):
         return False
-    return state if isinstance(state, dict) else False
+    if not isinstance(state, dict) or not _valid_build_digest(state.get("build")):
+        return False
+    return state
 
 
 def _history(folder, digest):

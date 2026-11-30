@@ -246,10 +246,16 @@ def _motion_rows(ref, build):
         rows += _count_rows(build_counts, ref_counts)
     else:
         rows.extend(
+            cap_note
+            for page, side in ((ref, "reference"), (build, "build"))
+            if (cap_note := _motion_cap_note(page, side))
+        )
+        rows.extend(
             (
                 None,
                 f"Motion: the {side} capture has motion whose easing or properties were too long "
-                "to record, so motion signatures weren't compared.",
+                "to record, or whose timing isn't a fixed number of milliseconds, so motion "
+                "signatures weren't compared.",
             )
             for page, side in ((ref, "reference"), (build, "build"))
             if _lossy(page)
@@ -282,22 +288,27 @@ def _motion_total_rows(ref, build, ref_rows, build_rows):
     return rows
 
 
+def _motion_cap_note(page, side):
+    if not _motion_capped(page):
+        return None
+    total = fp.number(fp.get(page, "motion_types"))
+    suffix = f" ({fp.fmt(total)} in all)" if total is not None else ""
+    return (
+        None,
+        f"Motion: the {side} capture lists only the 20 motion types used by the most "
+        f"elements{suffix}, so types beyond those weren't compared.",
+    )
+
+
 def _motion_absence_rows(ref, build, ref_counts, build_counts):
     rows = []
     for page, counts, other, side in (
         (ref, build_counts, ref_counts, "reference"),
         (build, ref_counts, build_counts, "build"),
     ):
-        if _motion_capped(page):
-            total = fp.number(fp.get(page, "motion_types"))
-            suffix = f" ({fp.fmt(total)} in all)" if total is not None else ""
-            rows.append(
-                (
-                    None,
-                    f"Motion: the {side} capture lists only the 20 motion types used by the most "
-                    f"elements{suffix}, so types beyond those weren't compared.",
-                )
-            )
+        cap_note = _motion_cap_note(page, side)
+        if cap_note:
+            rows.append(cap_note)
         else:
             rows += _absent_rows(
                 counts,
@@ -345,7 +356,7 @@ def _counts_known(ref, build):
 
 
 def _lossy(page):
-    """A motion row whose easing or properties the capture projection dropped or cut."""
+    """A motion row whose easing, properties, or timing the projection dropped or cut."""
     return any(row.get("lossy") is True for row in _valid_motion(page))
 
 

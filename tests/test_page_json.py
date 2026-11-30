@@ -55,7 +55,7 @@ class PageJsonTests(unittest.TestCase):
         ]
         result = measure._capture_motion(page, None)
         self.assertNotIn("canary", json.dumps(result))
-        self.assertEqual(result["type"]["families"], [{"value": "正常体"}])
+        self.assertEqual(result["type"]["families"], [{"value": None}])
         self.assertEqual(result["anchors"]["heading"]["text"], "a" * 80)
         self.assertEqual(result["motion"][0]["props"][0], "--page prop")
 
@@ -101,7 +101,8 @@ class PageJsonTests(unittest.TestCase):
         self.assertEqual(list(bad["anchors"]["heading"].values()), [None] * 3)
         self.assertIsNone(bad["motion"][0]["kind"])
         self.assertIsNone(fingerprint.primary_font(None))
-        self.assertEqual(fingerprint.font_names("A" * 65 + "," + "界" * 64), ["界" * 64])
+        self.assertEqual(fingerprint.font_names("A" * 65 + "," + "界" * 64), [])
+        self.assertEqual(fingerprint.font_names("界" * 64 + "," + "A" * 65), ["界" * 64])
         self.assertEqual(fingerprint.font_names("A," * 10), ["A"] * 8)
         self.assertEqual(fingerprint.font_names("Bad\tName, Bad:Name, Bad\u2066Name"), [])
 
@@ -121,7 +122,8 @@ class PageJsonTests(unittest.TestCase):
                         self.assertEqual(result["type"][key], rows)
 
     def test_font_tokens_exclude_non_letter_non_digit_numbers(self):
-        self.assertEqual(fingerprint.font_names("½, 字体٢, A-B_C.D"), ["字体٢", "A-B_C.D"])
+        self.assertEqual(fingerprint.font_names("½, 字体٢, A-B_C.D"), [])
+        self.assertEqual(fingerprint.font_names("字体٢, ½, A-B_C.D"), ["字体٢", "A-B_C.D"])
 
     def test_capture_receipt_and_blocked_requests(self):
         from unittest.mock import patch

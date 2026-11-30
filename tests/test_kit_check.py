@@ -687,6 +687,20 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("```page-data\nMona Sans\n```", text)
         self.assertIn("```page-data\n#ffffff\n```", text)
 
+    def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
+        finding = {"name": "Primary font: Inter", "severity": "x"}
+        for stack, marked in (('"Acme, Inter, Display", Arial', False), ("Inter, Arial", True)):
+            with self.subTest(stack=stack):
+                reference = {
+                    "type": {
+                        "families": fp.page_fields(
+                            [{"value": stack, "share": 1}], fp.CAPTURE_FIELDS["type"]["families"]
+                        )
+                    }
+                }
+                output = kit._finding(finding, Path("."), reference)
+                self.assertEqual("Borrow conflict" in output, marked)
+
     def test_each_opaque_colour_and_primary_font_form_is_matched(self):
         reference = {
             "type": {"families": [{"value": "Mona Sans, Arial, sans-serif", "share": 1}]},
@@ -1229,6 +1243,47 @@ class KitCheckTests(unittest.TestCase):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("could not be read", text)
         self.assertIn("## Attempt 1", text)
+
+    def test_a_footer_with_an_invalid_build_digest_is_unreadable(self):
+        attempt = {
+            "n": 1,
+            "open": [],
+            "fixed": ["motion_reach"],
+            "uncomparable": [],
+            "warnings": 0,
+            "anchors": {},
+        }
+        for build in (None, ["a" * 64], "x" * 64, "A" * 64, "a" * 63):
+            with self.subTest(build=build):
+                state = {"attempts": [attempt]}
+                if build is not None:
+                    state["build"] = build
+                (self.kit / "CHECK.md").write_text(
+                    f"# Check\n\n{kit.MARKER}{json.dumps(state)} -->\n", encoding="utf-8"
+                )
+                summary = kit._check_summary(self.kit)
+                history = kit._history(self.kit, "a" * 64)
+                with self.subTest(check="summary"):
+                    self.assertEqual(summary, kit.UNSUMMARISED)
+                with self.subTest(check="history"):
+                    self.assertEqual(history, ([], kit.HISTORY_UNREADABLE))
+
+        for build, expected_history in (("b" * 64, ([], "")), ("a" * 64, None)):
+            with self.subTest(build=build):
+                state = {"build": build, "attempts": [attempt]}
+                (self.kit / "CHECK.md").write_text(
+                    f"# Check\n\n{kit.MARKER}{json.dumps(state)} -->\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    kit._check_summary(self.kit),
+                    "Attempt 1: open 0, fixed 1, uncomparable 0",
+                )
+                history, note = kit._history(self.kit, "a" * 64)
+                if expected_history is None:
+                    self.assertEqual(len(history), 1)
+                    self.assertEqual(note, "")
+                else:
+                    self.assertEqual((history, note), expected_history)
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: the staging and home paths")
