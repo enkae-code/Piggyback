@@ -56,6 +56,7 @@ class VersionPinTests(unittest.TestCase):
 
         def drift(text):
             """Check each documented install command at its own target boundary."""
+            text = re.sub(r"\\\r?\n", " ", text)  # a shell continuation joins its lines
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
@@ -156,7 +157,7 @@ class VersionPinTests(unittest.TestCase):
                         bad.append(f"{name}@{version}")
             bad += ["rea-agents (no version)"] * len(re.findall(r"\brea-agents\b(?!@)", text))
             for tag in re.findall(r"enkae-code/piggyback@([^\s`]+)", text):
-                if tag.rstrip(".,;:") != f"v{__version__}":
+                if tag.rstrip(".,;:\"'") != f"v{__version__}":
                     bad.append(f"{tag}")
             for tag in re.findall(r"enkae-code/piggyback/blob/v([^/\s`]+)", text):
                 if tag.rstrip(".,;:") != __version__:
@@ -180,6 +181,7 @@ class VersionPinTests(unittest.TestCase):
             "npx skills a enkae-code/piggyback",
             "npx skills@1.9.0 install enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 i enkae-code/piggyback --skill piggyback",
+            "npx skills@1.9.0 \\\nadd enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
@@ -189,6 +191,8 @@ class VersionPinTests(unittest.TestCase):
             f"Run `npm install --global --ignore-scripts impeccable@{pins['impeccable']}`.",
             f"It is pinned at impeccable@{pins['impeccable']}.",
             f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
+            f'npx skills@1.9.0 add "enkae-code/piggyback@v{__version__}" --skill piggyback',
+            f"npx skills@1.9.0 \\\nadd enkae-code/piggyback@v{__version__} --skill piggyback",
         ):
             with self.subTest(accepts=text):
                 self.assertEqual(drift(text), [])
