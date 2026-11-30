@@ -19,7 +19,7 @@ import time
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from piggyback import kit  # noqa: E402
+from piggyback import kit as kit_mod  # noqa: E402
 
 
 def pinned_spec(skill_text, version):
@@ -167,37 +167,23 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-def check_validation_findings(check, url, windows, *, plugs):
-    if isinstance(check, Path):
-        try:
-            raw = kit.read_plain(check / "CHECK.md", kit.CHECK_MAX)
-        except (OSError, ValueError):
-            return ["check-validation"]
-        state = kit._state(check)
-        if raw is None or state is False or state is None:
-            return ["check-validation"]
-        lines = raw.decode("utf-8", "replace").splitlines()
-    else:
-        lines = check.splitlines()
-        footers = [line for line in lines if line.startswith("<!-- piggyback-check ")]
-        if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
-            return ["check-validation"]
-        try:
-            state = json.loads(footers[0][len("<!-- piggyback-check ") : -len(" -->")])
-        except (ValueError, IndexError):
-            return ["check-validation"]
+def check_validation_findings(kit_dir, url, windows, *, plugs):
+    try:
+        raw = kit_mod.read_plain(kit_dir / "CHECK.md", kit_mod.CHECK_MAX)
+    except (OSError, ValueError):
+        return ["check-validation"]
+    state = kit_mod._state(kit_dir)
+    if raw is None or not isinstance(state, dict):
+        return ["check-validation"]
+    lines = raw.decode("utf-8", "replace").splitlines()
+    attempts = kit_mod._attempts(state.get("attempts"))
     footers = [line for line in lines if line.startswith("<!-- piggyback-check ")]
-    attempts = kit._attempts(state.get("attempts")) if isinstance(state, dict) else None
     if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
         return ["check-validation"]
-    if attempts is None:
+    if not isinstance(attempts, list) or len(attempts) != 1:
         return ["check-validation"]
-    if len(attempts) != 1:
-        return ["check-validation"]
-    attempt = attempts[0]
-    if attempt is None:
-        return ["check-validation"]
-    if attempt["n"] != 1 or state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
+    # The attempt numbering rule lives in _attempts.
+    if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
         return ["check-validation"]
     if not plugs:
         return []

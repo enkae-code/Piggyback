@@ -11,6 +11,15 @@ SPEC.loader.exec_module(clean_install)
 
 
 class CleanInstallParsingTests(unittest.TestCase):
+    def check_folder(self, text):
+        import tempfile
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        (folder / "CHECK.md").write_text(text, encoding="utf-8")
+        return folder
+
     def test_component_footprints_report_sizes_missing_and_outside_paths(self):
         import tempfile
 
@@ -283,7 +292,10 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            clean_install.check_validation_findings(document(), url, windows=False, plugs=True), []
+            clean_install.check_validation_findings(
+                self.check_folder(document()), url, windows=False, plugs=True
+            ),
+            [],
         )
         invalid = {
             "attempt 10": document("## Attempt 10"),
@@ -297,9 +309,37 @@ class CleanInstallParsingTests(unittest.TestCase):
         for reason, text in invalid.items():
             with self.subTest(reason=reason):
                 self.assertEqual(
-                    clean_install.check_validation_findings(text, url, windows=False, plugs=False),
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=False, plugs=False
+                    ),
                     ["check-validation"],
                 )
+
+    def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
+        import hashlib
+        import json
+
+        url = "http://127.0.0.1:41827/"
+        state = {
+            "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+            "attempts": [
+                {
+                    "n": 1,
+                    "open": [],
+                    "fixed": [],
+                    "uncomparable": [],
+                    "warnings": 1,
+                    "anchors": {},
+                }
+            ],
+        }
+        footer = "<!-- piggyback-check " + json.dumps(state) + " -->"
+        folder = self.check_folder("# Check\n\n## Attempt 1\n" + footer[:-4])
+
+        self.assertEqual(
+            clean_install.check_validation_findings(folder, url, windows=False, plugs=False),
+            ["check-validation"],
+        )
 
     def test_check_validation_checks_each_pass_url_for_both_platforms(self):
         import hashlib
@@ -325,7 +365,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     text = "# Check\n\n## Attempt 1\n" + line + "\n" + footer
                     self.assertEqual(
                         clean_install.check_validation_findings(
-                            text, url, windows=windows, plugs=True
+                            self.check_folder(text), url, windows=windows, plugs=True
                         ),
                         [],
                     )
@@ -335,7 +375,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ):
                         self.assertEqual(
                             clean_install.check_validation_findings(
-                                bad_text, url, windows=windows, plugs=True
+                                self.check_folder(bad_text), url, windows=windows, plugs=True
                             ),
                             ["check-validation"],
                         )
@@ -354,7 +394,10 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         text = "# Check\n\n## Attempt 1\n" + footer
         self.assertEqual(
-            clean_install.check_validation_findings(text, url, windows=False, plugs=False), []
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=False
+            ),
+            [],
         )
 
     def test_check_with_plugs_requires_impeccable_line(self):
@@ -373,14 +416,19 @@ class CleanInstallParsingTests(unittest.TestCase):
         for windows in (False, True):
             with self.subTest(windows=windows):
                 self.assertEqual(
-                    clean_install.check_validation_findings(text, url, windows=windows, plugs=True),
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=windows, plugs=True
+                    ),
                     ["check-validation"],
                 )
 
     def test_check_without_plugs_still_rejects_placeholder(self):
         self.assertEqual(
             clean_install.check_validation_findings(
-                "# Check\n\nNot run.\n", "http://127.0.0.1/", windows=False, plugs=False
+                self.check_folder("# Check\n\nNot run.\n"),
+                "http://127.0.0.1/",
+                windows=False,
+                plugs=False,
             ),
             ["check-validation"],
         )
