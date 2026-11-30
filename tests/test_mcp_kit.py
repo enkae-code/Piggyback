@@ -489,6 +489,24 @@ class KitMode(unittest.TestCase):
         text = self.text(self.replies(call("get_kit"))[0])
         self.assertIn("Latest CHECK.md: present (not summarised).", text)
 
+    def test_get_kit_reports_crlf_check_placeholder_as_none_yet(self):
+        placeholder = kit_mod.CHECK_NOT_RUN.replace("\n", "\r\n")
+        (self.kit / "CHECK.md").write_bytes(placeholder.encode("utf-8"))
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Latest CHECK.md: none yet.", text)
+
+    def test_get_kit_reports_writer_check_placeholder_as_none_yet(self):
+        (self.kit / "CHECK.md").unlink(missing_ok=True)
+        kit_mod.write_new(self.kit / "CHECK.md", kit_mod.CHECK_NOT_RUN)
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Latest CHECK.md: none yet.", text)
+
+    def test_get_kit_rejects_crlf_placeholder_with_extra_character(self):
+        placeholder = kit_mod.CHECK_NOT_RUN.replace("\n", "\r\n") + "x"
+        (self.kit / "CHECK.md").write_bytes(placeholder.encode("utf-8"))
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Latest CHECK.md: present (not summarised).", text)
+
     def test_kit_mode_errors_and_check_md_carry_no_absolute_path(self):
         check = check_record((1, ["accent"], []))
         marker = check.rfind(kit_mod.MARKER)
