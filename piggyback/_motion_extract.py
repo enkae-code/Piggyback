@@ -523,14 +523,16 @@ class _Scan:
         if len(self.rows) >= MAX_ROWS:
             raise ValueError("motion row limit")
 
+    def prop(self, t, p, a, b):
+        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+        raw = self.text[start:end] if end - start <= 256 else ""
+        v, u = _literal(p, raw)
+        self.emit(t, p, v, u, start, end)
+
     def props(self, g, t, allowed):
         for p, a, b in self.items(g):
-            if p not in allowed:
-                continue
-            start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-            raw = self.text[start:end] if end - start <= 256 else ""
-            v, u = _literal(p, raw)
-            self.emit(t, p, v, u, start, end)
+            if p in allowed:
+                self.prop(t, p, a, b)
 
     def scroll_target(self, g):
         items = list(self.items(g))
@@ -554,13 +556,8 @@ class _Scan:
     def scroll(self, g):
         t = self.scroll_target(g)
         for p, a, b in self.items(g):
-            if p not in _SCROLL:
-                continue
-            target = self.scroll_end_target(g, t, a, b) if p == "end" else t
-            start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-            source = self.text[start:end] if end - start <= 256 else ""
-            value, unit = _literal(p, source)
-            self.emit(target, p, value, unit, start, end)
+            if p in _SCROLL:
+                self.prop(self.scroll_end_target(g, t, a, b) if p == "end" else t, p, a, b)
 
     def numeric_argument(self, arg):
         a, b = arg
