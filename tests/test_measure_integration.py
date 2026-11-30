@@ -239,6 +239,15 @@ class MeasureIntegration(unittest.TestCase):
         self.assertNotEqual(requested["width"], 1100)
         self.assertEqual(ref_viewport(result), (requested["width"], requested["height"]))
 
+    def test_quirks_root_wider_than_window_is_captured_and_recorded(self):
+        result = measure(f"{self.base}/quirks-root-wide.html", allow_loopback=True)
+        self.assertEqual(result["viewport"]["width"], 1600)
+        self.assertEqual(result["capture"]["effective_viewport"]["layout_width"], 1600)
+        self.assertEqual(
+            result["capture"]["effective_viewport"]["window"][0],
+            result["capture"]["viewport"]["width"],
+        )
+
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"

@@ -678,7 +678,6 @@ def _page_viewport(page):
                 for value, (low, high) in zip(values, bounds, strict=True)
             )
             or values[2] <= 0
-            or values[2] > values[0]
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
