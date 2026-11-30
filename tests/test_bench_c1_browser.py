@@ -13,6 +13,7 @@ if importlib.util.find_spec("playwright") is None:
     raise unittest.SkipTest("playwright not installed; run with the measure extra")
 
 from bench.c1.snapshot import Snapshot  # noqa: E402
+from bench.c1.targets import lock_targets  # noqa: E402
 from piggyback.measure import measure  # noqa: E402
 
 PAGE = b"""<!doctype html><html><head><title>C1 fixture</title></head><body>
@@ -30,7 +31,16 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(PAGE)
+        page = (
+            b"<!doctype html><body><p style='white-space:pre'>a"
+            + b" " * 38
+            + b"b</p><p>"
+            + b"x" * 45
+            + b"</p></body>"
+            if self.path == "/whitespace"
+            else PAGE
+        )
+        self.wfile.write(page)
 
 
 class EvidenceHook(unittest.TestCase):
@@ -60,6 +70,24 @@ class EvidenceHook(unittest.TestCase):
             heading = next(e for e in snap.elements() if e.tag == "h1")
             self.assertEqual(heading.style["font-size"], "48px")
             self.assertEqual(snap.inner_text(heading.idx), "Fixture heading")
+
+    def test_whitespace_preserving_paragraph_keeps_browser_length_for_oracle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            measure(self.url + "whitespace", allow_loopback=True, evidence=path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            nodes = data["documents"][0]["nodes"]
+            paragraphs = [
+                str(nodes["backendNodeId"][i])
+                for i, n in enumerate(nodes["nodeName"])
+                if data["strings"][n] == "P"
+            ]
+            self.assertEqual(data["inner_text"][paragraphs[0]], "a b")
+            self.assertEqual(data["inner_text_length"][paragraphs[0]], 40)
+            self.assertEqual(
+                lock_targets(data)["body"]["dom_index"],
+                next(i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "P"),
+            )
 
 
 if __name__ == "__main__":

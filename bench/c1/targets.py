@@ -180,7 +180,8 @@ def _body_text(snap, el):
 def _body_ok(snap, el, vw, vh):
     return (
         in_first_screen(el.box, vw, vh)
-        and js_length(_body_text(snap, el)) >= 40
+        and (snap.paragraph_length(el.idx) if el.tag == "p" else js_length(snap.own_text(el.idx)))
+        >= 40
         and not _outside_body(snap, el)
     )
 

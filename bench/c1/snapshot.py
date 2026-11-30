@@ -67,6 +67,7 @@ class Snapshot:
         # shadowRootType: same rare-string table; lists every shadow-tree node, not a root node.
         self.shadow = set(nodes.get("shadowRootType", {}).get("index", []))
         self.paragraph_text = evidence.get("inner_text", {})  # opt-in hook: innerText by backend id
+        self.paragraph_length_record = evidence.get("inner_text_length", {})
         self.children = [[] for _ in range(count)]
         for idx, parent in enumerate(self.parents):
             if parent >= 0:
@@ -146,6 +147,13 @@ class Snapshot:
         """innerText of a <p> as the browser reported it (opt-in hook), else the approximation."""
         recorded = self.paragraph_text.get(str(self.backend[idx]))
         return js_trim(recorded) if recorded is not None else self.inner_text(idx)
+
+    def paragraph_length(self, idx):
+        """Browser-counted innerText length when captured, else the current approximation."""
+        recorded = self.paragraph_length_record.get(str(self.backend[idx]))
+        if isinstance(recorded, int) and not isinstance(recorded, bool) and recorded >= 0:
+            return recorded
+        return js_length(self.paragraph_inner_text(idx))
 
     def own_text(self, idx):
         """Own text nodes of idx, child elements left out, whitespace collapsed (as measure.js)."""

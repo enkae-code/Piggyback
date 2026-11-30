@@ -11,6 +11,7 @@ from unittest import mock
 from bench.c1 import capture, manifest, score, targets
 from bench.c1.snapshot import Snapshot
 from piggyback import fingerprint as fp
+from piggyback.measure import _paragraph_texts
 from tests.test_bench_c1 import el, evidence, target_of
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "c1"
@@ -202,6 +203,11 @@ class DisplayedTypeValues(unittest.TestCase):
 
 
 class BodyText(unittest.TestCase):
+    def _paragraph_backend(self, ev, text):
+        nodes = ev["documents"][0]["nodes"]
+        idx = next(i for i, n in enumerate(nodes["nodeName"]) if ev["strings"][n] == "P")
+        return str(nodes["backendNodeId"][idx])
+
     def test_recorded_inner_text_sets_body_length(self):
         ev = evidence([el("p", box=(0, 0, 400, 80), text="short")])
         nodes = ev["documents"][0]["nodes"]
@@ -212,6 +218,68 @@ class BodyText(unittest.TestCase):
         ev["inner_text"] = {}
         self.assertEqual(targets.lock_targets(ev)["body"], {"absent": True})
         self.assertEqual(Snapshot(ev).paragraph_inner_text(p_idx), "short")
+
+    def test_recorded_paragraph_length_controls_body_eligibility(self):
+        ev = evidence([el("p", box=(0, 0, 400, 80), text="short")])
+        backend = self._paragraph_backend(ev, "P")
+        ev["inner_text"] = {backend: "a b"}
+        ev["inner_text_length"] = {backend: 40}
+        self.assertEqual(targets.lock_targets(ev)["body"]["tag"], "p")
+
+    def test_whitespace_preserving_first_paragraph_remains_first_body(self):
+        ev = evidence(
+            [
+                el("p", box=(0, 0, 400, 80), text="short"),
+                el("p", box=(0, 100, 400, 80), text="short"),
+            ]
+        )
+        nodes = ev["documents"][0]["nodes"]
+        paras = [
+            str(nodes["backendNodeId"][i])
+            for i, n in enumerate(nodes["nodeName"])
+            if ev["strings"][n] == "P"
+        ]
+        ev["inner_text"] = {paras[0]: "a b", paras[1]: "x" * 45}
+        ev["inner_text_length"] = {paras[0]: 40}
+        self.assertEqual(
+            targets.lock_targets(ev)["body"]["dom_index"],
+            next(i for i, n in enumerate(nodes["nodeName"]) if ev["strings"][n] == "P"),
+        )
+
+    def test_invalid_recorded_paragraph_lengths_fall_back_to_text(self):
+        for length in (True, -1, "40"):
+            with self.subTest(length=length):
+                ev = evidence([el("p", box=(0, 0, 400, 80), text="short")])
+                backend = self._paragraph_backend(ev, "P")
+                ev["inner_text"] = {backend: "a b"}
+                ev["inner_text_length"] = {backend: length}
+                self.assertEqual(targets.lock_targets(ev)["body"], {"absent": True})
+
+    def test_paragraph_evidence_records_sanitized_text_and_valid_length_only(self):
+        ev = evidence(
+            [
+                el("p", box=(0, 0, 400, 80), text="short"),
+                el("p", box=(0, 100, 400, 80), text="short"),
+            ]
+        )
+        nodes = ev["documents"][0]["nodes"]
+        indices = [i for i, n in enumerate(nodes["nodeName"]) if ev["strings"][n] == "P"]
+        backends = [nodes["backendNodeId"][i] for i in indices]
+
+        class Session:
+            def send(self, method, params):
+                if method == "DOM.resolveNode":
+                    return {"object": {"objectId": str(params["backendNodeId"])}}
+                value = (
+                    ["a" + " " * 38 + "b", 40]
+                    if params["objectId"] == str(backends[0])
+                    else ["text", True]
+                )
+                return {"result": {"value": value}}
+
+        text, lengths = _paragraph_texts(Session(), ev)
+        self.assertEqual(text, {str(backends[0]): "a b"})
+        self.assertEqual(lengths, {str(backends[0]): 40})
 
 
 class AuditAndSafety(unittest.TestCase):

@@ -463,10 +463,10 @@ class MeasureEvidence(unittest.TestCase):
                     if params["backendNodeId"] == 10:
                         raise RuntimeError("node detached")
                     return {"object": {"objectId": "o11"}}
-                return {"result": {"value": "kept"}}
+                return {"result": {"value": ["kept", 4]}}
 
         texts = measure_mod._paragraph_texts(Session(), snapshot)
-        self.assertEqual(texts, {"11": "kept"})
+        self.assertEqual(texts, ({"11": "kept"}, {"11": 4}))
 
 
 class CrashRecords(unittest.TestCase):
