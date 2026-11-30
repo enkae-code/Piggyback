@@ -474,6 +474,23 @@ class KitMode(unittest.TestCase):
         self.assertIn("Attempt 1: open 1, fixed 0, uncomparable 0", text)
         self.assertNotIn("present (not summarised)", text)
 
+    def test_get_kit_does_not_summarise_a_footer_with_a_non_digest_build(self):
+        attempt = {
+            "n": 1,
+            "open": [],
+            "fixed": ["motion_reach"],
+            "uncomparable": [],
+            "warnings": 0,
+            "anchors": {},
+        }
+        state = {"build": ["a" * 64], "attempts": [attempt]}
+        (self.kit / "CHECK.md").write_text(
+            f"# Check\n\n{kit_mod.MARKER}{json.dumps(state)} -->\n",
+            encoding="utf-8",
+        )
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Latest CHECK.md: present (not summarised).", text)
+
     def test_an_unparseable_check_md_is_only_present(self):
         (self.kit / "CHECK.md").write_text("## Attempt 3\n\njunk\n", encoding="utf-8")
         text = self.text(self.replies(call("get_kit"))[0])

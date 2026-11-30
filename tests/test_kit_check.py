@@ -1244,6 +1244,47 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("could not be read", text)
         self.assertIn("## Attempt 1", text)
 
+    def test_a_footer_with_an_invalid_build_digest_is_unreadable(self):
+        attempt = {
+            "n": 1,
+            "open": [],
+            "fixed": ["motion_reach"],
+            "uncomparable": [],
+            "warnings": 0,
+            "anchors": {},
+        }
+        for build in (None, ["a" * 64], "x" * 64, "A" * 64, "a" * 63):
+            with self.subTest(build=build):
+                state = {"attempts": [attempt]}
+                if build is not None:
+                    state["build"] = build
+                (self.kit / "CHECK.md").write_text(
+                    f"# Check\n\n{kit.MARKER}{json.dumps(state)} -->\n", encoding="utf-8"
+                )
+                summary = kit._check_summary(self.kit)
+                history = kit._history(self.kit, "a" * 64)
+                with self.subTest(check="summary"):
+                    self.assertEqual(summary, kit.UNSUMMARISED)
+                with self.subTest(check="history"):
+                    self.assertEqual(history, ([], kit.HISTORY_UNREADABLE))
+
+        for build, expected_history in (("b" * 64, ([], "")), ("a" * 64, None)):
+            with self.subTest(build=build):
+                state = {"build": build, "attempts": [attempt]}
+                (self.kit / "CHECK.md").write_text(
+                    f"# Check\n\n{kit.MARKER}{json.dumps(state)} -->\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    kit._check_summary(self.kit),
+                    "Attempt 1: open 0, fixed 1, uncomparable 0",
+                )
+                history, note = kit._history(self.kit, "a" * 64)
+                if expected_history is None:
+                    self.assertEqual(len(history), 1)
+                    self.assertEqual(note, "")
+                else:
+                    self.assertEqual((history, note), expected_history)
+
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: the staging and home paths")
 class TextRedactionTests(unittest.TestCase):
