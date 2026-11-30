@@ -479,14 +479,28 @@ PAGE_STATE = (
 )
 
 
+def _paragraph_value(value):
+    if not (
+        isinstance(value, list)
+        and len(value) == 2
+        and isinstance(value[0], str)
+        and isinstance(value[1], int)
+        and not isinstance(value[1], bool)
+        and value[1] >= 0
+    ):
+        return None
+    return value[0], value[1]
+
+
 def _paragraph_texts(session, snapshot):
-    """innerText of each <p>, keyed by backend node id, read in the same CDP session.
+    """Sanitized display text and browser-counted innerText length, keyed by backend node id.
 
     A paragraph that fails to resolve is left out: the snapshot falls back to its own text for it.
     """
     nodes = snapshot["documents"][0]["nodes"]
     pseudo = set(nodes.get("pseudoType", {}).get("index", []))
     texts = {}
+    lengths = {}
     for idx, kind in enumerate(nodes["nodeType"]):
         if kind != 1 or idx in pseudo or snapshot["strings"][nodes["nodeName"][idx]] != "P":
             continue
@@ -497,16 +511,21 @@ def _paragraph_texts(session, snapshot):
                 "Runtime.callFunctionOn",
                 {
                     "objectId": node["objectId"],
-                    "functionDeclaration": "function () { return this.innerText; }",
+                    "functionDeclaration": (
+                        'function () { const t = this.innerText || ""; '
+                        "return [t, t.trim().length]; }"
+                    ),
                     "returnByValue": True,
                 },
             )
         except Exception:  # one node (detached, replaced) must not fail the whole side
             continue
-        value = result["result"].get("value")
-        if isinstance(value, str):
-            texts[str(backend)] = page_text(value, 4000)
-    return texts
+        value = _paragraph_value(result["result"].get("value"))
+        if value is not None:
+            key = str(backend)
+            texts[key] = page_text(value[0], 4000)
+            lengths[key] = value[1]
+    return texts, lengths
 
 
 def _save_evidence(page, path):
@@ -522,7 +541,7 @@ def _save_evidence(page, path):
                 "includePaintOrder": False,
             },
         )
-        inner_text = _paragraph_texts(session, snapshot)
+        inner_text, inner_text_length = _paragraph_texts(session, snapshot)
     finally:
         session.detach()
     publish_json(
@@ -534,6 +553,7 @@ def _save_evidence(page, path):
                 {"url": 2048, "title": 256, "scroll": [0], "viewport": [0], "text": 4000},
             ),
             "inner_text": inner_text,
+            "inner_text_length": inner_text_length,
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },
@@ -1269,7 +1289,11 @@ def _worker_error(exc):
     match = re.match(r"[Pp]age\.goto: (net::ERR_[A-Z0-9_]{1,64})\b", str(exc))
     if match:
         return f"the page didn't load: {match.group(1)}"
-    if re.search(r"\bTimeout \d+ms exceeded", str(exc)):
+    try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    except ImportError:
+        return BROWSER_FAILED
+    if isinstance(exc, PlaywrightTimeout):
         return BROWSER_TIMED_OUT
     return BROWSER_FAILED
 

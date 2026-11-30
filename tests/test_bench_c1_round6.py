@@ -5,6 +5,7 @@ Non-browser. Synthetic run folders and DOM snapshots only.
 
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -402,11 +403,16 @@ class MeasureEvidence(unittest.TestCase):
             ),
             (
                 'Page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to "https://x.test/CANARY-7f3a"',
-                measure_mod.BROWSER_TIMED_OUT,
-                "timeout",
+                measure_mod.BROWSER_FAILED,
+                "other",
             ),
             (
                 "Page.evaluate: Error: Page.goto: net::ERR_CANARY_7F3A at x",
+                measure_mod.BROWSER_FAILED,
+                "other",
+            ),
+            (
+                "RuntimeError(Page.evaluate: Error: Timeout 30000ms exceeded)",
                 measure_mod.BROWSER_FAILED,
                 "other",
             ),
@@ -429,6 +435,30 @@ class MeasureEvidence(unittest.TestCase):
                 error = reply["error"]
                 self.assertEqual(error, expected)
                 self.assertEqual(classify(error, None), expected_class)
+                self.assertNotIn("CANARY", json.dumps(reply))
+                self.assertNotIn("refused", reply)
+
+    @unittest.skipIf(importlib.util.find_spec("playwright") is None, "Playwright is not installed")
+    def test_worker_classifies_playwright_timeouts_by_type(self):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        messages = (
+            'Page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to "https://x.test/CANARY-7f3a"',
+            "Navigation failed because page was closed",
+        )
+        for message in messages:
+            with self.subTest(message=message):
+                with (
+                    mock.patch.object(
+                        measure_mod, "_capture", side_effect=PlaywrightTimeout(message)
+                    ),
+                    mock.patch("sys.stdin", io.StringIO("{}")),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    measure_mod._worker()
+                reply = json.loads(out.getvalue())
+                self.assertEqual(reply["error"], measure_mod.BROWSER_TIMED_OUT)
+                self.assertEqual(classify(reply["error"], None), "timeout")
                 self.assertNotIn("CANARY", json.dumps(reply))
                 self.assertNotIn("refused", reply)
 
@@ -463,10 +493,10 @@ class MeasureEvidence(unittest.TestCase):
                     if params["backendNodeId"] == 10:
                         raise RuntimeError("node detached")
                     return {"object": {"objectId": "o11"}}
-                return {"result": {"value": "kept"}}
+                return {"result": {"value": ["kept", 4]}}
 
         texts = measure_mod._paragraph_texts(Session(), snapshot)
-        self.assertEqual(texts, {"11": "kept"})
+        self.assertEqual(texts, ({"11": "kept"}, {"11": 4}))
 
 
 class CrashRecords(unittest.TestCase):
