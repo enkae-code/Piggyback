@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 def pinned_spec(skill_text, version):
@@ -102,10 +102,12 @@ def doctor_plug_findings(output, root, pins, windows):
             continue
         line = lines[0]
         path = line[len(prefix) :].split(",", 1)[0]
-        if not Path(path).is_relative_to(root):
+        path_type = PureWindowsPath if windows else Path
+        if not path_type(path).is_relative_to(path_type(root)):
             failed.append(f"doctor-after-{name}")
         elif windows:
-            if not line.endswith(", unverified: add-on tools aren't verified on Windows yet"):
+            clause = line[len(prefix) :].partition(",")[2].lstrip()
+            if not clause.startswith("unverified: add-on tools aren't verified on Windows yet;"):
                 failed.append(f"doctor-after-{name}")
         elif not re.fullmatch(
             re.escape(prefix) + r".+, verified \(" + re.escape(version) + r"\)", line

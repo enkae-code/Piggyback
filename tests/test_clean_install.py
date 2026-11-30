@@ -84,6 +84,12 @@ class CleanInstallParsingTests(unittest.TestCase):
             ),
             ["doctor-cold: rea came from outside the clean HOME: /outside/rea"],
         )
+        self.assertEqual(
+            clean_install.inherited_plug_findings(
+                "impeccable: found at /outside/impeccable, unverified: bad hash", root
+            ),
+            ["doctor-cold: impeccable came from outside the clean HOME: /outside/impeccable"],
+        )
 
     def test_cold_browser_requires_missing_report(self):
         self.assertEqual(
@@ -142,10 +148,50 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         win = "\n".join(
             f"{name}: found at /clean/bin/{name}, unverified: add-on tools "
-            "aren't verified on Windows yet"
+            "aren't verified on Windows yet; Piggyback won't run it."
             for name in pins
         )
         self.assertEqual(clean_install.doctor_plug_findings(win, root, pins, windows=True), [])
+
+    def test_doctor_accepts_verbatim_windows_unverified_plug_lines(self):
+        root = r"C:\Users\RUNNER~1\AppData\Local\Temp\pb-clean-fxgq2sry"
+        plug_dir = root + r"\home\.npm-global"
+        pins = {"impeccable": "4.11.1", "rea": "6.10.1"}
+        lines = [
+            (
+                f"impeccable: found at {plug_dir}\\impeccable.CMD, "
+                "unverified: add-on tools aren't verified on Windows yet; Piggyback won't run it. "
+                "Install the pinned version with: npm install --global --ignore-scripts "
+                "impeccable@4.11.1"
+            ),
+            (
+                f"rea: found at {plug_dir}\\rea.CMD, "
+                "unverified: add-on tools aren't verified on Windows yet; Piggyback won't run it. "
+                "Install the pinned version with: npm install --global --ignore-scripts "
+                "rea-agents@6.10.1"
+            ),
+        ]
+        self.assertEqual(
+            clean_install.doctor_plug_findings("\n".join(lines), root, pins, windows=True), []
+        )
+
+    def test_doctor_rejects_invalid_windows_plug_identity(self):
+        root = r"C:\Users\RUNNER~1\AppData\Local\Temp\pb-clean-fxgq2sry"
+        plug_dir = root + r"\home\.npm-global"
+        pins = {"impeccable": "4.11.1"}
+        base = f"impeccable: found at {plug_dir}\\impeccable.CMD, "
+        invalid = (
+            base + "unverified: SHA-256 does not match the pin; Piggyback won't run it.",
+            base + "verified (4.11.1)",
+            "impeccable: found at C:\\outside\\impeccable.CMD, unverified: add-on tools aren't "
+            "verified on Windows yet; Piggyback won't run it.",
+        )
+        for line in invalid:
+            with self.subTest(line=line):
+                self.assertEqual(
+                    clean_install.doctor_plug_findings(line, root, pins, windows=True),
+                    ["doctor-after-impeccable"],
+                )
 
     def test_kit_stage_states_must_match_platform(self):
         good = {

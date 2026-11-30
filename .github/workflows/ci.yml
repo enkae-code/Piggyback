@@ -174,9 +174,8 @@ jobs:
         run: uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
       - name: clean install
         run: |
-          # Windows runs the core kit only: add-on tools aren't verified there yet (README), so --plugs can't pass.
-          if [[ "$RUNNER_OS" == Windows ]]; then py=python; plugs=(); else py=python3; plugs=(--plugs); fi
-          "$py" -I scripts/clean_install.py --repo . --wheel-dir "$RUNNER_TEMP/wheel" --out "$RUNNER_TEMP/clean-install" "${plugs[@]}"
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          "$py" -I scripts/clean_install.py --repo . --wheel-dir "$RUNNER_TEMP/wheel" --out "$RUNNER_TEMP/clean-install" --plugs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
