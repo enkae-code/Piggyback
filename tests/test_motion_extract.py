@@ -254,6 +254,23 @@ class MotionExtractTests(unittest.TestCase):
                 [[".box", "duration", 2.0, "s"]],
                 0,
             ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 0x1)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', 0x1, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1, {duration: 9}, {duration: 0.2}, '<')": ([], 1),
+            "tl.fromTo('.box', 1, {x: 0}, {x: 9}, 0.5)": ([], 1),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 1)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 1e0)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "TweenMax.to('.box', 0x1, {x: 100})": ([], 1),
+            "gsap.to('.box', {duration: 0x2})": ([], 1),
             "gsap.fromTo('.box', fromVars, {duration: 2}, '+=1')": (
                 [[".box", "duration", 2.0, "s"]],
                 0,
