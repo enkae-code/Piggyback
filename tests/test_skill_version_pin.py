@@ -13,13 +13,36 @@ class VersionPinTests(unittest.TestCase):
         pins = {"rea-agents": tools.PINS["rea"]["version"]}
         pins["impeccable"] = tools.PINS["impeccable"]["version"]
 
+        clean_install = (ROOT / "scripts/clean_install.py").read_text(encoding="utf-8")
+        cli_version = re.search(r"skills@(\d+\.\d+\.\d+)", clean_install).group(1)
+
         def drift(text):
-            """Every README mention that names something other than the pinned version."""
-            bad = [
-                spec
-                for spec in re.findall(r"piggyback-design\[[^\]]+\](?:==[^\s\"'`)]+)?", text)
-                if spec.rstrip(".,;:").partition("==")[2] != __version__
-            ]
+            """Check each documented install command at its own target boundary."""
+            bad = []
+            for line in text.splitlines():
+                for command in re.findall(r"\bskills(?:@[^\s]+)?\s+add\b[^\n]*", line):
+                    if not re.search(rf"\bskills@{re.escape(cli_version)}\s+add\b", line):
+                        bad.append("skills CLI unpinned or wrong")
+                    if not re.search(rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command):
+                        bad.append("Piggyback skill tag unpinned or wrong")
+                for target, pin in pins.items():
+                    for command in re.findall(
+                        rf"\bnpm install\b[^\n]*\b{re.escape(target)}(?:@[^\s\"'`)]+)?", line
+                    ):
+                        if not re.search(rf"\b{re.escape(target)}@{re.escape(pin)}\b", command):
+                            bad.append(f"{target} install unpinned or wrong")
+                invocations = re.split(r"\buvx\b", line)[1:]
+                invocations = [
+                    part for part in invocations if part.lstrip().startswith(("--", "piggyback"))
+                ]
+                for invocation in invocations:
+                    if not re.search(
+                        rf"piggyback-design\[measure\]=={re.escape(__version__)}\b", invocation
+                    ):
+                        bad.append("uvx invocation unpinned or wrong")
+            for spec in re.findall(r"piggyback-design\[[^\]]+\](?:==[^\s\"'`)]+)?", text):
+                if spec.rstrip(".,;:").partition("==")[2] != __version__:
+                    bad.append(spec)
             for name, pin in pins.items():
                 for version in re.findall(rf"\b{name}@([^\s\"'`)]+)", text):
                     if version.rstrip(".,;:") != pin:
@@ -47,11 +70,30 @@ class VersionPinTests(unittest.TestCase):
             f"npm install --global --ignore-scripts rea-agents@{pins['rea-agents']}",
             f"Run `npm install --global --ignore-scripts impeccable@{pins['impeccable']}`.",
             f"It is pinned at impeccable@{pins['impeccable']}.",
-            f"npx skills add enkae-code/piggyback@v{__version__} --skill piggyback",
+            f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
         ):
             with self.subTest(accepts=text):
                 self.assertEqual(drift(text), [])
-        self.assertEqual(drift((ROOT / "README.md").read_text(encoding="utf-8")), [])
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(drift(readme), [])
+        self.assertEqual(drift(skill), [])
+        for mutated in (
+            readme.replace("@v0.2.1 --skill piggyback", " --skill piggyback", 1),
+            readme.replace(
+                "npm install --global --ignore-scripts impeccable@4.11.1",
+                "npm install --global --ignore-scripts impeccable",
+                1,
+            ),
+            skill.replace(
+                f'uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor',
+                f'uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor '
+                "uvx piggyback-design[measure] piggyback",
+                1,
+            ),
+        ):
+            with self.subTest(mutation=mutated[:80]):
+                self.assertNotEqual(drift(mutated), [])
 
     def test_skill_uvx_commands_and_project_version_match_package_version(self):
         skill = (ROOT / "skills/piggyback/SKILL.md").read_text()

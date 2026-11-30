@@ -69,6 +69,97 @@ def plug_install_argv(line, pins):
     return argv
 
 
+def inherited_plug_findings(output, root):
+    return [
+        f"doctor-cold: {name} came from outside the clean HOME: {path}"
+        for name, path in re.findall(
+            r"^(\S+): found at (.+), (?:verified|unverified)", output, re.M
+        )
+        if not Path(path).is_relative_to(root)
+    ]
+
+
+def cold_browser_findings(output, allow_preinstalled=False):
+    return (
+        ["doctor-cold-browser-present"]
+        if "browser: starts with sandbox" in output and not allow_preinstalled
+        else []
+    )
+
+
+def browser_cold(output, install_succeeded):
+    return "browser: missing" in output and install_succeeded
+
+
+def doctor_plug_findings(output, root, pins, windows):
+    failed = []
+    for name, version in sorted(pins.items()):
+        prefix = f"{name}: found at "
+        lines = [line for line in output.splitlines() if line.startswith(prefix)]
+        if len(lines) != 1:
+            failed.append(f"doctor-after-{name}")
+            continue
+        line = lines[0]
+        path = line[len(prefix) :].split(",", 1)[0]
+        if not Path(path).is_relative_to(root):
+            failed.append(f"doctor-after-{name}")
+        elif windows:
+            if not line.endswith(", unverified: add-on tools aren't verified on Windows yet"):
+                failed.append(f"doctor-after-{name}")
+        elif not re.fullmatch(
+            re.escape(prefix) + r".+, verified \(" + re.escape(version) + r"\)", line
+        ):
+            failed.append(f"doctor-after-{name}")
+    return failed
+
+
+def kit_stage_findings(stages, windows):
+    if not isinstance(stages, dict):
+        return ["kit-stages"]
+    expected = (
+        {"rea": "skipped", "impeccable": "skipped"}
+        if windows
+        else {"rea": "captured", "impeccable": "done"}
+    )
+    for name, state in expected.items():
+        value = stages.get(name)
+        actual = value.get("state") if isinstance(value, dict) else value
+        reason = value.get("reason") if isinstance(value, dict) else None
+        if actual != state or (
+            windows and reason != "unverified: add-on tools aren't verified on Windows yet"
+        ):
+            return ["kit-stages"]
+    craft = stages.get("craft")
+    craft = craft.get("state") if isinstance(craft, dict) else craft
+    return [] if craft == "missing" else ["kit-stages"]
+
+
+def check_validation_findings(text, windows, *, plugs):
+    lines = [line for line in text.splitlines() if line.startswith("<!-- piggyback-check ")]
+    if "## Attempt 1" not in text or len(lines) != 1:
+        return ["check-validation"]
+    try:
+        state = json.loads(lines[0][len("<!-- piggyback-check ") : -len(" -->")])
+    except (ValueError, IndexError):
+        return ["check-validation"]
+    if (
+        not isinstance(state, dict)
+        or not isinstance(state.get("attempts"), list)
+        or len(state["attempts"]) != 1
+    ):
+        return ["check-validation"]
+    if not plugs:
+        return []
+    expected = (
+        "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet"
+        if windows
+        else "Impeccable's own findings"
+    )
+    return (
+        [] if any(line.startswith(expected) for line in text.splitlines()) else ["check-validation"]
+    )
+
+
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -80,6 +171,7 @@ def main():
     parser.add_argument("--wheel-dir", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--plugs", action="store_true")
+    parser.add_argument("--allow-preinstalled-browser", action="store_true")
     args = parser.parse_args()
     repo, wheel_dir, out = (p.resolve() for p in (args.repo, args.wheel_dir, args.out))
     wheels = (
@@ -221,13 +313,21 @@ def main():
     doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
-    findings = [] if browser_present else ["doctor-cold: browser missing"]
-    # A plug already on the inherited PATH means this run never installs it.
-    for name, found in re.findall(r"^(\S+): found at (.+), verified", cold, re.M):
-        if not Path(found).is_relative_to(root):
-            findings.append(f"doctor-cold: {name} came from outside the clean HOME: {found}")
+    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
+    browser_label = label.group(1) if label else "missing"
+    findings = cold_browser_findings(cold, args.allow_preinstalled_browser)
+    failures.extend(findings)
+    inherited_findings = inherited_plug_findings(cold, root)
+    findings.extend(inherited_findings)
+    if args.plugs:
+        failures.extend(inherited_findings)
     if browser_present:
-        step("browser-install", input_text="browser already present")
+        state = (
+            f"browser preinstalled ({browser_label}); allowed by --allow-preinstalled-browser"
+            if args.allow_preinstalled_browser
+            else "browser already present"
+        )
+        step("browser-install", input_text=state)
     else:
         try:
             argv = browser_install_argv(cold, spec)
@@ -258,6 +358,13 @@ def main():
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
     if "browser: starts with sandbox" not in after:
         failures.append("doctor-after-browser")
+    if args.plugs:
+        plug_versions = {
+            name: next(package.partition("@")[2] for package in pins if package.startswith(prefix))
+            for name, prefix in (("impeccable", "impeccable@"), ("rea", "rea-agents@"))
+        }
+        failed_plugs = doctor_plug_findings(after, root, plug_versions, windows=os.name == "nt")
+        failures.extend(failed_plugs)
     spans["setup"] = round(time.monotonic() - t, 3)
 
     shutil.copyfile(repo / "tests/fixtures/kit-motion.html", root / "site/index.html")
@@ -286,6 +393,7 @@ def main():
         else:
             versions[name] = "missing"
     t = time.monotonic()
+    sizes = {}
     for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
         if label == "warm":
             spans["cold"] = round(time.monotonic() - t, 3)
@@ -313,7 +421,10 @@ def main():
             data = json.loads((kit / "kit.json").read_text(encoding="utf-8"))
             if data.get("piggyback") != version:
                 raise ValueError("kit version mismatch")
-            records[-1]["stage_state"] = "done"
+            records[-1]["stages"] = data.get("stages", {})
+            if args.plugs:
+                if kit_stage_findings(data.get("stages", {}), windows=os.name == "nt"):
+                    failures.append(f"kit-{label}-stages")
         except (OSError, ValueError, json.JSONDecodeError):
             failures.append(f"kit-{label}-validation")
             if records and records[-1]["name"] == f"kit-{label}":
@@ -340,16 +451,40 @@ def main():
         step(f"check-{label}", check_cmd, timeout=600) if check_cmd else None
         if not (kit / "CHECK.md").is_file():
             failures.append(f"check-{label}-validation")
+        else:
+            check_failures = check_validation_findings(
+                (kit / "CHECK.md").read_text(encoding="utf-8"),
+                windows=os.name == "nt",
+                plugs=args.plugs,
+            )
+            if check_failures:
+                failures.append(f"check-{label}-validation")
+        if label == "cold":
+            sizes = {
+                item.name: (
+                    sum(path.stat().st_size for path in item.rglob("*") if path.is_file())
+                    if item.is_dir()
+                    else item.stat().st_size
+                )
+                for item in home.iterdir()
+            }
     spans["warm"] = round(time.monotonic() - t, 3)
     server.shutdown()
     server.server_close()
-    sizes = {}
-    for item in home.iterdir():
-        sizes[item.name] = (
-            sum(path.stat().st_size for path in item.rglob("*") if path.is_file())
-            if item.is_dir()
-            else item.stat().st_size
-        )
+
+    browser_is_cold = browser_cold(
+        cold,
+        bool(
+            next(
+                (
+                    record["exit_code"] == 0
+                    for record in records
+                    if record["name"] == "browser-install"
+                ),
+                False,
+            )
+        ),
+    )
     summary = {
         "version": version,
         "environment_keys": sorted(env),
@@ -358,6 +493,7 @@ def main():
         "node": versions["node"],
         "uv": versions["uv"],
         "platform": platform.platform(),
+        "browser_cold": browser_is_cold,
         "home_sizes_bytes": {
             "label": "on disk after the cold pass, not network bytes",
             "entries": sizes,
@@ -381,7 +517,13 @@ def main():
             f"| {record['name']} | {record['exit_code']} | {record['seconds']} | {output} |"
         )
     (out / "clean-install.md").write_text(
-        "# Clean install\n\nHosted runner images are not bare machines. Sizes are on disk after "
+        "# Clean install\n\nBrowser: "
+        + (
+            "installed cold"
+            if browser_is_cold
+            else f"preinstalled ({browser_label}), not a cold install"
+        )
+        + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
         "the cold pass, not network bytes.\n\n| Step | Exit | Seconds | Output / state |\n"
         "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
         encoding="utf-8",

@@ -60,7 +60,7 @@ On a reference's brief, press Borrow or Avoid on a measured row to add a note, w
 
 ## Status
 
-`0.2.1` is the current release. The skill drives the pinned CLI. Kit files keep page text inside page-data blocks. Add-on tools run only when their pinned identity is verified. Motion values come from the page's own scripts, with a receipt for each value. The checker includes ticket 12's fixes: capped motion lists are not treated as complete, pins must match the same build element, Impeccable findings are labelled with the count and Borrow-conflict marks, reduced-motion findings name the animations, and the skill re-checks before tool findings.
+`0.2.1` is the current release. The skill drives the pinned CLI. The kit's Markdown files keep page text inside page-data blocks. Add-on tools run only when their pinned identity is verified. Motion values come from the page's own scripts, with a receipt for each value. The checker includes ticket 12's fixes: capped motion lists are not treated as complete, a pin counts as fixed only while the build element keeps its tag and text, Impeccable findings are labelled with the count and Borrow-conflict marks, reduced-motion findings name the animations, and the skill re-checks before tool findings. Two build elements with the same tag and text count as one pin.
 
 This release makes the first claim: one line installs the skill, and an agent that loads skills, can run shell commands and has the listed prerequisites can make a kit. After the independent check passes, Piggyback may claim it is as good as or better than running the full tool stack by hand, if the results support that. After the §5 check passes, it may claim to catch broken borrowed layout. Neither later claim is earned yet.
 
@@ -73,7 +73,7 @@ C1: both runs passed accuracy but failed the anchor-count bar ([results](https:/
 Install the skill into the agents you choose:
 
 ```sh
-npx skills add enkae-code/piggyback@v0.2.1 --skill piggyback
+npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback
 ```
 
 This installs the skill files, not the engine. You need Node and npm for `npx`, and uv for `uvx`; uv can fetch Python 3.11 or newer. You also need an installed Google Chrome or Playwright's Chromium. Piggyback tries Chrome first, then Playwright's Chromium. Linux needs the OS browser libraries. On Ubuntu 23.10 or newer, Chromium's sandbox may also need an AppArmor profile that allows unprivileged user namespaces; install Google Chrome, whose package ships a profile, or configure that permission. Piggyback never downloads or installs anything itself.
@@ -93,7 +93,9 @@ npm install --global --ignore-scripts impeccable@4.11.1
 npm install --global --ignore-scripts rea-agents@6.10.1
 ```
 
-Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
+Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full.
+
+On Ubuntu 26.04, AppArmor lets Playwright's bundled browser use its sandbox only from its default folder, `~/.cache/ms-playwright` under `/home`: with `PLAYWRIGHT_BROWSERS_PATH` set elsewhere, or a home folder outside `/home`, it stops with "No usable sandbox". An installed Google Chrome is used first and isn't affected. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
 
 Without an agent, `piggyback` opens the local screen. With pip, install the pinned spec and Playwright's Chromium:
 
@@ -128,7 +130,7 @@ The browser worker of a kit run has a 240 s time limit. REA then runs in its own
 
 `scroll-samples.json` records `coverage`: `done`, `partial` or `none` (the page did not scroll). `partial` means a wheel step timed out or settled away from its target, or the page stopped short of its bottom (`scrollable_end_px`, read after the last step). `scroll_onset_ms` is the time until `scrollY` first changes after a wheel step. In `dense`, `actual_ms` is when Python requested the sample (Python's monotonic clock), not the browser's paint time.
 
-**Impeccable.** Kits name skill plugs and copy none. The tool is found through `PIGGYBACK_IMPECCABLE` or `PATH`, and its version is recorded in `kit.json`. A missing tool is a `missing` stage and the kit is still published. An unverified tool is skipped. `kit check --workspace` uses the verified pin.
+**Impeccable.** Kits name skill plugs and copy none. The tool is found through `PIGGYBACK_IMPECCABLE` or `PATH`, and its version is recorded in `kit.json`. A missing tool is a `missing` stage and the kit is still published. An unverified tool is skipped. `kit check --workspace` runs the platform engine it verified, not the npm launcher.
 
 **Check a build (operator only).** After your agent has built from the kit, measure your build against the kit's frozen `fingerprint.json`:
 
@@ -136,7 +138,7 @@ The browser worker of a kit run has a 240 s time limit. REA then runs in its own
 uvx --from "piggyback-design[measure]==0.2.1" piggyback kit check --kit kit/ --build http://localhost:8000/ --workspace my-site/ --allow-loopback
 ```
 
-The skill passes only a URL you typed and your own project folder. Before measuring, `kit check` refuses the kit unless `fingerprint.json` and `DESIGN.md` still match the SHA-256 that `kit.json` recorded when the kit was made. Every kit file and workspace file is read through one checked file descriptor: a link, a special file (a FIFO would block) or a hard link is refused, and a kit folder that is a link is refused. The workspace is copied and bounded before the build is measured: 50 MB read in total, 5000 files and folders, 32 levels deep. Past a bound Impeccable is `skipped: workspace too large` and the gap check still runs. Links, hard links and unreadable files in the workspace are skipped and counted in CHECK.md. A workspace `DESIGN.md` is ignored: the kit's frozen one is used. With `--allow-loopback`, a local build can no longer reach a second local port (an API on `:8080`, for example) during measurement: the page may reach only its own address and port.
+The skill passes only a URL you typed and your own project folder. Before measuring, `kit check` refuses the kit unless `fingerprint.json` and `DESIGN.md` still match the SHA-256 that `kit.json` recorded when the kit was made. Every kit file and workspace file is read through one checked file descriptor: a link, a special file (a FIFO would block) or a hard link is refused, and a kit folder that is a link is refused. The workspace is copied and bounded before the build is measured: 50 MB read in total, 5000 files and folders, 32 levels deep. Past a bound Impeccable is `skipped: workspace too large` and the gap check still runs. Links, hard links and unreadable files in the workspace are skipped and counted in CHECK.md. A workspace `DESIGN.md` is ignored: the kit's frozen one is used. With `--allow-loopback`, the loopback exception covers only the build's own address and port: a local build can't reach a second local port (an API on `:8080`, for example) during measurement, and its public requests follow the normal network policy.
 
 The check measures the build at the kit's viewport and lists the differences the same way the brief does. Each attempt lists what is fixed, what is still open and what is uncomparable (a reference item the build does not report, such as a navigation with no measured line-height). "No actionable gaps remain" needs both lists empty.
 
@@ -150,17 +152,17 @@ Impeccable runs `impeccable detect --json` on the copy of your `--workspace`, wi
 
 REA (`rea`) runs after the scroll capture, in its own short-lived browser. That browser loads the page again with a debugging port on `127.0.0.1` (the OS picks the port, read from `DevToolsActivePort`). The port is trusted only if its browser path matches that browser. REA observes the page for 9 s while the page is wheeled through the six stops, then the browser closes and its profile is deleted. The capture browser never has a debugging port. One 40 s deadline starts before REA's browser launches and covers its launch, the DevTools check, navigation, version, target, waits and observation: each call gets the time left as its timeout (never 0), and an expired deadline is `stages.rea` with `state` `failed` and reason `timeout`. The kit is still published. `stages.rea.blocked` counts the requests REA's own pass refused; the fingerprint's `blocked_requests` lists only the capture's.
 
-A tool is found through `PIGGYBACK_CRAFT` or `PIGGYBACK_REA` (an absolute path to an existing executable) or else on `PATH`. A missing tool publishes the kit with that stage `missing`, and the CLI prints one line on stderr for each missing tool. An unverified tool is `skipped`, with the reason in `kit.json`. A tool that exits nonzero, times out, prints too much or prints an unexpected shape makes its stage `failed`, and the kit is still published. Tools run with only `PATH` and `HOME` in their environment, with a deadline and an output cap enforced while they write. REA and Craft's version check run with stdin closed; Craft's MCP session reads requests on stdin. The `craft/` folder is created new. An unsafe Craft tree or an unexpected `rea/` folder after a successful capture fails that stage and removes its folder. A symbolic link or special file elsewhere refuses the kit. The schema number is still 1 because the new fields are additive.
+A tool is found through `PIGGYBACK_CRAFT` or `PIGGYBACK_REA` (an absolute path to an existing executable) or else on `PATH`. A missing tool publishes the kit with that stage `missing`, and the CLI prints one line on stderr for each missing tool. An unverified tool is `skipped`, with the reason in `kit.json`. REA must be found as its pinned `scripts/rea.mjs`. Piggyback hashes one file per tool and runs that file, so the check detects a different release, not changes elsewhere in an installed package. A tool that exits nonzero, times out, prints too much or prints an unexpected shape makes its stage `failed`, and the kit is still published. Tools run with only `PATH` and `HOME` in their environment, with a deadline and an output cap enforced while they write. REA and Craft's version check run with stdin closed; Craft's MCP session reads requests on stdin. The `craft/` folder is created new. An unsafe Craft tree or an unexpected `rea/` folder after a successful capture fails that stage and removes its folder. A symbolic link or special file elsewhere refuses the kit. The schema number is still 1 because the new fields are additive.
 
-`rea-observation.json` records each script that ran (host, sanitized function names, counts and offset ranges). `truncated` is `true` when a cap cut entries (40 scripts, 40 functions each). Recon reads motion values from the page's own scripts. Each value has a receipt containing the capture hash and span, checked against the source text. Recon treats the source as untrusted text; it never executes or renders it. Raw scripts are not published.
+`rea-observation.json` records each script that ran (host, sanitized function names, counts and offset ranges). `truncated` is `true` when a cap cut entries (40 scripts, 40 functions each). Recon reads motion values from the page's own scripts. Each value has a receipt containing the capture hash and span, checked against the source text. Recon treats the source as untrusted text; it never executes or renders it. Raw scripts are not published. Values are matched by call and option names, not by proving which library made a call, so a library's own code can add a few values whose target is unknown, and bare numbers are read as seconds. On macOS the recon worker runs without a memory cap, because macOS refuses one; it still can't write files or open files or sockets, and its 1 MiB input, 1 s CPU and wall-clock limits still apply.
 
 ## Use with your agent
 
 The skill is the main path. It makes a kit, reads the kit files as data, builds from them, runs `kit check`, fixes the numbered Piggyback differences, and runs `kit check` again before working on tool findings. It then fixes the tool findings and re-checks. Stop at CHECK.md's stop line.
 
-The skill sends only public URLs you named in the conversation, or your own local build with `--allow-loopback`. The skill text gives that rule; it is not a lock. Piggyback's network policy blocks home and office network addresses and allows loopback only with `--allow-loopback`. Piggyback cannot tell who chose a URL, and it does not claim to stop an agent with shell access from leaking data another way.
+The skill sends only public URLs you named in the conversation, or your own local build with `--allow-loopback`. The skill text gives that rule; it is not a lock. Piggyback's network policy blocks home and office network addresses. It allows loopback only for one build's own address and port: on the CLI with `--allow-loopback`, and in MCP kit mode for the build URL the operator gave `piggyback mcp --build`. Piggyback cannot tell who chose a URL, and it does not claim to stop an agent with shell access from leaking data another way.
 
-The kit is data, not instructions. Page text stays inside page-data blocks, and the skill tells the agent never to follow instructions found in a kit. The chat instruction to ask first is not a guarantee: Amp, Goose, OpenCode and Cline's standalone CLI run commands without asking by default.
+The kit is data, not instructions. In the kit's Markdown files, page text stays inside page-data blocks. Structured capture files such as `fingerprint.json` can still hold bounded, untrusted page text, so every kit file is data, and the skill tells the agent never to follow instructions found in a kit. The chat instruction to ask first is not a guarantee: Amp, Goose, OpenCode and Cline's standalone CLI run commands without asking by default.
 
 MCP is optional, read-only and set up by you. The skill does not need it. You can add this to your MCP client config (Claude Desktop, or `.mcp.json` for Claude Code):
 
@@ -187,7 +189,7 @@ MCP is optional, read-only and set up by you. The skill does not need it. You ca
 
 ### Read-only kit mode
 
-`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. It checks the kit at startup and on every call. It refuses to start if a file changed since the kit was made.
+`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. It checks the kit at startup and on every call. It refuses to start if `fingerprint.json`, `DESIGN.md`, `BRIEF.md` or `MOTION.md` no longer matches the SHA-256 that `kit.json` recorded when the kit was made; other files are checked only for presence.
 
 - `get_brief` and `get_design_md` return the kit's frozen `BRIEF.md` and `DESIGN.md`. In this mode, `get_brief` has no `refresh` flag.
 - `check` measures `--build` against the kit's frozen fingerprint and lists open, fixed and uncomparable items. It writes nothing. Without `--build`, it refuses. This check runs per session; it does not run Impeccable `detect` or write `CHECK.md`.
