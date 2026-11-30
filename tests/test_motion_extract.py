@@ -13,8 +13,8 @@ class MotionExtractTests(unittest.TestCase):
     def test_answer_keys(self):
         found, expected = Counter(), Counter()
         for style in ("plain", "minified"):
-            page = (FIXTURES / f"{style}.html").read_text()
-            keys = json.loads((FIXTURES / f"{style}.json").read_text())
+            page = (FIXTURES / f"{style}.html").read_text(encoding="utf-8")
+            keys = json.loads((FIXTURES / f"{style}.json").read_text(encoding="utf-8"))
             for lib, script in re.findall(
                 r'<script(?: data-library="(\w+)")?>(.*?)</script>', page, re.S
             ):

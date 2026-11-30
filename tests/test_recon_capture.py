@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -20,6 +21,11 @@ class ReconCaptureTests(unittest.TestCase):
             tools.publish_rea(tmp, observation)
         writer.assert_called_once_with(".page-selector")
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_observed_sources_to_kit_without_a_browser(self):
         source = 'gsap.to(".box", {duration: 1.375, ease: "PRIVATE_CANARY"});'
         ran = [{"name": "tick", "ranges": [{"count": 1}]}]

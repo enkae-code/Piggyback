@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import sys
 import tempfile
 import types
 import unittest
@@ -67,6 +68,7 @@ class DoctorTests(unittest.TestCase):
             output,
         )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_found_optional_plugs_are_reported_from_isolated_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             bindir = Path(tmp)

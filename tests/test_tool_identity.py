@@ -37,6 +37,7 @@ class ToolIdentityTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_verified_engine_reports_the_pinned_identity(self):
         identity, reason = tools.tool_identity("impeccable", str(self.executable))
         self.assertIsNone(reason)
@@ -45,6 +46,7 @@ class ToolIdentityTests(unittest.TestCase):
             {"version": "4.11.1", "sha256": hashlib.sha256(self.engine.read_bytes()).hexdigest()},
         )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_wrong_version_reports_exact_reason_for_impeccable_and_rea(self):
         (self.package / "package.json").write_text(
             '{"name":"impeccable","version":"9.9.9"}', encoding="utf-8"
@@ -63,6 +65,7 @@ class ToolIdentityTests(unittest.TestCase):
             (None, "package version does not match the pin"),
         )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_missing_rea_entry_reports_exact_reason(self):
         rea = self.root / "node_modules/rea-agents"
         (rea / "scripts").mkdir(parents=True)
@@ -74,6 +77,7 @@ class ToolIdentityTests(unittest.TestCase):
             (None, "pinned entry point is missing"),
         )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_hash_mismatch_reports_exact_reason_for_each_tool(self):
         self.engine.write_bytes(b"not the pin")
         self.assertEqual(
@@ -97,6 +101,7 @@ class ToolIdentityTests(unittest.TestCase):
             (None, "SHA-256 does not match the pin"),
         )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unreadable_package_reports_exact_reason(self):
         with mock.patch.object(tools, "_read_package", side_effect=OSError("unreadable")):
             self.assertEqual(
@@ -104,6 +109,7 @@ class ToolIdentityTests(unittest.TestCase):
                 (None, "installation identity could not be read"),
             )
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_hash_oserror_reports_exact_reason(self):
         with mock.patch.object(tools, "_file_hash", side_effect=OSError("unreadable")):
             self.assertEqual(
@@ -124,6 +130,7 @@ class ToolIdentityTests(unittest.TestCase):
         self.assertIsNone(identity)
         self.assertIsNotNone(reason)
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_missing_engine_is_unverified_and_shim_never_runs(self):
         self.engine.unlink()
         with mock.patch.dict(os.environ, {"MARKER": str(self.marker)}):
@@ -132,6 +139,7 @@ class ToolIdentityTests(unittest.TestCase):
             self.assertEqual(reason, "pinned engine package is missing")
         self.assertFalse(self.marker.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unknown_platform_is_unverified(self):
         with mock.patch.object(tools.platform, "machine", return_value="mips"):
             identity, reason = tools.tool_identity("impeccable", str(self.executable))

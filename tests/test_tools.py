@@ -107,7 +107,9 @@ class McpSessionTests(unittest.TestCase):
                         self.steps(binary)
                 project, cwd = map(Path, log.read_text().splitlines())
                 self.assertFalse(project.is_relative_to(self.folder))
-                self.assertEqual(cwd, project.parent)
+                self.assertEqual(
+                    Path(os.path.realpath(cwd)), Path(os.path.realpath(project.parent))
+                )
                 self.assertFalse(cwd.exists())
 
     @unittest.skipUnless(

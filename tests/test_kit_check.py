@@ -15,7 +15,7 @@ from unittest import mock
 from piggyback import kit
 from piggyback.cli import main
 from piggyback.measure import MeasureError
-from tests.test_tool_fakes import verify_fake
+from tests.test_tool_fakes import impeccable_engine, verify_fake
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 URL = "https://93.184.216.34/"
@@ -103,7 +103,7 @@ class KitCheckTests(unittest.TestCase):
         (self.fake.parent / "package.json").write_text(
             json.dumps({"name": "impeccable", "version": "4.11.1"}), encoding="utf-8"
         )
-        engine = self.fake.parent / "node_modules/@impeccable/cli-linux-x64/bin/impeccable"
+        engine = impeccable_engine(self.fake.parent)
         engine.parent.mkdir(parents=True)
         engine.write_bytes(b"verified test engine")
         identity_patch = verify_fake("impeccable", self.fake, engine=engine)

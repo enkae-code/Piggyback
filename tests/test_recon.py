@@ -1,6 +1,7 @@
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -14,6 +15,11 @@ GOOD = b"e.to(t,{duration:.8})"
 
 
 class ReconTests(unittest.TestCase):
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_receipts_and_target_confirmation(self):
 
         capture = "c" * 32
@@ -39,6 +45,11 @@ class ReconTests(unittest.TestCase):
             self.assertEqual(row["capture_id"], capture)
             self.assertEqual(row["target"], target)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_adversarial_sources_do_not_poison_next_script(self):
         for kind, bad in {
             "huge": GOOD + b";" * recon.schema.MAX_SOURCE,
@@ -157,6 +168,11 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(result["unvalidated"], 9)
         self.assertEqual(result["unmeasured_scripts"], 0)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
@@ -176,6 +192,11 @@ class ReconTests(unittest.TestCase):
             [(p, v, u, [a, b]) for _, p, v, u, a, b in rows],
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_recovers_use_scroll_offsets(self):
         source = (
             'useScroll({offset:["start 0.85","start 0.4"]});'
@@ -195,6 +216,11 @@ class ReconTests(unittest.TestCase):
             [(t, p, v, u, [a, b]) for t, p, v, u, a, b in rows],
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_total_input_refuses_whole_script_before_launch(self):
         with (
             patch.object(recon, "TOTAL_BYTES", 2 * len(GOOD) - 1),
@@ -211,6 +237,11 @@ class ReconTests(unittest.TestCase):
         worker.assert_not_called()
         self.assertEqual(result["unmeasured_scripts"], 1)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_launch_and_effective_worker_limits(self):
         # An owned diagnostic entry point records limits at the actual parse boundary.
         worker = f"""import resource, runpy

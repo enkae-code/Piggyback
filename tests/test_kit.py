@@ -21,7 +21,7 @@ from tests.test_mcp_kit import write_kit
 from tests.test_motion import anim, element
 from tests.test_motion import data as sample_data
 from tests.test_motion import step as motion_step
-from tests.test_tool_fakes import verify_fake
+from tests.test_tool_fakes import impeccable_engine, verify_fake
 from tests.test_tools import ENV_OK
 
 URL = "https://93.184.216.34/"
@@ -460,7 +460,7 @@ class KitMotionSkillTests(KitCase):
             FAKE_IMPECCABLE.format(py=sys.executable, version=version), encoding="utf-8"
         )
         binary.chmod(0o755)
-        engine = package / "node_modules" / "@impeccable" / "cli-linux-x64" / "bin" / "impeccable"
+        engine = impeccable_engine(package)
         engine.parent.mkdir(parents=True)
         engine.write_bytes(b"fake engine")
         identity_patch = verify_fake("impeccable", binary, engine=engine)
@@ -545,9 +545,7 @@ class KitMotionSkillTests(KitCase):
                 "identity": {
                     "version": "4.11.1",
                     "sha256": sha256(
-                        self.root
-                        / "node_modules/impeccable/node_modules/@impeccable/"
-                        / "cli-linux-x64/bin/impeccable"
+                        impeccable_engine(self.root / "node_modules/impeccable"),
                     ),
                 },
             },
