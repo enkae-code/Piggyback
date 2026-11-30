@@ -495,13 +495,7 @@ class KitCheckTests(unittest.TestCase):
                 (1440, 900),
             ),
             ({"viewport": {"width": 1440, "height": 900}}, "the reference has no viewport size"),
-            (
-                {
-                    "viewport": {"width": 1440, "height": 900},
-                    "capture": {"viewport": {"width": 1440, "height": 900}},
-                },
-                (1440, 900),
-            ),
+            ({"capture": {"viewport": {"width": 1440, "height": 900}}}, (1440, 900)),
             (
                 {
                     "viewport": {"width": 1440, "height": 900},
