@@ -163,6 +163,48 @@ class MotionExtractTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(motion.extract(f'e.to(t,{{ease:"{value}"}})'), ([], 1))
 
+    def test_scrolltrigger_uses_trigger_or_literal_pin_not_tween_target(self):
+        cases = {
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: {pin: '.pinned', "
+                "start: 'top bottom', end: '+=500', scrub: 0.5}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                [".pinned", "start", "top bottom", "position"],
+                [".pinned", "end", 500.0, "relative-px"],
+                [".pinned", "scrub", 0.5, "s"],
+            ],
+            "gsap.to('.animated', {duration: 1, scrollTrigger: {start: 'top bottom'}})": [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{pin: true, start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{trigger: '.t', pin: '.pinned', start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                [".t", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{trigger: el, pin: '.pinned', start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                rows, _ = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+
     def test_scrolltrigger_position_grammar_and_offsets_keep_exact_spans(self):
         values = [
             ("start", "top 70%"),
@@ -254,6 +296,23 @@ class MotionExtractTests(unittest.TestCase):
                 [[".box", "duration", 2.0, "s"]],
                 0,
             ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 0x1)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', 0x1, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1, {duration: 9}, {duration: 0.2}, '<')": ([], 1),
+            "tl.fromTo('.box', 1, {x: 0}, {x: 9}, 0.5)": ([], 1),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 1)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 1e0)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "TweenMax.to('.box', 0x1, {x: 100})": ([], 1),
+            "gsap.to('.box', {duration: 0x2})": ([], 1),
             "gsap.fromTo('.box', fromVars, {duration: 2}, '+=1')": (
                 [[".box", "duration", 2.0, "s"]],
                 0,
@@ -293,7 +352,7 @@ class MotionExtractTests(unittest.TestCase):
             ),
             "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
             "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
-                [[".box", "scrub", 1.0, "s"]],
+                [["unknown", "scrub", 1.0, "s"]],
                 0,
             ),
             "Array.from(items, mapper)": ([], 0),
@@ -320,7 +379,7 @@ class MotionExtractTests(unittest.TestCase):
             "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
             "gsap.to('.box', {x: 1, scrollTrigger: st})": ([], 1),
             "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
-                [[".box", "scrub", 1.0, "s"]],
+                [["unknown", "scrub", 1.0, "s"]],
                 0,
             ),
             "chart.to('.box', {duration: 1, scrollTrigger: '.box' && opts})": (
@@ -466,6 +525,21 @@ class MotionExtractTests(unittest.TestCase):
         rows, missed = motion.extract("new Lenis({lerp:.1,smoothWheel:!0})")
         self.assertEqual([row[:4] for row in rows], [["unknown", "lerp", 0.1, "number"]])
         self.assertEqual(missed, 0)
+
+    def test_known_calls_count_unread_options_only_for_named_receivers(self):
+        for source, expected_rows, expected_missed in (
+            ("gsap.timeline(opts)", [], 1),
+            ("ScrollTrigger.create(opts)", [], 1),
+            ("new Lenis(opts)", [], 1),
+            ("gsap.timeline()", [], 0),
+            ("t.timeline(opts)", [], 0),
+            ("e.create(opts)", [], 0),
+            ("gsap.timeline({defaults: {duration: 2}})", [["unknown", "duration", 2.0, "s"]], 0),
+        ):
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
 
     def test_uncertain_options_abstain(self):
         for source in [

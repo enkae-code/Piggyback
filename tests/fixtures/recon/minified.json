@@ -35,7 +35,7 @@
   ],
   "scrolltrigger": [
     [
-      "#x",
+      "unknown",
       "start",
       "top bottom",
       "position",
@@ -43,7 +43,7 @@
       52
     ],
     [
-      "#x",
+      "unknown",
       "end",
       "center top",
       "position",
@@ -51,7 +51,7 @@
       69
     ],
     [
-      "#x",
+      "unknown",
       "scrub",
       0.6,
       "s",

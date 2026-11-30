@@ -45,6 +45,12 @@ _ELASTIC_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith(
 SELECTOR_MAX = 60  # equals fingerprint.MAX_TEXT, the cap publish_rea and MOTION.md apply
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_JS_DIGITS = r"[0-9](?:_?[0-9])*"
+_JS_NUM = re.compile(
+    rf"[+-]?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
+    rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.{_JS_DIGITS}?)?|\.{_JS_DIGITS})"
+    rf"(?:[eE][+-]?{_JS_DIGITS})?)"
+)
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
 _ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
@@ -524,23 +530,33 @@ class _Scan:
             v, u = _literal(p, raw)
             self.emit(t, p, v, u, start, end)
 
-    def scroll(self, g, t):
-        for key, a, b in self.items(g):
+    def scroll_target(self, g):
+        items = list(self.items(g))
+        for key, a, b in items:
             if key == "trigger":
-                t = self.target(a, b)
+                return self.target(a, b)
+        for key, a, b in items:
+            if key == "pin" and b == a + 1 and _string(self.w[a]) is not None:
+                return self.target(a, b)
+        return "unknown"
+
+    def scroll(self, g):
+        t = self.scroll_target(g)
         self.props(g, t, _SCROLL)
+
+    def numeric_argument(self, arg):
+        a, b = arg
+        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+        return bool(_JS_NUM.fullmatch(self.text[start:end]))
 
     def position_literal(self, arg):
         a, b = arg
         if b == a + 1 and _string(self.w[a]) is not None:
             return True
-        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-        return bool(re.fullmatch(_NUM, self.text[start:end]))
+        return self.numeric_argument(arg)
 
     def modern_position_from_to(self, args):
-        a, b = args[1]
-        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-        second_is_number = bool(re.fullmatch(_NUM, self.text[start:end]))
+        second_is_number = self.numeric_argument(args[1])
         return not second_is_number and self.object(*args[-2]) and self.position_literal(args[-1])
 
     def legacy_tween(self, args):
@@ -550,10 +566,23 @@ class _Scan:
             or self.modern_position_from_to(args)
         )
 
+    def legacy_timeline_form(self, i, args, method, arity):
+        if len(args) != arity + 2 or not self.numeric_argument(args[1]):
+            return False
+        receiver = self.w[i - 2] if i >= 2 else ""
+        if method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}:
+            self.missed += 1
+        return True
+
     def tween(self, i, args, method):
         arity = 3 if method == "fromTo" else 2
+        if self.legacy_timeline_form(i, args, method, arity):
+            return
         if len(args) not in (arity, arity + 1):
             return
+        self.tween_options(i, args, method, arity)
+
+    def tween_options(self, i, args, method, arity):
         # ponytail: renamed receivers hide variable options; add resolution if misses matter.
         receiver = self.w[i - 2] if i >= 2 else ""
         clearly_gsap = method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}
@@ -579,7 +608,7 @@ class _Scan:
                         self.missed += 1
                 continue
             if key == "scrollTrigger":
-                self.scroll(x, t)
+                self.scroll(x)
             elif key == "defaults":
                 self.props(x, t, _GSAP)
 
@@ -596,17 +625,31 @@ class _Scan:
             receiver = self.w[i - 2] if i >= 2 else ""
             self.gsap(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
-            self.scroll(args[-1][0], "unknown")
+            self.scroll(args[-1][0])
         elif name == "animate" and len(args) == 3:
             self.props(args[2][0], self.target(*args[0]), _MOTION)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
+
+    def unread_known_options(self, i, name, args):
+        if len(args) != 1 or self.object(*args[0]):
+            return False
+        receiver = self.w[i - 2] if i >= 2 else ""
+        is_new = i > 0 and self.w[i - 1] == "new"
+        if (receiver, name) in {("gsap", "timeline"), ("ScrollTrigger", "create")} or (
+            is_new and name == "Lenis"
+        ):
+            self.missed += 1
+            return True
+        return False
 
     def call(self, i, name, group):
         args = list(self.fields(group))
         if name == "useScroll":
             if len(args) == 1 and self.object(*args[0]):
                 self.props(args[0][0], "unknown", {"offset"})
+        elif self.unread_known_options(i, name, args):
+            return
         elif args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
             self.call_method(i, name, args)
 

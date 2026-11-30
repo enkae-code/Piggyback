@@ -503,7 +503,7 @@ def design_section(data, recon):
         "This section is a summary, not a second motion record.",
     ]
     if not rows:
-        lines.append("No motion was measured in the reference.")
+        lines.append("No runtime motion was measured in the reference.")
     else:
         groups = {}
         unassigned = []
