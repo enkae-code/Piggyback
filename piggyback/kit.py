@@ -53,9 +53,9 @@ KIT_JSON_MAX = 1024 * 1024
 BRIEF_MAX = 1024 * 1024
 MOTION_MAX = 1024 * 1024
 CHECK_MAX = 4 * 1024 * 1024
-CHECK_FILES = ("fingerprint.json", "DESIGN.md")  # what kit check verifies before measuring
 FROZEN = (
-    *CHECK_FILES,
+    "fingerprint.json",
+    "DESIGN.md",
     "BRIEF.md",
     "MOTION.md",
 )  # every file kit.json pins; get_kit names no others
@@ -940,7 +940,7 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
     workspace is copied and bounded before the build is measured.
     """
     folder = Path(kit_dir)
-    files = verified(folder, CHECK_FILES)
+    files = verified(folder, FROZEN)
     ref = parse_fingerprint(files["fingerprint.json"])
     viewport = ref_viewport(ref)
     url = check_url(build_url, allow_loopback)

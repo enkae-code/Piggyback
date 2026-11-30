@@ -91,9 +91,11 @@ class KitCheckTests(unittest.TestCase):
         self.kit.mkdir()
         shutil.copy(FIXTURES / "ref.json", self.kit / "fingerprint.json")
         (self.kit / "DESIGN.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+        (self.kit / "BRIEF.md").write_text("# Brief\n", encoding="utf-8")
+        (self.kit / "MOTION.md").write_text("# Motion\n", encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -191,7 +193,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -269,7 +271,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         artifacts = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
@@ -316,7 +318,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         artifacts = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
@@ -351,7 +353,7 @@ class KitCheckTests(unittest.TestCase):
                     "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
+                        for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
                     },
                 }
             ),
@@ -388,7 +390,7 @@ class KitCheckTests(unittest.TestCase):
                     "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
+                        for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
                     },
                 }
             ),
@@ -445,7 +447,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -505,7 +507,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(data), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -697,7 +699,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -901,7 +903,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -940,7 +942,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -1215,6 +1217,23 @@ class KitCheckTests(unittest.TestCase):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("at pages/index.html", text)
         self.assertNotIn("at ?", text)
+
+    def test_a_changed_brief_refuses_before_writing_check_md(self):
+        (self.kit / "BRIEF.md").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "BRIEF.md changed since the kit was made"):
+            self.check()
+        self.assertFalse((self.kit / "CHECK.md").exists())
+
+    def test_a_changed_motion_refuses_before_writing_check_md(self):
+        (self.kit / "MOTION.md").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "MOTION.md changed since the kit was made"):
+            self.check()
+        self.assertFalse((self.kit / "CHECK.md").exists())
+
+    def test_an_unpinned_notes_file_does_not_refuse_check(self):
+        (self.kit / "notes.md").write_text("unfrozen", encoding="utf-8")
+        path = self.check()
+        self.assertIn("## Attempt 1", path.read_text(encoding="utf-8"))
 
     def test_a_changed_design_md_refuses_the_check_before_measuring(self):
         (self.kit / "DESIGN.md").write_text("edited", encoding="utf-8")
