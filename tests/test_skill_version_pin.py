@@ -64,14 +64,16 @@ class VersionPinTests(unittest.TestCase):
                             token.strip("`.,") for token in shlex.split(invocation, comments=True)
                         ]
                     except ValueError:
-                        if re.search(r"\bskills(@\S+)?\s+add\b", invocation):
+                        if re.search(r"\bskills(@\S+)?\s+(add|a|i|install)\b", invocation):
                             bad.append("skills install line doesn't parse")
                         continue
                     for index, token in enumerate(tokens):
                         if (
                             not re.fullmatch(r"skills(?:@\S+)?", token)
                             or index + 1 >= len(tokens)
-                            or tokens[index + 1] != "add"
+                            # skills 1.9.0 runs `a`, `i` and `install` with a source as `add`;
+                            # with no source, any of them is reported, like a bare `add`.
+                            or tokens[index + 1] not in {"add", "a", "i", "install"}
                         ):
                             continue
                         if token != f"skills@{cli_version}":
@@ -175,6 +177,9 @@ class VersionPinTests(unittest.TestCase):
                 "# enkae-code/piggyback@v0.2.1"
             ),
             'npx "skills" add enkae-code/piggyback@v0.2.1 --skill piggyback',
+            "npx skills a enkae-code/piggyback",
+            "npx skills@1.9.0 install enkae-code/piggyback --skill piggyback",
+            "npx skills@1.9.0 i enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
