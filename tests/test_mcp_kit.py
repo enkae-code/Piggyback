@@ -102,6 +102,22 @@ class KitStartup(unittest.TestCase):
         done = cli("--kit", str(self.kit), "--ref", REF_URL)
         self.assertEqual(done.returncode, 2, done.stderr)
 
+    def test_a_kit_from_another_version_refuses_to_start_without_echoing_it(self):
+        message = b"kit made by another Piggyback version; make a new kit"
+        for version in ("0.0.0", None, "/home/brodey/0.2"):
+            with self.subTest(version=version):
+                data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
+                if version is None:
+                    data.pop("piggyback", None)
+                else:
+                    data["piggyback"] = version
+                (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
+                done = cli("--kit", str(self.kit))
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(message, done.stderr)
+                self.assertNotIn(b"/home/brodey/0.2", done.stderr)
+                self.assertEqual(done.stdout, b"")
+
     def test_a_clean_kit_serves_and_lists_get_kit(self):
         done = cli("--kit", str(self.kit), "--build", BUILD_URL, stdin=json.dumps(LIST).encode())
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -334,9 +350,6 @@ class KitMode(unittest.TestCase):
 
     def test_get_kit_renders_structured_fields_only(self):
         rewrite(self.kit, "BRIEF.md", "# Brief\n\nSee /home/brodey/notes.md\n")
-        data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
-        data["piggyback"] = "/home/brodey/0.2"
-        (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
         brief = (self.kit / "BRIEF.md").read_bytes()
         session = kit_session(self.kit, BUILD_URL, self.fake)
         text = self.text(exchange(session, call("get_kit"))[0])
@@ -346,7 +359,7 @@ class KitMode(unittest.TestCase):
             body.splitlines(),
             [
                 "Kit ready: fingerprint.json, DESIGN.md, BRIEF.md and MOTION.md match kit.json.",
-                "Piggyback unknown, kit schema 1.",
+                f"Piggyback {__version__}, kit schema 1.",
                 "Other files present: none.",
                 f"BRIEF.md: 3 lines, {len(brief)} bytes.",
                 "MOTION.md: 2 rows.",
@@ -414,14 +427,15 @@ class KitMode(unittest.TestCase):
         text = self.text(exchange(session, call("get_kit"))[0])
         self.assertLess(len(text), 2000)
 
-    def test_a_long_valid_looking_version_is_shown_as_unknown(self):
+    def test_a_long_valid_looking_version_is_refused(self):
         data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
         data["piggyback"] = "1.2.3-" + "a" * 8192
         (self.kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
-        session = kit_session(self.kit, BUILD_URL, self.fake)
-        text = self.text(exchange(session, call("get_kit"))[0])
-        self.assertIn("Piggyback unknown, kit schema 1.", text)
-        self.assertLess(len(text), 2000)
+        done = cli("--kit", str(self.kit))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"kit made by another Piggyback version; make a new kit", done.stderr)
+        self.assertNotIn(b"a" * 7, done.stderr)
+        self.assertLess(len(done.stderr), 2000)
 
     def test_a_huge_integer_schema_is_shown_as_unknown(self):
         data = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))

@@ -409,7 +409,10 @@ def verified(kit_dir, names):
         raise ValueError("the kit must be a real folder, not a link")
     files = {name: _read(folder, name, FROZEN_MAX[name]) for name in names}
     kit_raw = _read(folder, "kit.json", KIT_JSON_MAX)
-    _frozen(_kit_json(kit_raw), files)
+    _kit_data = _kit_json(kit_raw)
+    if _kit_data.get("piggyback") != __version__:
+        raise ValueError("kit made by another Piggyback version; make a new kit")
+    _frozen(_kit_data, files)
     return {**files, "kit.json": kit_raw}
 
 
