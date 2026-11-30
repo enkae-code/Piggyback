@@ -89,16 +89,13 @@ class VersionPinTests(unittest.TestCase):
                                 bad.append(f"uvx invocation unpinned or wrong: {invocation}")
                         if token == "npm" and tokens[index + 1 : index + 2] == ["install"]:
                             for name, pin in pins.items():
-                                target = next(
-                                    (
-                                        t
-                                        for t in tokens[index + 2 :]
-                                        if t == name or t.startswith(name + "@")
-                                    ),
-                                    None,
-                                )
-                                if target and target != f"{name}@{pin}":
-                                    bad.append(f"{name} install unpinned or wrong: {invocation}")
+                                # Every target of the install, not just the first.
+                                for target in tokens[index + 2 :]:
+                                    named = target == name or target.startswith(name + "@")
+                                    if named and target != f"{name}@{pin}":
+                                        bad.append(
+                                            f"{name} install unpinned or wrong: {invocation}"
+                                        )
             for spec in re.findall(r"piggyback-design\[[^\]]+\](?:==[^\s\"'`)]+)?", text):
                 if spec.rstrip(".,;:").partition("==")[2] != __version__:
                     bad.append(spec)
@@ -164,6 +161,10 @@ class VersionPinTests(unittest.TestCase):
             (
                 f"`npm install impeccable@{pins['impeccable']} && npm install impeccable`",
                 "second unpinned npm target",
+            ),
+            (
+                f"`npm install --global impeccable@{pins['impeccable']} impeccable`",
+                "two targets in one npm install",
             ),
             (
                 f'`uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor; '
