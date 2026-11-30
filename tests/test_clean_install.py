@@ -161,7 +161,7 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_check_validation_rejects_placeholder_and_accepts_real_attempt(self):
         placeholder = "# Check\n\nNot run.\n"
         self.assertEqual(
-            clean_install.check_validation_findings(placeholder, windows=False),
+            clean_install.check_validation_findings(placeholder, windows=False, plugs=True),
             ["check-validation"],
         )
         real = "\n".join(
@@ -174,7 +174,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "",
             ]
         )
-        self.assertEqual(clean_install.check_validation_findings(real, windows=False), [])
+        self.assertEqual(
+            clean_install.check_validation_findings(real, windows=False, plugs=True), []
+        )
         win = "\n".join(
             [
                 "# Check",
@@ -185,4 +187,31 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "",
             ]
         )
-        self.assertEqual(clean_install.check_validation_findings(win, windows=True), [])
+        self.assertEqual(clean_install.check_validation_findings(win, windows=True, plugs=True), [])
+
+    def test_check_without_plugs_accepts_real_attempt_without_impeccable_line(self):
+        real = "\n".join(
+            ["# Check", "", "## Attempt 1", '<!-- piggyback-check {"attempts":[{}]} -->', ""]
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(real, windows=False, plugs=False), []
+        )
+
+    def test_check_without_plugs_still_rejects_placeholder(self):
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                "# Check\n\nNot run.\n", windows=False, plugs=False
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_with_plugs_requires_impeccable_line_on_both_platforms(self):
+        real = "\n".join(
+            ["# Check", "", "## Attempt 1", '<!-- piggyback-check {"attempts":[{}]} -->', ""]
+        )
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                self.assertEqual(
+                    clean_install.check_validation_findings(real, windows=windows, plugs=True),
+                    ["check-validation"],
+                )

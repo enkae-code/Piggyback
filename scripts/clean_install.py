@@ -134,7 +134,7 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-def check_validation_findings(text, windows):
+def check_validation_findings(text, windows, *, plugs):
     lines = [line for line in text.splitlines() if line.startswith("<!-- piggyback-check ")]
     if "## Attempt 1" not in text or len(lines) != 1:
         return ["check-validation"]
@@ -148,6 +148,8 @@ def check_validation_findings(text, windows):
         or len(state["attempts"]) != 1
     ):
         return ["check-validation"]
+    if not plugs:
+        return []
     expected = (
         "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet"
         if windows
@@ -451,11 +453,11 @@ def main():
             failures.append(f"check-{label}-validation")
         else:
             check_failures = check_validation_findings(
-                (kit / "CHECK.md").read_text(encoding="utf-8"), windows=os.name == "nt"
+                (kit / "CHECK.md").read_text(encoding="utf-8"),
+                windows=os.name == "nt",
+                plugs=args.plugs,
             )
-            if args.plugs:
-                failures.extend(f"check-{label}-validation" for _name in check_failures)
-            elif check_failures:
+            if check_failures:
                 failures.append(f"check-{label}-validation")
         if label == "cold":
             sizes = {
