@@ -615,7 +615,7 @@ class DesignMotionTests(unittest.TestCase):
 
     def test_empty_summary_and_page_data_canary_fences(self):
         empty = motion.design_section(data([]), None)
-        self.assertIn("No motion was measured in the reference.", empty)
+        self.assertIn("No runtime motion was measured in the reference.", empty)
         self.assertNotIn("page-data", empty)
         section = motion.design_section(self.data, None)
         blocks = re.findall(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
@@ -628,6 +628,22 @@ class DesignMotionTests(unittest.TestCase):
                 self.assertRegex(line, r"^`{3,}page-data$")
         for sentence in ("Observed in the reference", "Script motion values: not measured."):
             self.assertIn(sentence, outside)
+
+    def test_empty_runtime_motion_with_script_values(self):
+        row = dict(
+            capture_id="0" * 32,
+            target=".box",
+            property="duration",
+            value=2,
+            unit="s",
+            source_sha256="a" * 64,
+            span=[10, 11],
+        )
+        recon = {"values": [row], "unvalidated": 0, "unmeasured_scripts": 0}
+        section = motion.design_section(data([]), recon)
+        self.assertIn("No runtime motion was measured in the reference.", section)
+        self.assertIn("Script motion values: 1 read from the page's scripts", section)
+        self.assertNotIn("No motion was measured", section)
 
     def test_recon_count_uses_only_valid_rows_and_summarizes_no_rows(self):
         row = dict(
