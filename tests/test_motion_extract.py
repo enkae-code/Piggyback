@@ -240,6 +240,35 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([row[:4] for row in rows], [["unknown", "duration", 1.0, "s"]])
                 self.assertEqual(missed, 0)
 
+    def test_from_to_variable_start_and_position_literal_is_modern_gsap(self):
+        cases = {
+            "tl.fromTo('.box', fromVars, {duration: 2}, '<')": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, 0.5)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', fromVars, {duration: 2}, -0.5)": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "gsap.fromTo('.box', fromVars, {duration: 2}, '+=1')": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "TweenMax.fromTo('.box', d, {duration: 9}, {x: 1})": ([], 1),
+            "TweenMax.fromTo('.box', 1, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', fromVars, toVars, '<')": ([], 1),
+            "TweenMax.fromTo('.box', d, {duration: 9}, toVars)": ([], 1),
+        }
+        for source, (expected_rows, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
+
     def test_gsap_unread_options_are_counted_only_for_clear_gsap_calls(self):
         cases = {
             "gsap.fromTo('.box', fromVars, {duration: 0.4})": ([[".box", "duration", 0.4, "s"]], 0),
