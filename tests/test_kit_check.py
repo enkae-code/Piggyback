@@ -168,10 +168,22 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn('fontFamily: "Mona Sans"', staged)
         self.assertNotIn("fontFamily:", own)
 
-    def test_detect_findings_are_escaped_and_carry_no_absolute_path(self):
+    def test_detect_findings_are_literal_in_page_data_and_carry_no_absolute_path(self):
         text = self.check().read_text(encoding="utf-8")
-        self.assertIn("border-left \\| \\`x\\`", text)
+        self.assertIn("border-left | `x`", text)
         self.assertNotIn(str(self.root), text)
+
+    def test_kit_mode_error_redaction_still_escapes_inline_markdown(self):
+        self.assertEqual(kit.redact("bad #fff and a_b"), "bad \\#fff and a\\_b")
+
+    def test_impeccable_page_text_is_literal_inside_page_data(self):
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'literal', 'severity':'warning', "
+            "'file':'index.html', 'snippet':'#fff <div class=\\\"a_b\\\"> *'}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertIn('literal (warning) at index.html: #fff <div class="a_b"> *', text)
 
     def test_the_frozen_reference_is_never_refreshed(self):
         before = (self.kit / "fingerprint.json").read_bytes()
@@ -450,6 +462,24 @@ class KitCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(marks, int(marked))
 
+    def test_font_marks_match_complete_case_insensitive_family_names(self):
+        reference = {"type": {"families": [{"value": "serif", "share": 1}]}}
+        for name, marked in (("sans-serif", False), ("inter display", False)):
+            with self.subTest(name=name):
+                output = kit._finding(
+                    {"name": name, "severity": "warning", "file": "index.html", "snippet": ""},
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
+        reference["type"]["families"] = [{"value": "Inter Display", "share": 1}]
+        output = kit._finding(
+            {"name": "inter display", "severity": "warning", "file": "index.html", "snippet": ""},
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
     def test_repeated_reference_font_stacks_get_one_mark(self):
         reference = {
             "type": {
@@ -714,7 +744,7 @@ class KitCheckTests(unittest.TestCase):
         )
         text = self.check().read_text(encoding="utf-8")
         self.assertNotIn("a.html", text)
-        self.assertIn("\\[path\\]", text)
+        self.assertIn("[path]", text)
 
     def test_a_root_design_md_folder_is_ignored_not_a_collision(self):
         (self.workspace / "DESIGN.md").mkdir()

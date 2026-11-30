@@ -575,6 +575,15 @@ def _text(value, limit=TEXT_MAX, roots=()):
     return fingerprints.clean(ABS_PATH.sub("[path]", text), limit)
 
 
+def _page_text(value, limit=TEXT_MAX, roots=()):
+    """Page-data text with the same path redaction as _text, but no Markdown escaping."""
+    text = value if isinstance(value, str) else "?"
+    for root in roots:
+        if len(root) > 1:
+            text = re.sub(re.escape(root) + RUN, "[path]", text)
+    return fingerprints.page_text(ABS_PATH.sub("[path]", text), limit)
+
+
 def redact(message, limit=TEXT_MAX):
     """An error message safe for a kit-mode reply: absolute paths removed, markdown escaped."""
     return _text(str(message), limit)
@@ -640,10 +649,10 @@ def _finding(item, stage, reference=None):
     if not isinstance(item, dict):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
-    where = _text(_relative(item.get("file"), stage), roots=roots)
-    name = _text(item.get("name"), roots=roots)
-    severity = _text(item.get("severity"), 20)
-    snippet = _text(item.get("snippet"), roots=roots)
+    where = _page_text(_relative(item.get("file"), stage), roots=roots)
+    name = _page_text(item.get("name"), roots=roots)
+    severity = _page_text(item.get("severity"), 20)
+    snippet = _page_text(item.get("snippet"), roots=roots)
     finding = f"{name} ({severity}) at {where}: {snippet}"
     text = " ".join(
         fingerprints.page_text(item.get(key), TEXT_MAX)
@@ -655,7 +664,7 @@ def _finding(item, stage, reference=None):
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family)}"
         for family in fonts
-        if re.search(rf"(?<!\w){re.escape(family)}(?!\w)", text, re.I)
+        if re.search(rf"(?<![\w-]){re.escape(family)}(?![\w-])", text, re.I)
     ]
     seen_colours = set()
     for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):
