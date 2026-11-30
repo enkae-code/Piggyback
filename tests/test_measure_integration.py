@@ -576,5 +576,35 @@ class MeasureIntegration(unittest.TestCase):
         self.assertIn("starts with sandbox", out.getvalue())
 
 
+class BrowserErrorOutputTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.site = serve()
+        cls.url = f"http://127.0.0.1:{cls.site.server_address[1]}/page-error-canary.html"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.site.shutdown()
+        cls.site.server_close()
+
+    def test_measure_and_kit_hide_page_exception_text(self):
+        browser_failed = (
+            "the browser failed while measuring the page; run piggyback doctor to check the browser"
+        )
+
+        for args in (
+            ["measure", self.url, "--out", None, "--allow-loopback"],
+            ["kit", self.url, "--out", None, "--request", "x", "--allow-loopback"],
+        ):
+            with self.subTest(command=args[0]), tempfile.TemporaryDirectory() as tmp:
+                args[3] = tmp
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = main(args)
+                self.assertEqual(code, 1)
+                self.assertIn(browser_failed, stderr.getvalue())
+                self.assertNotIn("CANARY-7f3a", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
