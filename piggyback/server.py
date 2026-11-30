@@ -12,9 +12,11 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 import threading
+import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -278,6 +280,23 @@ class Screen(ThreadingHTTPServer):
         self.last_refs = []
         # (last_refs, compare-state text after the reference brief), set together by run().
         self.last_run = ([], "")
+
+    def shutdown_request(self, request):
+        """Stop sending, then read what the client still sends, for up to two seconds.
+
+        Closing a socket with unread request data resets the connection, and on Windows the reset
+        can destroy a reply the client has not read yet, such as a refusal sent before the body.
+        """
+        try:
+            request.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 2
+            while (left := deadline - time.monotonic()) > 0:
+                request.settimeout(left)
+                if not request.recv(65536):
+                    break
+        except OSError:  # includes the timeout, and a client that reset first
+            pass
+        self.close_request(request)
 
     def _shoot(self, url, allow_loopback, shown=None):
         shot_id = secrets.token_hex(16)

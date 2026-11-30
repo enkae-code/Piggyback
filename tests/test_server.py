@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import unittest
@@ -433,6 +434,22 @@ class ScreenTests(unittest.TestCase):
         self.post_measure({"references": ["https://example.com"]})
         self.assertEqual(self.call("POST", "/api/design-md", {}, token=False)[0], 403)
         self.assertFalse(Path(self.tmp.name, "DESIGN.md").exists())
+
+    def test_a_refusal_reaches_a_client_still_sending_its_body(self):
+        # The server refuses before reading the body. Closing the socket with the body unread
+        # resets the connection, which fails a client still sending and, on Windows, can destroy
+        # a refusal the client has not read yet. No socket buffer holds 16 MiB, so the client is
+        # still sending when the refusal goes out.
+        body = b" " * (16 * 1024 * 1024)
+        head = (
+            f"POST /api/design-md HTTP/1.0\r\nHost: 127.0.0.1:{self.screen.port}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        )
+        with socket.create_connection(("127.0.0.1", self.screen.port), timeout=30) as sock:
+            sock.sendall(head.encode("ascii") + body)
+            reply = b"".join(iter(lambda: sock.recv(65536), b""))
+        self.assertTrue(reply.startswith(b"HTTP/1.0 403 "), reply[:80])
+        self.assertIn(b"missing or wrong session token", reply)
 
     def test_design_md_follows_the_new_first_reference(self):
         self.post_measure({"references": ["https://example.com"]})
