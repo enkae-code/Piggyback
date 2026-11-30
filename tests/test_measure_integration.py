@@ -224,11 +224,21 @@ class MeasureIntegration(unittest.TestCase):
         self.assertLessEqual(box["x"] + box["width"], 1440)
 
     def test_the_layout_width_is_the_requested_width_under_a_scrollbar(self):
-        # kit check relaunches the build at the reference's top-level width, which measure.js
-        # reads from clientWidth. It equals the requested width only while the headless launch
-        # hides scrollbars (Playwright's --hide-scrollbars); this page would show a 20px one.
+        # kit check relaunches the build at the reference receipt's requested viewport. The
+        # layout width measured by clientWidth stays evidence. It equals the requested width only
+        # while the headless launch hides scrollbars (Playwright's --hide-scrollbars); the page
+        # would show a 20px one.
         result = measure(f"{self.base}/scrollbar-tall.html", allow_loopback=True)
         self.assertEqual(result["viewport"]["width"], result["capture"]["viewport"]["width"])
+
+    def test_quirks_root_width_does_not_replace_the_capture_request(self):
+        from piggyback import kit
+
+        result = measure(f"{self.base}/quirks-root-width.html", allow_loopback=True)
+        requested = result["capture"]["viewport"]
+        self.assertEqual(result["viewport"]["width"], 1100)
+        self.assertNotEqual(requested["width"], 1100)
+        self.assertEqual(kit.ref_viewport(result), (requested["width"], requested["height"]))
 
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:

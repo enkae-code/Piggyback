@@ -471,7 +471,7 @@ class KitCheckTests(unittest.TestCase):
 
     def test_an_out_of_range_viewport_refuses_before_measuring(self):
         data = json.loads((self.kit / "fingerprint.json").read_text(encoding="utf-8"))
-        data["viewport"]["width"] = 10**6
+        data["capture"]["viewport"]["width"] = 10**6
         (self.kit / "fingerprint.json").write_text(json.dumps(data), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
@@ -484,6 +484,65 @@ class KitCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "the reference viewport is out of range"):
                 self.check()
         measure.assert_not_called()
+
+    def test_ref_viewport_uses_the_bounded_capture_request(self):
+        cases = (
+            (
+                {
+                    "viewport": {"width": 1100, "height": 900},
+                    "capture": {"viewport": {"width": 1440, "height": 900}},
+                },
+                (1440, 900),
+            ),
+            ({"viewport": {"width": 1440, "height": 900}}, "the reference has no viewport size"),
+            (
+                {
+                    "viewport": {"width": 1440, "height": 900},
+                    "capture": {"viewport": {"width": 1440, "height": 900}},
+                },
+                (1440, 900),
+            ),
+            (
+                {
+                    "viewport": {"width": 1440, "height": 900},
+                    "capture": {"viewport": {"width": 100000, "height": 900}},
+                },
+                "the reference viewport is out of range",
+            ),
+            (
+                {
+                    "viewport": {"width": 1440, "height": 900},
+                    "capture": {"viewport": {"width": 1440, "height": 900}},
+                },
+                (1440, 900),
+            ),
+            ({}, "the reference has no viewport size"),
+        )
+        for fingerprint, expected in cases:
+            with self.subTest(fingerprint=fingerprint):
+                if isinstance(expected, str):
+                    with self.assertRaisesRegex(ValueError, f"^{expected}$"):
+                        kit.ref_viewport(fingerprint)
+                else:
+                    self.assertEqual(kit.ref_viewport(fingerprint), expected)
+
+    def test_check_launches_at_the_capture_viewport_not_the_layout_width(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text(encoding="utf-8"))
+        fingerprint["viewport"]["width"] = 1100
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint), encoding="utf-8")
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
+        with mock.patch(
+            "piggyback.kit.write_measure", side_effect=write_data(load("build.json"))
+        ) as measure:
+            path = kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertEqual(measure.call_args.kwargs["viewport"], (1440, 900))
+        self.assertTrue(path.is_file())
 
     def test_the_third_attempt_stops_and_a_fourth_is_refused(self):
         for _ in range(3):

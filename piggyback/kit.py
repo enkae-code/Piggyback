@@ -294,8 +294,8 @@ def make(url, out, request, *, allow_loopback=False):
 
 
 def ref_viewport(ref):
-    width = fingerprints.get(ref, "viewport", "width")
-    height = fingerprints.get(ref, "viewport", "height")
+    width = fingerprints.get(ref, "capture", "viewport", "width")
+    height = fingerprints.get(ref, "capture", "viewport", "height")
     if type(width) is not int or type(height) is not int:
         raise ValueError("the reference has no viewport size")
     # The fingerprint is agent-writable: an absurd size would reach the browser, so it is bounded.
