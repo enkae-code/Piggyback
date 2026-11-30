@@ -93,6 +93,7 @@ class Session:
         self.ref_pages = None
         self.ref_failure = None  # the error of a reference capture that failed, until refresh
         self.differing = set()  # concepts that differed at the previous check
+        self.anchor_digests = None
         self.kit_attempts = 0
 
     def _refs(self, refresh=False):
@@ -153,7 +154,7 @@ class Session:
         except Exception as exc:  # the error's text may hold a path: a fixed sentence instead
             raise ValueError(kit_mod.measure_message(exc)) from None
         self.kit_attempts += 1
-        found = kit_mod.compare(ref, build, self.differing)
+        found = kit_mod.compare(ref, build, self.differing, self.anchor_digests)
         attempt = {
             "n": self.kit_attempts,
             **found,
@@ -161,6 +162,7 @@ class Session:
             "warnings": [],
         }
         self.differing = set(found["open"])
+        self.anchor_digests = found["anchors"]
         return kit_mod.attempt_text(attempt) + kit_mod.stop_line(attempt) + "\n"
 
     def check(self):
