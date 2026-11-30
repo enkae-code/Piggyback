@@ -426,6 +426,8 @@ class KitScrollIntegration(unittest.TestCase):
                 kit_bytes += head + mark + fenced.sub(b"", impeccable)
             self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
+            self.assertNotIn(b"PIGGYBACK_NAV_SCRIPT_CANARY", kit_bytes)
+            self.assertNotIn(b"PIGGYBACK_NAV_STYLE_CANARY", kit_bytes)
             blocks = {}
             for path in out.rglob("*"):
                 if path.is_file():

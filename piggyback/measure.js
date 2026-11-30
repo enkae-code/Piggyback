@@ -53,13 +53,14 @@
       .map(([value, w]) => ({ value, share: round(w / sum) }));
   };
   const textOf = (el) => (el.innerText || "").trim();
+  const SOURCE_ELEMENTS = new Set(["script", "style", "noscript", "template"]);
   // Text a reader sees: visually-hidden copies (1px boxes) are skipped; innerText keeps them.
   const seenText = (el) => {
     let out = "";
     for (const node of el.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) out += node.textContent;
       else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (["script", "style", "noscript", "template"].includes(node.localName)) continue;
+        if (SOURCE_ELEMENTS.has(node.localName)) continue;
         const r = node.getBoundingClientRect();
         if (r.width > 1 && r.height > 1) out += ` ${seenText(node)} `;
       }
@@ -73,6 +74,7 @@
 
   const boxes = [];
   for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+    if (SOURCE_ELEMENTS.has(el.localName)) continue;
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     if (
