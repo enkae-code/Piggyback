@@ -46,10 +46,14 @@ def _num(value):
 
 
 def _cell(value, unit="", limit=fp.MAX_TEXT):
-    """One table cell: a value and its label, escaped. None is not measured."""
+    """One table cell: a value and its label. Only `|` is escaped, so a value can't add a column."""
     if value is None:
         return NOT_MEASURED
-    text = _num(value) if isinstance(value, (int, float)) else fp.clean(value, limit)
+    text = (
+        _num(value)
+        if isinstance(value, (int, float))
+        else fp.page_text(value, limit).replace("|", r"\|")
+    )
     return f"{text}{unit} ({OBSERVED})"
 
 
@@ -395,7 +399,8 @@ def recon_section(recon):
         "`timeline` calls, `ScrollTrigger.create`, Motion-style `animate` and `useScroll`, Lenis "
         "options, and CSS `transition` and `animation` values set from script), not by proving "
         "which library made a call. A library's own code can add a few values whose target is "
-        "unknown. Bare numbers are read as seconds, as GSAP and Motion use them.\n\n"
+        "unknown. Bare numbers for duration, delay, stagger and scrub are read as seconds, as "
+        "GSAP and Motion use them; each row states its unit.\n\n"
     )
     if rows:
         heading += fp.page_data(rows, max(map(len, rows))) + "\n\n"
@@ -443,7 +448,7 @@ def build(data):
         "# Motion",
         "",
         fp.page_data(
-            f"Coverage: {fp.clean(coverage)}. Viewport {_num(viewport.get('width', 0))}x"
+            f"Coverage: {fp.page_text(coverage, 256)}. Viewport {_num(viewport.get('width', 0))}x"
             f"{_num(viewport.get('height', 0))}. Samples: {len(samples)}.",
             256,
         ),

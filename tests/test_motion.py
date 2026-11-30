@@ -131,6 +131,30 @@ class MotionTableTests(unittest.TestCase):
         steps = [step(0, 0), step(1, 200, animations=[anim()])]
         self.assertEqual(motion.build(data(steps)), motion.build(data(steps)))
 
+    def test_page_values_are_unescaped_in_motion_table(self):
+        name = "a_b #c*d|e"
+        steps = [step(0, 0, animations=[anim(easing=name)]), step(1, 200)]
+        row = next(
+            line for line in motion.build(data(steps)).splitlines() if line.startswith("| M")
+        )
+        self.assertIn("a_b #c*d\\|e (observed/runtime)", row)
+
+    def test_page_values_are_unescaped_in_design_motion_groups(self):
+        tag = "a_b #c*d|e"
+        steps = [
+            step(0, 0, elements=[element(index=0, tag=tag, opacity=1)]),
+            step(1, 200, elements=[element(index=0, tag=tag, opacity=0.5)]),
+        ]
+        section = motion.design_section(data(steps), None)
+        block = re.search(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
+        self.assertIsNotNone(block)
+        self.assertIn("a_b #c*d\\|e (observed/runtime)", block[2])
+
+    def test_coverage_page_text_is_unescaped_inside_its_page_data_block(self):
+        text = motion.build(data([step(0, 0)], coverage="a_b"))
+        self.assertIn("Coverage: a_b.", text)
+        self.assertNotIn("Coverage: a\\_b.", text)
+
     def test_a_table_cell_never_gains_a_pipe_or_newline_from_page_text(self):
         steps = [step(0, 0, elements=[element(tag="x|y\nz", transform=[1, 0, 0, 1, 0, 0])])]
         steps.append(step(1, 200, elements=[element(tag="x|y\nz", transform=[1, 0, 0, 1, 0, 9])]))
