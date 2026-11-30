@@ -561,12 +561,19 @@ REDUCED_MOTION_SCRIPT = """async () => {
     const duration = Number.isFinite(t.duration) ? t.duration : null;
     const iterations = Number.isFinite(t.iterations) ? t.iterations : 'infinite';
     const key = JSON.stringify([kind, name, duration, iterations, label]);
-    const old = groups.get(key) || {kind, name, duration, iterations, count: 0, target: label};
-    old.count++;
+    const old = groups.get(key) || {
+      kind, name, duration, iterations, count: 0, target: label,
+      targets: new Set(), animations: 0,
+    };
+    old.targets.add(target);
+    old.count = old.targets.size;
+    old.animations++;
     groups.set(key, old);
   }
-  const rows = [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 5);
-  return {still_running: [...groups.values()].reduce((n, g) => n + g.count, 0), groups: rows};
+  const values = [...groups.values()];
+  const rows = values.sort((a, b) => b.count - a.count).slice(0, 5)
+    .map(({targets, animations, ...group}) => group);
+  return {still_running: values.reduce((n, g) => n + g.animations, 0), groups: rows};
 }""".replace("@REDUCED_SETTLE_MS@", str(REDUCED_SETTLE_MS))
 
 

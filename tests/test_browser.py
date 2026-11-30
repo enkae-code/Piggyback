@@ -42,9 +42,13 @@ class LaunchTests(unittest.TestCase):
 
     def test_all_channels_failing_names_each(self):
         chromium = FakeChromium(failing=("chrome", None))
-        with self.assertRaisesRegex(BrowserUnavailable, "chrome: chrome not found"):
+        with self.assertRaisesRegex(BrowserUnavailable, "chrome: chrome not found") as raised:
             launch(FakePlaywright(chromium))
         self.assertEqual(len(chromium.calls), 2)
+        self.assertEqual(
+            raised.exception.errors,
+            {"chrome": "chrome not found", "bundled chromium": "None not found"},
+        )
 
 
 if __name__ == "__main__":

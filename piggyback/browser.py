@@ -16,12 +16,14 @@ NO_WEBRTC = "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnect
 
 
 class BrowserUnavailable(RuntimeError):
-    pass
+    def __init__(self, message, errors=None):
+        super().__init__(message)
+        self.errors = errors or {}
 
 
 def launch(playwright, **options):
     """Return (browser, channel label). Extra options (e.g. proxy) go to chromium.launch."""
-    errors = []
+    errors = {}
     for channel in CHANNELS:
         try:
             browser = playwright.chromium.launch(
@@ -30,5 +32,7 @@ def launch(playwright, **options):
             return browser, channel or "bundled chromium"
         except Exception as exc:  # Playwright raises its own error types; keep the first line.
             first = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
-            errors.append(f"{channel or 'bundled chromium'}: {first}")
-    raise BrowserUnavailable("; ".join(errors))
+            errors[channel or "bundled chromium"] = first
+    raise BrowserUnavailable(
+        "; ".join(f"{label}: {error}" for label, error in errors.items()), errors
+    )

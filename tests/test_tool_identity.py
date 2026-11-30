@@ -119,6 +119,49 @@ class ToolIdentityTests(unittest.TestCase):
                 (None, "installation identity could not be read", None),
             )
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_file_hash_refuses_fifo_without_blocking(self):
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        code = (
+            "from piggyback.tools import _file_hash\nimport sys\n"
+            "try:\n _file_hash(sys.argv[1])\n"
+            "except (ValueError, OSError):\n print('refused')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(fifo)], capture_output=True, text=True, timeout=1
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "refused")
+
+    def test_file_hash_enforces_cap_while_reading(self):
+        path = self.root / "large"
+        path.write_bytes(b"larger than cap")
+        with mock.patch.object(tools, "HASH_MAX_BYTES", 4), self.assertRaises(ValueError):
+            tools._file_hash(path)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are unavailable")
+    def test_launch_path_is_the_resolved_file_that_was_hashed(self):
+        original = self.engine
+        replacement = self.root / "replacement"
+        replacement.write_bytes(b"different engine")
+        original.unlink()
+        original.symlink_to(self.root / "engine-a")
+        (self.root / "engine-a").write_bytes(b"pinned fake engine")
+        expected = hashlib.sha256(b"pinned fake engine").hexdigest()
+
+        def retarget_after_hash(path):
+            self.assertEqual(Path(path), (self.root / "engine-a").resolve())
+            original.unlink()
+            original.symlink_to(replacement)
+            return expected
+
+        with mock.patch.object(tools, "_file_hash", side_effect=retarget_after_hash):
+            identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
+        self.assertEqual(identity["sha256"], expected)
+        self.assertIsNone(reason)
+        self.assertEqual(launch, str((self.root / "engine-a").resolve()))
+
     def test_oversized_package_json_is_unverified(self):
         (self.package / "package.json").write_text(
             '{"name":"impeccable","version":"4.11.1"}' + " " * (1024 * 1024),

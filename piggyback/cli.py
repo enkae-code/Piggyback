@@ -279,7 +279,10 @@ def doctor():
             except BrowserUnavailable as exc:
                 message = str(exc)
                 print(f"browser: FAILED {message}")
-                if "executable doesn't exist" in message.lower():
+                if (
+                    "executable doesn't exist"
+                    in exc.errors.get("bundled chromium", message).lower()
+                ):
                     print(
                         f'Install the browser with: uvx --from "{INSTALL_SPEC}" '
                         "playwright install chromium"

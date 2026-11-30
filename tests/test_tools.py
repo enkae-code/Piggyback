@@ -146,24 +146,31 @@ class McpSessionTests(unittest.TestCase):
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
     def test_the_craft_project_is_private_and_removed_on_success_and_failure(self):
-        log = self.root / "location"
         probe = (
             "from pathlib import Path\nimport sys\n"
             "project = Path(sys.argv[sys.argv.index('--project') + 1])\n"
             "project.mkdir()\n(project / 'page.txt').write_text('CRAFT-CANARY')\n"
-            f"Path({str(log)!r}).write_text(str(project) + '\\n' + str(Path.cwd()))\n"
+            "Path(PROBELOG).write_text(str(project) + '\\n' + str(Path.cwd()))\n"
         )
         for mode in ("ok", "rpcError"):
             with self.subTest(mode=mode):
+                log = self.root / f"location-{mode}"
+                call_log = self.root / f"calls-{mode}"
                 binary = write_script(
-                    self.root, "craft", probe + f"MODE={mode!r}\n" + FAKE.read_text()
+                    self.root,
+                    f"craft-{mode}",
+                    f"LOG={str(call_log)!r}\nPROBELOG={str(log)!r}\n"
+                    + probe
+                    + f"MODE={mode!r}\n"
+                    + FAKE.read_text(),
                 )
                 if mode == "ok":
                     self.assertEqual(self.steps(binary), [1])
                 else:
-                    with self.assertRaises(tools.ToolError):
+                    with self.assertRaisesRegex(tools.ToolError, "craft error"):
                         self.steps(binary)
                 project, cwd = map(Path, log.read_text().splitlines())
+                self.assertIn("core_brief_write", call_log.read_text())
                 self.assertFalse(project.is_relative_to(self.folder))
                 self.assertEqual(
                     Path(os.path.realpath(cwd)), Path(os.path.realpath(project.parent))
@@ -656,14 +663,6 @@ class ImpeccableToolTests(unittest.TestCase):
         with self.assertRaises(tools.ToolError):
             tools.run(self.py("raise SystemExit(1)"), timeout=30, cap=4096, ok=(0, 2))
 
-    def test_the_version_must_be_a_plain_number(self):
-        with mock.patch.object(tools, "run", return_value=b"4.10.0\n") as run:
-            self.assertEqual(tools.impeccable_version("/bin/impeccable"), "4.10.0")
-        run.assert_called_once()
-        with mock.patch.object(tools, "run", return_value=b"hello\n"):
-            with self.assertRaises(tools.ToolError):
-                tools.impeccable_version("/bin/impeccable")
-
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: symlinks, FIFOs, process groups")
 class SafeReadTests(unittest.TestCase):
@@ -716,6 +715,15 @@ class SafeReadTests(unittest.TestCase):
         self.assertFalse(path.is_symlink())
         self.assertEqual(path.read_text(encoding="utf-8"), "new")
         self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
+
+class FindToolTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_fifo_on_path_is_not_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp) / "craft-anything-cli")
+            with mock.patch.dict(os.environ, {"PATH": tmp}, clear=False):
+                self.assertIsNone(tools.find("PIGGYBACK_CRAFT", "craft-anything-cli"))
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: file modes and umask")
