@@ -223,6 +223,13 @@ class MeasureIntegration(unittest.TestCase):
         ]["box"]
         self.assertLessEqual(box["x"] + box["width"], 1440)
 
+    def test_the_layout_width_is_the_requested_width_under_a_scrollbar(self):
+        # kit check relaunches the build at the reference's top-level width, which measure.js
+        # reads from clientWidth. It equals the requested width only while the headless launch
+        # hides scrollbars (Playwright's --hide-scrollbars); this page would show a 20px one.
+        result = measure(f"{self.base}/scrollbar-tall.html", allow_loopback=True)
+        self.assertEqual(result["viewport"]["width"], result["capture"]["viewport"]["width"])
+
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
