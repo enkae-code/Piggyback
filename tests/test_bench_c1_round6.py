@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from bench.c1 import capture, manifest, score, targets
+from bench.c1.capture import classify
 from piggyback import measure as measure_mod
 from piggyback.measure import MeasureError
 from tests.test_bench_c1 import FIXTURE, RECEIPT, _meta, _targets_from, evidence
@@ -374,7 +375,7 @@ class MeasureEvidence(unittest.TestCase):
 
     def test_worker_error_keeps_the_full_text(self):  # item 5
         def boom(_req):
-            raise RuntimeError("first line\nsecond line")
+            raise MeasureError("first line\nsecond line")
 
         with (
             mock.patch.object(measure_mod, "_capture", boom),
@@ -383,6 +384,53 @@ class MeasureEvidence(unittest.TestCase):
         ):
             measure_mod._worker()
         self.assertIn("second line", json.loads(out.getvalue())["error"])
+
+    def test_worker_errors_keep_the_bench_failure_classes(self):
+        cases = (
+            (
+                (
+                    "Page.goto: net::ERR_CONNECTION_RESET at https://x.test/\n"
+                    'Call log:\n  - navigating to "https://x.test/CANARY-7f3a"'
+                ),
+                "the page didn't load: net::ERR_CONNECTION_RESET",
+                "network",
+            ),
+            (
+                "page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE at https://x.test/",
+                "the page didn't load: net::ERR_HTTP_RESPONSE_CODE_FAILURE",
+                "http_status",
+            ),
+            (
+                'Page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to "https://x.test/CANARY-7f3a"',
+                measure_mod.BROWSER_TIMED_OUT,
+                "timeout",
+            ),
+            (
+                "Page.evaluate: Error: Page.goto: net::ERR_CANARY_7F3A at x",
+                measure_mod.BROWSER_FAILED,
+                "other",
+            ),
+            (
+                'Page.goto: Navigation to "https://x.test/" is interrupted by another navigation to "https://x.test/net::ERR_CANARY_7F3A"',
+                measure_mod.BROWSER_FAILED,
+                "other",
+            ),
+            ("Page.goto: net::ERR_" + "A" * 80 + " at x", measure_mod.BROWSER_FAILED, "other"),
+        )
+        for message, expected, expected_class in cases:
+            with self.subTest(message=message):
+                with (
+                    mock.patch.object(measure_mod, "_capture", side_effect=RuntimeError(message)),
+                    mock.patch("sys.stdin", io.StringIO("{}")),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    measure_mod._worker()
+                reply = json.loads(out.getvalue())
+                error = reply["error"]
+                self.assertEqual(error, expected)
+                self.assertEqual(classify(error, None), expected_class)
+                self.assertNotIn("CANARY", json.dumps(reply))
+                self.assertNotIn("refused", reply)
 
     def test_capture_asks_for_a_failure_screenshot(self):  # item 5
         seen = {}

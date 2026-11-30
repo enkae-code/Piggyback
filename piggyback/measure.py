@@ -49,6 +49,10 @@ PIN_MAX = 20  # then up to this many fixed or sticky elements found after them
 PIN_SCAN = 4000  # ponytail: pins are looked for only in the next 4000 nodes; a deeper pin is missed
 PINNED = frozenset({"fixed", "sticky"})
 WORKER_OUTPUT_MAX = 16 * 1024 * 1024  # the most worker stdout the parent reads
+BROWSER_FAILED = (
+    "the browser failed while measuring the page; run piggyback doctor to check the browser"
+)
+BROWSER_TIMED_OUT = "the browser timed out while loading or measuring the page"
 NAV_MS = 30_000
 SETTLE_MS = 5_000  # a page that never goes idle is still measured
 NAVIGATED = "the scroll page navigated during its capture; measure a page that stays put"
@@ -1258,14 +1262,25 @@ def _stop(_signum, _frame):
     raise SystemExit(1)
 
 
+def _worker_error(exc):
+    """Browser errors can quote the page, such as a thrown message or page-chosen URL."""
+    if isinstance(exc, MeasureError):
+        return str(exc)
+    match = re.match(r"[Pp]age\.goto: (net::ERR_[A-Z0-9_]{1,64})\b", str(exc))
+    if match:
+        return f"the page didn't load: {match.group(1)}"
+    if re.search(r"\bTimeout \d+ms exceeded", str(exc)):
+        return BROWSER_TIMED_OUT
+    return BROWSER_FAILED
+
+
 def _worker():
     req = json.loads(sys.stdin.read())
     signal.signal(signal.SIGTERM, _stop)
     try:
         result = _capture_rea(req) if req.get("mode") == "rea" else _capture(req)
     except Exception as exc:  # Playwright and launch errors
-        text = str(exc).strip()
-        out: dict = {"error": text or repr(exc)}
+        out: dict = {"error": _worker_error(exc)}
         if isinstance(exc, MeasureError):  # a page refusal, not a setup failure
             out["refused"] = True
             out["kind"] = exc.kind
