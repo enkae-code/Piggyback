@@ -88,7 +88,8 @@ def cold_browser_findings(output, allow_preinstalled=False):
 
 
 def browser_cold(output, install_succeeded):
-    return "browser: missing" in output and install_succeeded
+    # Doctor reports a missing browser as "browser: FAILED ..." plus this install line.
+    return "Install the browser with: " in output and install_succeeded
 
 
 def doctor_plug_findings(output, root, pins, windows):

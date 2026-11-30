@@ -96,8 +96,19 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", True))
         self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", False))
-        self.assertEqual(clean_install.cold_browser_findings("browser: missing", False), [])
-        self.assertTrue(clean_install.browser_cold("browser: missing", True))
+        # What doctor printed on GitHub's Ubuntu runner with no browser (run 46363469833).
+        missing = (
+            "playwright: installed\n"
+            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' is not "
+            "found at /opt/google/chrome/chrome; bundled chromium: BrowserType.launch: "
+            "Executable doesn't exist at /tmp/pb-clean-4q5dilpi/home/.cache/ms-playwright/"
+            "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell\n"
+            'Install the browser with: uvx --from "piggyback-design[measure]==0.2.1" '
+            "playwright install chromium\n"
+        )
+        self.assertEqual(clean_install.cold_browser_findings(missing, False), [])
+        self.assertTrue(clean_install.browser_cold(missing, True))
+        self.assertFalse(clean_install.browser_cold(missing, False))
 
     def test_ci_clean_install_never_allows_preinstalled_browser(self):
         workflow = SCRIPT.parents[1] / ".github/workflows/ci.yml"
