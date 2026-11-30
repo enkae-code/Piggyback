@@ -430,45 +430,21 @@ def _is_file(folder, name):
         return False
 
 
-def _count(block, key):
-    """How many ids the '<key>: ' line of an attempt lists, or None if the line is missing."""
-    line = next((line for line in block if line.startswith(f"{key}:")), None)
-    if line is None:
-        return None
-    names = line.split(":", 1)[1].strip()
-    return 0 if names in ("", "none") else len(names.split(", "))
-
-
 def _check_summary(folder):
-    """The latest attempt's number and counts, from one '## Attempt ' block: the number and the
-    counts always belong to the same attempt. None when no attempt is recorded."""
+    """The latest attempt's number and counts from CHECK.md's validated footer record."""
     if not os.path.lexists(folder / "CHECK.md"):
         return None
-    try:
-        raw = read_plain(folder / "CHECK.md", CHECK_MAX)
-    except (OSError, ValueError):
+    state = _state(folder)
+    if not isinstance(state, dict):
         return UNSUMMARISED
-    if raw is None:
+    attempts = _attempts(state.get("attempts"))
+    if attempts is None or not attempts:
         return UNSUMMARISED
-    lines = raw.decode("utf-8", "replace").splitlines()
-    starts = [i for i, line in enumerate(lines) if line.startswith("## Attempt ")]
-    if not starts:
-        return None
-    block = lines[starts[-1] :]
-    number = _attempt_number(block[0])
-    counts = {key: _count(block, key) for key in ("Fixed", "Still open", "Uncomparable")}
-    if number is None or None in counts.values():
-        return UNSUMMARISED
+    latest = attempts[-1]
     return (
-        f"Attempt {number}: open {counts['Still open']}, fixed {counts['Fixed']}, "
-        f"uncomparable {counts['Uncomparable']}"
+        f"Attempt {latest['n']}: open {len(latest['open'])}, fixed {len(latest['fixed'])}, "
+        f"uncomparable {len(latest['uncomparable'])}"
     )
-
-
-def _attempt_number(heading):
-    """The attempt number of a '## Attempt N' heading: a short ASCII number, or None."""
-    number = heading[len("## Attempt ") :].strip()
-    return number if number.isascii() and number.isdigit() and len(number) <= 6 else None
 
 
 def readiness(kit_dir, files):

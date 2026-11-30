@@ -40,6 +40,33 @@ def rewrite(kit, name, text):
     (kit / "kit.json").write_text(json.dumps(data), encoding="utf-8")
 
 
+def check_record(*attempts):
+    previous = [
+        {
+            "n": n,
+            "open": opened,
+            "fixed": fixed,
+            "uncomparable": [],
+            "warnings": 0,
+            "anchors": {},
+        }
+        for n, opened, fixed in attempts[:-1]
+    ]
+    n, opened, fixed = attempts[-1]
+    current = {
+        "n": n,
+        "open": opened,
+        "fixed": fixed,
+        "uncomparable": [],
+        "warnings": [],
+        "warning_total": 0,
+        "anchors": {},
+        "diffs": "",
+        "impeccable": "not run",
+    }
+    return kit_mod._check_text("0" * 64, previous, current, "", "example.com")
+
+
 def with_fingerprint(kit, change):
     """The kit's frozen fingerprint with change(data) applied, its digests kept consistent."""
     data = load("ref.json")
@@ -417,13 +444,21 @@ class KitMode(unittest.TestCase):
 
     def test_get_kit_shows_the_latest_check_md_attempt_as_counts(self):
         (self.kit / "CHECK.md").write_text(
-            "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: accent\nUncomparable: none\n\n"
-            "## Attempt 2\n\nFixed: accent\nStill open: heading type\nUncomparable: none\n",
+            check_record((1, ["accent"], []), (2, ["heading_type"], ["accent"])),
             encoding="utf-8",
         )
         text = self.text(self.replies(call("get_kit"))[0])
         self.assertIn("Attempt 2: open 1, fixed 1, uncomparable 0", text)
         self.assertNotIn("heading type", text)
+
+    def test_get_kit_summary_ignores_attempt_heading_in_detector_quote(self):
+        check = check_record((1, ["accent"], []))
+        marker = check.rfind(kit_mod.MARKER)
+        check = check[:marker] + "```\n## Attempt sample\n```\n\n" + check[marker:]
+        (self.kit / "CHECK.md").write_text(check, encoding="utf-8")
+        text = self.text(self.replies(call("get_kit"))[0])
+        self.assertIn("Attempt 1: open 1, fixed 0, uncomparable 0", text)
+        self.assertNotIn("present (not summarised)", text)
 
     def test_an_unparseable_check_md_is_only_present(self):
         (self.kit / "CHECK.md").write_text("## Attempt 3\n\njunk\n", encoding="utf-8")
@@ -431,11 +466,10 @@ class KitMode(unittest.TestCase):
         self.assertIn("present (not summarised)", text)
 
     def test_kit_mode_errors_and_check_md_carry_no_absolute_path(self):
-        (self.kit / "CHECK.md").write_text(
-            f"# Check\n\n## Attempt 1\n\nFixed: none\nStill open: accent\nUncomparable: none\n\n"
-            f"- found at {self.root}/site/x.html\n",
-            encoding="utf-8",
-        )
+        check = check_record((1, ["accent"], []))
+        marker = check.rfind(kit_mod.MARKER)
+        check = check[:marker] + f"- found at {self.root}/site/x.html\n" + check[marker:]
+        (self.kit / "CHECK.md").write_text(check, encoding="utf-8")
 
         def boom(url, **_):
             raise MeasureError(f"browser failed in {self.root}/tmp/run")
