@@ -153,15 +153,20 @@ def valid_value(property, value, unit):
     """Parent-side schema only: no coercion and no source text required."""
     if type(property) is not str or type(unit) is not str:
         return False
-    if property == "offset":
-        return unit == "intersections" and _valid_offset(value)
-    if property == "ease":
-        return _valid_ease(value, unit)
-    if property in ("start", "end"):
-        return _valid_position(value, unit)
     if property == "scrub" and unit == "boolean":
         return type(value) is bool
-    return unit == _NUM_UNITS.get(property) and _finite(value)
+    if property in ("offset", "ease", "start", "end"):
+        return {
+            "offset": unit == "intersections" and _valid_offset(value),
+            "ease": _valid_ease(value, unit),
+            "start": _valid_position(value, unit),
+            "end": _valid_position(value, unit),
+        }[property]
+    return (
+        unit == _NUM_UNITS.get(property)
+        and _finite(value)
+        and (property != "duration" or value >= 0)
+    )
 
 
 _NUM_UNITS = {
@@ -531,9 +536,8 @@ class _Scan:
         ):
             return
         t = self.target(*args[0])
-        for a, b in args[1 : 3 if method == "fromTo" else 2]:
-            if self.object(a, b):
-                self.gsap(a, t)
+        # GSAP applies a fromTo start object as a zero-length set.
+        self.gsap(args[arity - 1][0], t)
 
     def gsap(self, g, t):
         self.props(g, t, _GSAP)

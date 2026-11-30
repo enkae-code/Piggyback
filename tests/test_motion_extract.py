@@ -218,6 +218,21 @@ class MotionExtractTests(unittest.TestCase):
         source = """e.to(t,{duration:010}); t.style.animation='fade 2s' + suffix;"""
         self.assertEqual(motion.extract(source), ([], 2))
 
+    def test_from_to_reads_only_destination_options(self):
+        for source in (
+            'e.fromTo(t,{duration:5,delay:2,ease:"none"},{duration:1})',
+            'tl.fromTo(t,{delay:2},{duration:1},"<")',
+        ):
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], [["unknown", "duration", 1.0, "s"]])
+                self.assertEqual(missed, 0)
+
+    def test_negative_duration_is_rejected_but_negative_delay_is_valid(self):
+        self.assertEqual(motion.extract("e.to(t,{duration:-1})"), ([], 1))
+        self.assertFalse(motion.valid_value("duration", -0.5, "s"))
+        self.assertTrue(motion.valid_value("delay", -0.5, "s"))
+
     def test_units_and_caps(self):
         for args in [
             ("duration", True, "s"),
