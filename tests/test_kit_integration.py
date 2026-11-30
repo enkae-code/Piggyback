@@ -397,8 +397,12 @@ class KitScrollIntegration(unittest.TestCase):
                 self.assertEqual(main(["kit", "check", *args, "--allow-loopback"]), 0)
             self.assertEqual(len(staged), 1)
             staged_text = staged[0].decode("utf-8")
+            kit_text = (out / "DESIGN.md").read_text(encoding="utf-8")
             self.assertIn("fontFamily:", staged_text)
-            self.assertNotIn("fontFamily:", (out / "DESIGN.md").read_text())
+            self.assertNotIn("fontFamily:", kit_text)
+            # Staging rebuilds only the front matter; Impeccable reads the kit's body unchanged.
+            body = "\n---\n"
+            self.assertEqual(staged_text.split(body, 1)[1], kit_text.split(body, 1)[1])
             self.assertFalse((out / "rea").exists())
             self.assertFalse((out / "impeccable").exists())
             self.assertIn(
@@ -412,7 +416,14 @@ class KitScrollIntegration(unittest.TestCase):
             )
             self.assertGreater(len(heading), 80)
             self.assertEqual(fingerprint["anchors"]["heading"]["text"], heading[:80])
-            kit_bytes = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
+            # Impeccable's own findings quote page text as Impeccable read it, script text included,
+            # inside page-data fences. Piggyback's own text must never hold the canaries.
+            fenced = re.compile(rb"(?ms)^(`{3,})page-data\n.*?^\1$")
+            kit_bytes = b""
+            for path in out.rglob("*"):
+                data = path.read_bytes() if path.is_file() else b""
+                head, mark, impeccable = data.partition(b"## Impeccable detect")
+                kit_bytes += head + mark + fenced.sub(b"", impeccable)
             self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
             blocks = {}
