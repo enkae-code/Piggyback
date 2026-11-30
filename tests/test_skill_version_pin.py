@@ -59,12 +59,9 @@ class VersionPinTests(unittest.TestCase):
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
-                    for command in re.findall(
-                        r"\bnpx\s+skills(?:@[^\s]+)?\s+add\b[^\n]*", invocation
-                    ):
-                        if not re.search(
-                            rf"\bnpx\s+skills@{re.escape(cli_version)}\s+add\b", command
-                        ):
+                    # Any runner (npx, bunx, pnpm dlx) counts: the pins are what's checked.
+                    for command in re.findall(r"\bskills(?:@[^\s]+)?\s+add\b[^\n]*", invocation):
+                        if not re.search(rf"\bskills@{re.escape(cli_version)}\s+add\b", command):
                             bad.append("skills CLI unpinned or wrong")
                         if not re.search(
                             rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command
@@ -106,6 +103,8 @@ class VersionPinTests(unittest.TestCase):
                 try:
                     config = json.loads(block)
                 except json.JSONDecodeError:
+                    if "mcpServers" in block:
+                        bad.append("JSON MCP example does not parse")
                     continue
                 servers = config.get("mcpServers")
                 if not isinstance(servers, dict):
@@ -252,6 +251,19 @@ class VersionPinTests(unittest.TestCase):
                     1,
                 ),
                 "JSON --from argument without version",
+            ),
+            (
+                readme.replace(
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback",
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback\n\n"
+                    "```sh\nbunx skills add enkae-code/piggyback\n```",
+                    1,
+                ),
+                "skills install run by another runner without pins",
+            ),
+            (
+                readme.replace('"command": "uvx",', '"command": "uvx"', 1),
+                "JSON MCP example that no longer parses",
             ),
         )
         for mutated, reason in mutations:
