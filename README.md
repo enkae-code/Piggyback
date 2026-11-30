@@ -93,7 +93,7 @@ npm install --global --ignore-scripts impeccable@4.11.1
 npm install --global --ignore-scripts rea-agents@6.10.1
 ```
 
-Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full.
+Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full, except the Craft plug, which is verified only on Linux x64 and macOS: on Linux arm64 its stage is `skipped`.
 
 On Ubuntu 26.04, AppArmor lets Playwright's bundled browser use its sandbox only from its default folder, `~/.cache/ms-playwright` under `/home`: with `PLAYWRIGHT_BROWSERS_PATH` set elsewhere, or a home folder outside `/home`, it stops with "No usable sandbox". An installed Google Chrome is used first and isn't affected. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
 
@@ -132,7 +132,7 @@ The browser worker of a kit run has a 240 s time limit. REA then runs in its own
 
 **Impeccable.** Kits name skill plugs and copy none. The tool is found through `PIGGYBACK_IMPECCABLE` or `PATH`, and its version is recorded in `kit.json`. A missing tool is a `missing` stage and the kit is still published. An unverified tool is skipped. `kit check --workspace` runs the platform engine it verified, not the npm launcher.
 
-**Check a build (operator only).** After your agent has built from the kit, measure your build against the kit's frozen `fingerprint.json`:
+**Check a build.** After your agent has built from the kit, you or your agent measure the build against the kit's frozen `fingerprint.json`, with a build URL and project folder you gave:
 
 ```sh
 uvx --from "piggyback-design[measure]==0.2.1" piggyback kit check --kit kit/ --build http://localhost:8000/ --workspace my-site/ --allow-loopback
