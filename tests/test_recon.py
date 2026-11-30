@@ -12,6 +12,10 @@ from piggyback import motion as motion_report
 from piggyback import recon, tools
 
 CAPTURE = "c" * 32
+NONE_VALIDATED = (
+    "Script motion values: none validated. MOTION.md gives the counts that couldn't "
+    "be validated or measured."
+)
 GOOD = b"e.to(t,{duration:.8})"
 
 
@@ -355,7 +359,7 @@ class ReconTests(unittest.TestCase):
         result = recon.recover([source], CAPTURE)
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 1)
-        self.assertNotIn("0 found", motion_report._design_recon_line(result))
+        self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -368,7 +372,11 @@ class ReconTests(unittest.TestCase):
                 result = recon.recover([source], CAPTURE)
                 self.assertEqual(result["values"], [])
                 self.assertEqual(result["unvalidated"], 1)
-                self.assertNotIn("0 found", motion_report._design_recon_line(result))
+                self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
+        # A string is GSAP's trigger shorthand: nothing is left unread (S1-R6-03).
+        result = recon.recover(["ScrollTrigger.create('.trigger')"], CAPTURE)
+        self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
+        self.assertIn("Script motion values: 0 found.", motion_report.design_section({}, result))
 
     @unittest.skipIf(
         sys.platform == "win32",

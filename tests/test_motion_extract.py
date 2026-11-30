@@ -553,6 +553,9 @@ class MotionExtractTests(unittest.TestCase):
         for source, expected_rows, expected_missed in (
             ("gsap.timeline(opts)", [], 1),
             ("ScrollTrigger.create(opts)", [], 1),
+            # Round 6 (S1-R6-03): a string is GSAP's trigger shorthand, with no options.
+            ("ScrollTrigger.create('.trigger')", [], 0),
+            ("ScrollTrigger.create(el)", [], 1),
             ("new Lenis(opts)", [], 1),
             ("gsap.timeline()", [], 0),
             ("t.timeline(opts)", [], 0),

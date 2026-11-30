@@ -551,11 +551,12 @@ class _Scan:
         start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
         return bool(_JS_NUM.fullmatch(self.text[start:end]))
 
-    def position_literal(self, arg):
+    def string_literal(self, arg):
         a, b = arg
-        if b == a + 1 and _string(self.w[a]) is not None:
-            return True
-        return self.numeric_argument(arg)
+        return b == a + 1 and _string(self.w[a]) is not None
+
+    def position_literal(self, arg):
+        return self.string_literal(arg) or self.numeric_argument(arg)
 
     def modern_position_from_to(self, args):
         second_is_number = self.numeric_argument(args[1])
@@ -638,6 +639,8 @@ class _Scan:
             return False
         receiver = self.w[i - 2] if i >= 2 else ""
         is_new = i > 0 and self.w[i - 1] == "new"
+        if (receiver, name) == ("ScrollTrigger", "create") and self.string_literal(args[0]):
+            return True  # GSAP reads a string as the trigger: there are no options to read
         if (receiver, name) in {("gsap", "timeline"), ("ScrollTrigger", "create")} or (
             is_new and name == "Lenis"
         ):
