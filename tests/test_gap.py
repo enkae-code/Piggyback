@@ -1,5 +1,6 @@
 import unittest
 
+from piggyback import fingerprint as fp
 from piggyback import gap as gap_mod
 
 
@@ -150,6 +151,30 @@ class CappedMotionTests(unittest.TestCase):
         self.assertFalse(any("too long to record" in p.detail for p in gap_mod.gap(lossy, lossy)))
         self.assertFalse(
             any(p.concept and p.concept.startswith("motion_") for p in gap_mod.gap(lossy, lossy))
+        )
+
+    def test_distinct_projected_motion_properties_are_uncomparable(self):
+        reference = {
+            "motion": fp.page_fields(
+                [{"kind": "animation", "props": ["--A\u200cB"], "count": 1}],
+                fp.CAPTURE_FIELDS["motion"],
+            )
+        }
+        build = {
+            "motion": fp.page_fields(
+                [{"kind": "animation", "props": ["--A\u200dB"], "count": 1}],
+                fp.CAPTURE_FIELDS["motion"],
+            )
+        }
+
+        self.assertTrue(
+            any(
+                "reference capture has motion whose easing or properties" in pin.detail
+                for pin in gap_mod.gap(reference, build)
+            )
+        )
+        self.assertFalse(
+            {"motion_only_one_page", "motion_reach"} & gap_mod.compared(reference, build)
         )
 
     def test_lossy_rows_do_not_change_unknown_total_comparison(self):
