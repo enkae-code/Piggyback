@@ -168,17 +168,9 @@ def kit_stage_findings(stages, windows):
 
 
 def check_validation_findings(raw, url, windows, *, plugs):
-    if raw is None:
+    if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
         return ["check-validation"]
     lines = raw.decode("utf-8", "replace").splitlines()
-    if not (lines and lines[-1].startswith(kit_mod.MARKER) and lines[-1].endswith(" -->")):
-        return ["check-validation"]
-    try:
-        state = json.loads(lines[-1][len(kit_mod.MARKER) : -len(" -->")])
-    except (ValueError, RecursionError):
-        return ["check-validation"]
-    if not isinstance(state, dict) or not kit_mod._valid_build_digest(state.get("build")):
-        return ["check-validation"]
     attempts = kit_mod._attempts(state.get("attempts"))
     footers = [line for line in lines if line.startswith(kit_mod.MARKER)]
     if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:

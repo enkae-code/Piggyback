@@ -790,8 +790,11 @@ def _state(folder):
         raw = read_plain(folder / "CHECK.md", CHECK_MAX)
     except (OSError, ValueError):
         return False
-    if raw is None:
-        return False
+    return False if raw is None else _parse_state(raw)
+
+
+def _parse_state(raw):
+    """The marker in CHECK.md's bytes, as `_state` returns it; the clean-install check reuses it."""
     lines = raw.decode("utf-8", "replace").splitlines()
     if not (lines and lines[-1].startswith(MARKER) and lines[-1].endswith(" -->")):
         return None
