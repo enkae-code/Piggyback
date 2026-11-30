@@ -269,4 +269,9 @@ raise SystemExit(main())
             ):
                 _, source, limits = recon._exchange(GOOD, recon.SCRIPT_SECONDS)
             self.assertEqual(source, GOOD.decode())
-            self.assertEqual(limits, [[1, 1], [192 * 1024**2] * 2, [0, 0], [0, 0]])
+            memory = [192 * 1024**2] * 2
+            if sys.platform == "darwin":
+                import resource  # Windows has no resource module; it skips this test
+
+                memory = list(resource.getrlimit(resource.RLIMIT_AS))  # macOS keeps its own
+            self.assertEqual(limits, [[1, 1], memory, [0, 0], [0, 0]])

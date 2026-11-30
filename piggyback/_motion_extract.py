@@ -671,6 +671,11 @@ def _worker():
         (resource.RLIMIT_FSIZE, 0),
         (resource.RLIMIT_NOFILE, 0),  # cannot open files or sockets; only stdin/out/err inherited
     ):
+        # ponytail: macOS refuses address-space and data caps below what Python already maps,
+        # so there memory is bounded only by MAX_SOURCE, the CPU limit and the parent's timeout.
+        # Add a SIGPROF watchdog on ru_maxrss if that bound proves too loose.
+        if kind == resource.RLIMIT_AS and sys.platform == "darwin":
+            continue
         resource.setrlimit(kind, (limit, limit))
     source = sys.stdin.buffer.read(MAX_SOURCE + 1)
     if len(source) > MAX_SOURCE:
