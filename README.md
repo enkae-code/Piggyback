@@ -142,7 +142,7 @@ The skill passes only a URL you typed and your own project folder. Before measur
 
 The check measures the build at the kit's viewport and lists the differences the same way the brief does. Each attempt lists what is fixed, what is still open and what is uncomparable (a reference item the build does not report, such as a navigation with no measured line-height). "No actionable gaps remain" needs both lists empty.
 
-Impeccable runs `impeccable detect --json` on the copy of your `--workspace`, with the kit's `DESIGN.md` beside it; its paths and text have absolute paths removed. Impeccable never receives a URL.
+Impeccable runs `impeccable detect --json` on the copy of your `--workspace`, with the kit's `DESIGN.md` beside it; its paths and text have absolute paths removed. Impeccable is never given a URL to open: it gets files, and those files can contain URLs as text (DESIGN.md names the reference).
 
 `CHECK.md` puts Piggyback's Differences first. Each pin names the build element it matched. When the anchor moves, the line reads: `<label>: can't compare this round. The check matched a different build element than last time; the next check compares again.` A missing motion type in a capped list is "can't compare", never absent. The Impeccable section says how many of how many findings it lists. Borrow-conflict marks use the frozen reference capture. Reduced-motion findings name the animations still running, by element. There is no merged score.
 
