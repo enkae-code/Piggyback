@@ -130,6 +130,45 @@ class ReconTests(unittest.TestCase):
                     self.assertLess(time.monotonic() - start, 2)
                     self.assertEqual(result, dict(values=[], unvalidated=0, unmeasured_scripts=1))
 
+    def test_oversized_valid_reply_is_refused_after_a_bounded_read(self):
+        cap = recon.schema.MAX_REPLY
+        # Valid, hash-bound JSON padded past the cap: only the size check can refuse it.
+        worker = (
+            "import hashlib, json, sys\n"
+            "reply = json.dumps([hashlib.sha256(sys.stdin.buffer.read()).hexdigest(), [], 0])\n"
+            f"sys.stdout.buffer.write(reply.encode() + b' ' * ({cap} + 1 - len(reply)))\n"
+        )
+        sizes = []
+        real_popen = subprocess.Popen
+
+        class Reader:
+            def __init__(self, raw):
+                self.raw = raw
+
+            def read(self, size=-1):
+                sizes.append(size)
+                return self.raw.read(size)
+
+            def close(self):
+                self.raw.close()
+
+        def popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            proc.stdout = Reader(proc.stdout)
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "worker.py"
+            script.write_text(worker)
+            with (
+                patch.object(recon, "WORKER", script),
+                patch.object(recon.subprocess, "Popen", popen),
+            ):
+                result = recon.recover([GOOD], CAPTURE)
+        self.assertEqual(result, dict(values=[], unvalidated=0, unmeasured_scripts=1))
+        self.assertTrue(sizes)
+        self.assertTrue(all(0 <= size <= cap + 1 for size in sizes), sizes)
+
     def test_parent_drops_bad_rows_and_binds_the_hash(self):
         row = ["unknown", "duration", 0.8, "s", 17, 19]
         wrong = [
