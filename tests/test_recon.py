@@ -38,7 +38,14 @@ class ReconTests(unittest.TestCase):
             tools.publish_rea(folder, observation)
             stored = __import__("json").loads((Path(folder) / "rea-observation.json").read_text())
         self.assertEqual(stored["recon"]["values"][0]["target"], selector)
-        self.assertIn(f"{selector} duration:", motion_report.recon_section(result))
+        # Render what was saved, as kit.py does, so the whole receipt must survive the write.
+        value_at = source.index("1}")
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        row = (
+            f"{selector} duration: 1.0 s; capture {CAPTURE}; "
+            f"sha256 {digest}; span [{value_at}, {value_at + 1})"
+        )
+        self.assertIn(row, motion_report.recon_section(stored["recon"]))
 
     @unittest.skipIf(
         sys.platform == "win32",
