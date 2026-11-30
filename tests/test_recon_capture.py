@@ -19,7 +19,8 @@ class ReconCaptureTests(unittest.TestCase):
             "Lenis options, and CSS `transition` and `animation` values set from script), "
             "not by proving "
             "which library made a call. A library's own code can add a few values whose target is "
-            "unknown. Bare numbers are read as seconds, as GSAP and Motion use them."
+            "unknown. Bare numbers for duration, delay, stagger and scrub are read as seconds, "
+            "as GSAP and Motion use them; each row states its unit."
         )
         measured = motion.recon_section({"values": [], "unvalidated": 0, "unmeasured_scripts": 0})
         unmeasured = motion.recon_section(None)
@@ -28,12 +29,15 @@ class ReconCaptureTests(unittest.TestCase):
 
     def test_persisted_target_goes_through_page_text(self):
         observation = {"version": "1", "recon": {"values": [{"target": ".page-selector"}]}}
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(tools, "page_text", wraps=tools.page_text) as writer,
-        ):
-            tools.publish_rea(tmp, observation)
-        writer.assert_called_once_with(".page-selector")
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                tools, "page_text", side_effect=lambda value: "SANITIZED"
+            ) as writer:
+                tools.publish_rea(tmp, observation)
+            writer.assert_called_once_with(".page-selector")
+            saved = json.loads(Path(tmp, "rea-observation.json").read_text())
+        self.assertEqual(saved["recon"]["values"][0]["target"], "SANITIZED")
+        self.assertNotEqual(saved["recon"]["values"][0]["target"], ".page-selector")
 
     @unittest.skipIf(
         sys.platform == "win32",
