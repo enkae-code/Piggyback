@@ -139,18 +139,28 @@ def _counts(rows):
     return totals
 
 
+def _signature_props(props):
+    names = [fp.page_text(prop, 40) for prop in props if not prop.startswith("--")]
+    custom = sum(prop.startswith("--") for prop in props)
+    if custom:
+        names.append(f"{custom} custom propert{'y' if custom == 1 else 'ies'}")
+    return ", ".join(names) or "properties not measured"
+
+
+def _signature_timing(duration, delay, easing):
+    if duration is None or delay is None:
+        return "timing not measured"
+    ease = fp.page_text(easing, 160) if easing is not None else "easing not measured"
+    return f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, {ease}"
+
+
 def _signature_base(identity):
     """A motion signature as plain text without its count: kind, properties, timing, easing."""
     kind, props, duration, delay, easing = identity
-    if duration is None or delay is None:
-        timing = "timing not measured"
-    else:
-        timing = (
-            f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, "
-            f"{fp.easing(easing) or 'easing not measured'}"
-        )
-    shown = fp.motion_props(list(props)) or "properties not measured"
-    return f"{fp.clean(kind, 30)}, {shown}, {timing}"
+    return (
+        f"{fp.page_text(kind, 30)}, {_signature_props(props)}, "
+        f"{_signature_timing(duration, delay, easing)}"
+    )
 
 
 def _signature_text(identity, count):
@@ -318,6 +328,10 @@ def _has_motion(page):
 def _counts_known(ref, build):
     """Every signature on both pages has a numeric count on both sides."""
     ref_counts, build_counts = _counts(_valid_motion(ref)), _counts(_valid_motion(build))
+    if (ref_counts.keys() - build_counts.keys() and _motion_capped(build)) or (
+        build_counts.keys() - ref_counts.keys() and _motion_capped(ref)
+    ):
+        return False
     return all(
         ref_counts[key] is not None and build_counts[key] is not None
         for key in ref_counts.keys() & build_counts.keys()

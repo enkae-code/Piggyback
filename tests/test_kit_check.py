@@ -145,10 +145,45 @@ class KitCheckTests(unittest.TestCase):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("Side-tab accent border", text)
 
-    def test_detect_findings_are_escaped_and_carry_no_absolute_path(self):
+    def test_impeccable_receives_frozen_reference_fonts_but_kit_design_does_not(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        seen = self.fake.parent / "seen-design.md"
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json, os, shutil, sys\n"
+            "shutil.copyfile(os.path.join(sys.argv[-1], 'DESIGN.md'), "
+            "os.path.join(os.path.dirname(os.path.abspath(__file__)), 'seen-design.md'))\n"
+            "print(json.dumps([]))\n",
+            encoding="utf-8",
+        )
+        self.check()
+        staged = seen.read_text(encoding="utf-8")
+        own = (self.kit / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertIn('fontFamily: "Mona Sans"', staged)
+        self.assertNotIn("fontFamily:", own)
+
+    def test_detect_findings_are_literal_in_page_data_and_carry_no_absolute_path(self):
         text = self.check().read_text(encoding="utf-8")
-        self.assertIn("border-left \\| \\`x\\`", text)
+        self.assertIn("border-left | `x`", text)
         self.assertNotIn(str(self.root), text)
+
+    def test_kit_mode_error_redaction_still_escapes_inline_markdown(self):
+        self.assertEqual(kit.redact("bad #fff and a_b"), "bad \\#fff and a\\_b")
+
+    def test_impeccable_page_text_is_literal_inside_page_data(self):
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'literal', 'severity':'warning', "
+            "'file':'index.html', 'snippet':'#fff <div class=\\\"a_b\\\"> *'}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertIn('literal (warning) at index.html: #fff <div class="a_b"> *', text)
 
     def test_the_frozen_reference_is_never_refreshed(self):
         before = (self.kit / "fingerprint.json").read_bytes()
@@ -176,6 +211,135 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("Still open: none", text)
         self.assertIn("Fixed: accent", text)
         self.assertIn("no actionable gaps remain", text)
+
+    def test_reach_is_uncomparable_when_build_drops_signature_from_capped_list(self):
+        reference = load("ref.json")
+        signature = {
+            "kind": "fade_in",
+            "duration": 100,
+            "delay": 0,
+            "props": ["opacity"],
+            "easing": "linear",
+            "count": 1,
+        }
+        reference["motion"] = [signature]
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        first = json.loads(json.dumps(reference))
+        first["motion"][0]["count"] = 2
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertIn(
+            "Still open: motion_reach",
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
+        )
+
+        second = load("build.json")
+        second["motion"] = [{**signature, "kind": f"other_{index}"} for index in range(20)]
+        second["motion_types"] = 21
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(second)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        attempt_two = text.split("## Attempt 2", 1)[1]
+        self.assertNotIn("Fixed: motion_reach", attempt_two)
+        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertNotIn("Stop: no actionable gaps remain.", attempt_two)
+
+    def test_reach_is_uncomparable_when_reference_capped_list_omits_build_signature(self):
+        signature = {
+            "kind": "fade_in",
+            "duration": 100,
+            "delay": 0,
+            "props": ["opacity"],
+            "easing": "linear",
+            "count": 1,
+        }
+        reference = load("ref.json")
+        reference["motion"] = [signature]
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        first = json.loads(json.dumps(reference))
+        first["motion"][0]["count"] = 2
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertIn(
+            "Still open: motion_reach",
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
+        )
+
+        reference["motion"] = [
+            {
+                "kind": f"other_{index}",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+            for index in range(20)
+        ]
+        reference["motion_types"] = 21
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        build = load("build.json")
+        build["motion"] = [signature]
+        build["motion"][0]["count"] = 1
+        build["motion_types"] = 1
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        self.assertIn("Uncomparable: motion_reach", text.split("## Attempt 2", 1)[1])
+
+    def test_uncapped_one_page_signature_is_still_compared_as_absent(self):
+        build = load("build.json")
+        build["motion"] = [
+            {
+                "kind": "fade_in",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+        ]
+        build["motion_types"] = 1
+        text, _ = self.make_build(build)
+        self.assertIn("motion_only_one_page", text)
+        self.assertNotIn("Uncomparable: motion_reach", text)
 
     def test_a_new_build_url_starts_a_new_history(self):
         self.check()
@@ -427,6 +591,24 @@ class KitCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(marks, int(marked))
 
+    def test_font_marks_match_complete_case_insensitive_family_names(self):
+        reference = {"type": {"families": [{"value": "serif", "share": 1}]}}
+        for name, marked in (("sans-serif", False), ("inter display", False)):
+            with self.subTest(name=name):
+                output = kit._finding(
+                    {"name": name, "severity": "warning", "file": "index.html", "snippet": ""},
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
+        reference["type"]["families"] = [{"value": "Inter Display", "share": 1}]
+        output = kit._finding(
+            {"name": "inter display", "severity": "warning", "file": "index.html", "snippet": ""},
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
     def test_repeated_reference_font_stacks_get_one_mark(self):
         reference = {
             "type": {
@@ -610,7 +792,7 @@ class KitCheckTests(unittest.TestCase):
             encoding="utf-8",
         )
         text = self.check().read_text(encoding="utf-8")
-        self.assertIn("name: x", text)
+        self.assertIn('name: "Reference"', text)
         self.assertNotIn("workspace design", text)
         self.assertIn("workspace DESIGN.md ignored; the kit's frozen DESIGN.md is used.", text)
 
@@ -691,7 +873,7 @@ class KitCheckTests(unittest.TestCase):
         )
         text = self.check().read_text(encoding="utf-8")
         self.assertNotIn("a.html", text)
-        self.assertIn("\\[path\\]", text)
+        self.assertIn("[path]", text)
 
     def test_a_root_design_md_folder_is_ignored_not_a_collision(self):
         (self.workspace / "DESIGN.md").mkdir()

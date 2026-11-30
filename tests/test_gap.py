@@ -104,6 +104,28 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
 
 
 class CappedMotionTests(unittest.TestCase):
+    def test_motion_signatures_are_literal_inside_fenced_rows(self):
+        common = {
+            "kind": "fade_in",
+            "duration": 100,
+            "delay": 0,
+            "props": ["opacity"],
+            "easing": "ease_in",
+        }
+        ref = {"motion": [{**common, "count": 1}]}
+        build = {
+            "motion": [
+                {**common, "count": 2},
+                {**common, "kind": "slide_in", "count": 1},
+            ]
+        }
+        rendered = gap_mod.render(gap_mod.gap(ref, build))
+        self.assertIn("fade_in", rendered)
+        self.assertIn("slide_in", rendered)
+        self.assertNotIn("fade\\_in", rendered)
+        self.assertNotIn("slide\\_in", rendered)
+        self.assertIn("ease_in", rendered)
+
     def test_missing_signature_in_capped_legacy_list_is_unknown(self):
         ref = {
             "motion": [

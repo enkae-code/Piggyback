@@ -61,16 +61,8 @@ def design_body(test, text):
     test.assertEqual(first, "")
     test.assertNotRegex(front, r"`|~{3}")
     test.assertNotIn(PAGE_FILE, front)
-    for line in front.splitlines():
-        if PAGE_MARK in line:
-            test.assertRegex(line, r'^    fontFamily: "[\w .,-]+"$')
-            fonts = json.loads(line.partition(": ")[2]).split(", ")
-            test.assertLessEqual(len(fonts), 8)
-            test.assertIn(PAGE_MARK + "font", fonts)
-            for font in fonts:
-                test.assertRegex(font, r"^[\w .-]{1,64}$")
-                if PAGE_MARK in font:
-                    test.assertEqual(font, PAGE_MARK + "font")
+    test.assertNotIn(PAGE_MARK, front)
+    test.assertNotRegex(front, r"fontFamily:")
     return body
 
 
@@ -403,7 +395,14 @@ class KitScrollIntegration(unittest.TestCase):
 
             with mock.patch.object(tools, "run", observe):
                 self.assertEqual(main(["kit", "check", *args, "--allow-loopback"]), 0)
-            self.assertEqual(staged, [(out / "DESIGN.md").read_bytes()])
+            self.assertEqual(len(staged), 1)
+            staged_text = staged[0].decode("utf-8")
+            kit_text = (out / "DESIGN.md").read_text(encoding="utf-8")
+            self.assertIn("fontFamily:", staged_text)
+            self.assertNotIn("fontFamily:", kit_text)
+            # Staging rebuilds only the front matter; Impeccable reads the kit's body unchanged.
+            body = "\n---\n"
+            self.assertEqual(staged_text.split(body, 1)[1], kit_text.split(body, 1)[1])
             self.assertFalse((out / "rea").exists())
             self.assertFalse((out / "impeccable").exists())
             self.assertIn(
@@ -417,7 +416,14 @@ class KitScrollIntegration(unittest.TestCase):
             )
             self.assertGreater(len(heading), 80)
             self.assertEqual(fingerprint["anchors"]["heading"]["text"], heading[:80])
-            kit_bytes = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
+            # Impeccable's own findings quote page text as Impeccable read it, script text included,
+            # inside page-data fences. Piggyback's own text must never hold the canaries.
+            fenced = re.compile(rb"(?ms)^(`{3,})page-data\n.*?^\1$")
+            kit_bytes = b""
+            for path in out.rglob("*"):
+                data = path.read_bytes() if path.is_file() else b""
+                head, mark, impeccable = data.partition(b"## Impeccable detect")
+                kit_bytes += head + mark + fenced.sub(b"", impeccable)
             self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
             blocks = {}
