@@ -1,6 +1,10 @@
 import argparse
 import contextlib
 import io
+import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +53,45 @@ class StderrErrorTests(unittest.TestCase):
 
 
 class SkillOptionTests(unittest.TestCase):
+    # PowerShell's tokenizer treats all of these as single quotes (CharTraits.IsSingleQuote).
+    POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+    def test_skill_doubles_every_powershell_single_quote(self):
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        rule = next(
+            line for line in skill.read_text(encoding="utf-8").splitlines() if "PowerShell" in line
+        )
+        for mark in self.POWERSHELL_QUOTES:
+            with self.subTest(mark=mark):
+                self.assertIn(f"`{mark * 2}`" if mark in "'\u2019" else f"`{mark}`", rule)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
+    def test_skill_powershell_rule_round_trips_every_single_quote(self):
+        values = [
+            "match the designer\u2019s \u2018type\u2019, the client's \u201anotes\u201b",
+            "projects/o\u2019brien's \u2018site\u2019",
+        ]
+
+        def argv_through_powershell(marks):
+            def quote(value):
+                return "'" + "".join(c * 2 if c in marks else c for c in value) + "'"
+
+            script = "import json, sys; print(json.dumps(sys.argv[1:]))"
+            words = ["&", quote(sys.executable), "-c", quote(script)]
+            words += [f"--request={quote(values[0])}", f"--workspace={quote(values[1])}"]
+            run = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command", " ".join(words)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            return run.stdout.strip()
+
+        expected = json.dumps([f"--request={values[0]}", f"--workspace={values[1]}"])
+        self.assertEqual(argv_through_powershell(self.POWERSHELL_QUOTES), expected)
+        # Doubling only the ASCII quote, the old rule, does not survive PowerShell.
+        self.assertNotEqual(argv_through_powershell("'"), expected)
+
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
