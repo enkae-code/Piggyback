@@ -660,11 +660,26 @@ def _finding(item, stage, reference=None):
         if isinstance(item.get(key), str)
     )
     fonts, colours = _reference_values(reference or {})
+
+    def complete_family(text, family):
+        for match in re.finditer(re.escape(family), text, re.I):
+            before = text[: match.start()].rstrip()
+            after = text[match.end() :].lstrip()
+            if (not before or not re.match(r"[\w-]", before[-1])) and (
+                not after or not re.match(r"[\w-]", after[0])
+            ):
+                return True
+        return False
+
     marks = [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family)}"
         for family in fonts
-        if re.search(rf"(?<![\w-]){re.escape(family)}(?![\w-])", text, re.I)
+        if any(
+            complete_family(item.get(key), family)
+            for key in ("name", "snippet")
+            if isinstance(item.get(key), str)
+        )
     ]
     seen_colours = set()
     for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):

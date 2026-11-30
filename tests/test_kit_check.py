@@ -116,8 +116,8 @@ class KitCheckTests(unittest.TestCase):
         identity_patch.start()
         self.addCleanup(identity_patch.stop)
         self.fake.write_text(
-            f"#!{sys.executable}\\nfrom pathlib import Path\\n"
-            f"Path({str(self.root / 'shim-marker')!r}).touch()\\n",
+            f"#!{sys.executable}\nfrom pathlib import Path\n"
+            f"Path({str(self.root / 'shim-marker')!r}).touch()\n",
             encoding="utf-8",
         )
         self.fake.chmod(0o755)
@@ -626,6 +626,50 @@ class KitCheckTests(unittest.TestCase):
         reference["type"]["families"] = [{"value": "Inter Display", "share": 1}]
         output = kit._finding(
             {"name": "inter display", "severity": "warning", "file": "index.html", "snippet": ""},
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
+    def test_font_marks_match_complete_families_in_name_or_snippet(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        cases = (
+            ("Overused font", "Primary font: inter display", False),
+            ("Overused font", "Primary font: google inter", False),
+            ("Overused font", "Primary font: inter", True),
+            ("Overused font", 'font-family: "Inter", sans-serif', True),
+            ("Overused font: inter", "body text", True),
+        )
+        for name, snippet, marked in cases:
+            with self.subTest(name=name, snippet=snippet):
+                output = kit._finding(
+                    {"name": name, "severity": "warning", "file": "index.html", "snippet": snippet},
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
+
+        reference["type"]["families"] = [{"value": "serif", "share": 1}]
+        output = kit._finding(
+            {
+                "name": "Overused font",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: sans-serif",
+            },
+            self.root,
+            reference,
+        )
+        self.assertNotIn("Borrow conflict:", output)
+
+        reference["type"]["families"] = [{"value": "Roboto", "share": 1}]
+        output = kit._finding(
+            {
+                "name": "Overused font",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: roboto",
+            },
             self.root,
             reference,
         )
