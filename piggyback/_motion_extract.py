@@ -530,8 +530,25 @@ class _Scan:
                 t = self.target(a, b)
         self.props(g, t, _SCROLL)
 
+    def position_literal(self, arg):
+        a, b = arg
+        if b == a + 1 and _string(self.w[a]) is not None:
+            return True
+        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+        return bool(re.fullmatch(_NUM, self.text[start:end]))
+
+    def modern_position_from_to(self, args):
+        a, b = args[1]
+        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+        second_is_number = bool(re.fullmatch(_NUM, self.text[start:end]))
+        return not second_is_number and self.object(*args[-2]) and self.position_literal(args[-1])
+
     def legacy_tween(self, args):
-        return not (self.object(*args[1]) and not self.object(*args[-1]))
+        return not (
+            self.object(*args[1])
+            and not self.object(*args[-1])
+            or self.modern_position_from_to(args)
+        )
 
     def tween(self, i, args, method):
         arity = 3 if method == "fromTo" else 2
@@ -558,7 +575,7 @@ class _Scan:
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
                     value = self.w[x]
-                    if key != "scrollTrigger" or not _string(value):
+                    if key != "scrollTrigger" or y != x + 1 or not _string(value):
                         self.missed += 1
                 continue
             if key == "scrollTrigger":
