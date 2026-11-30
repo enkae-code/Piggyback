@@ -93,6 +93,53 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_scrolltrigger_confirmation_uses_trigger_target_not_tween_target(self):
+        cases = (
+            (
+                (
+                    "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                    "{pin: '.pinned', start: 'top bottom', end: '+=500', scrub: 0.5}})"
+                ),
+                [".animated", ".pinned"],
+                [
+                    [".animated", "duration", 1.0, "s"],
+                    [".pinned", "start", "top bottom", "position"],
+                    [".pinned", "end", 500.0, "relative-px"],
+                    [".pinned", "scrub", 0.5, "s"],
+                ],
+            ),
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: {start: 'top bottom'}})",
+                [".animated"],
+                [
+                    [".animated", "duration", 1.0, "s"],
+                    ["unknown", "start", "top bottom", "position"],
+                ],
+            ),
+        )
+        for source, expected_selectors, expected_rows in cases:
+            with self.subTest(source=source):
+                seen = []
+
+                def confirm(selectors, seen=seen):
+                    seen.extend(selectors)
+                    return selectors
+
+                result = recon.confirm(recon.recover([source], "c" * 32), confirm)
+                self.assertCountEqual(seen, expected_selectors)
+                self.assertEqual(
+                    [
+                        [row["target"], row["property"], row["value"], row["unit"]]
+                        for row in result["values"]
+                    ],
+                    expected_rows,
+                )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_adversarial_sources_do_not_poison_next_script(self):
         for kind, bad in {
             "huge": GOOD + b";" * recon.schema.MAX_SOURCE,

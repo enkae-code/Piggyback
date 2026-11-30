@@ -530,10 +530,18 @@ class _Scan:
             v, u = _literal(p, raw)
             self.emit(t, p, v, u, start, end)
 
-    def scroll(self, g, t):
-        for key, a, b in self.items(g):
+    def scroll_target(self, g):
+        items = list(self.items(g))
+        for key, a, b in items:
             if key == "trigger":
-                t = self.target(a, b)
+                return self.target(a, b)
+        for key, a, b in items:
+            if key == "pin" and b == a + 1 and _string(self.w[a]) is not None:
+                return self.target(a, b)
+        return "unknown"
+
+    def scroll(self, g):
+        t = self.scroll_target(g)
         self.props(g, t, _SCROLL)
 
     def numeric_argument(self, arg):
@@ -600,7 +608,7 @@ class _Scan:
                         self.missed += 1
                 continue
             if key == "scrollTrigger":
-                self.scroll(x, t)
+                self.scroll(x)
             elif key == "defaults":
                 self.props(x, t, _GSAP)
 
@@ -617,7 +625,7 @@ class _Scan:
             receiver = self.w[i - 2] if i >= 2 else ""
             self.gsap(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
-            self.scroll(args[-1][0], "unknown")
+            self.scroll(args[-1][0])
         elif name == "animate" and len(args) == 3:
             self.props(args[2][0], self.target(*args[0]), _MOTION)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:

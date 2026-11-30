@@ -163,6 +163,46 @@ class MotionExtractTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(motion.extract(f'e.to(t,{{ease:"{value}"}})'), ([], 1))
 
+    def test_scrolltrigger_uses_trigger_or_literal_pin_not_tween_target(self):
+        cases = {
+            ("gsap.to('.animated', {duration: 1, scrollTrigger: {pin: '.pinned', "
+             "start: 'top bottom', end: '+=500', scrub: 0.5}})"): [
+                [".animated", "duration", 1.0, "s"],
+                [".pinned", "start", "top bottom", "position"],
+                [".pinned", "end", 500.0, "relative-px"],
+                [".pinned", "scrub", 0.5, "s"],
+            ],
+            "gsap.to('.animated', {duration: 1, scrollTrigger: {start: 'top bottom'}})": [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{pin: true, start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{trigger: '.t', pin: '.pinned', start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                [".t", "start", "top bottom", "position"],
+            ],
+            (
+                "gsap.to('.animated', {duration: 1, scrollTrigger: "
+                "{trigger: el, pin: '.pinned', start: 'top bottom'}})"
+            ): [
+                [".animated", "duration", 1.0, "s"],
+                ["unknown", "start", "top bottom", "position"],
+            ],
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                rows, _ = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+
     def test_scrolltrigger_position_grammar_and_offsets_keep_exact_spans(self):
         values = [
             ("start", "top 70%"),
@@ -310,7 +350,7 @@ class MotionExtractTests(unittest.TestCase):
             ),
             "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
             "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
-                [[".box", "scrub", 1.0, "s"]],
+                [["unknown", "scrub", 1.0, "s"]],
                 0,
             ),
             "Array.from(items, mapper)": ([], 0),
@@ -337,7 +377,7 @@ class MotionExtractTests(unittest.TestCase):
             "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
             "gsap.to('.box', {x: 1, scrollTrigger: st})": ([], 1),
             "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
-                [[".box", "scrub", 1.0, "s"]],
+                [["unknown", "scrub", 1.0, "s"]],
                 0,
             ),
             "chart.to('.box', {duration: 1, scrollTrigger: '.box' && opts})": (
