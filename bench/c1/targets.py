@@ -173,10 +173,6 @@ def _outside_body(snap, el):
     return False
 
 
-def _body_text(snap, el):
-    return snap.paragraph_inner_text(el.idx) if el.tag == "p" else snap.own_text(el.idx)
-
-
 def _body_ok(snap, el, vw, vh):
     return (
         in_first_screen(el.box, vw, vh)
