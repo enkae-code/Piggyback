@@ -3,6 +3,7 @@
 
 import argparse
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -137,18 +138,23 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-def check_validation_findings(text, windows, *, plugs):
-    lines = [line for line in text.splitlines() if line.startswith("<!-- piggyback-check ")]
-    if "## Attempt 1" not in text or len(lines) != 1:
+def check_validation_findings(text, url, windows, *, plugs):
+    lines = text.splitlines()
+    footers = [line for line in lines if line.startswith("<!-- piggyback-check ")]
+    if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
         return ["check-validation"]
     try:
-        state = json.loads(lines[0][len("<!-- piggyback-check ") : -len(" -->")])
+        state = json.loads(footers[0][len("<!-- piggyback-check ") : -len(" -->")])
     except (ValueError, IndexError):
         return ["check-validation"]
+    attempts = state.get("attempts") if isinstance(state, dict) else None
     if (
-        not isinstance(state, dict)
-        or not isinstance(state.get("attempts"), list)
-        or len(state["attempts"]) != 1
+        not isinstance(attempts, list)
+        or len(attempts) != 1
+        or not isinstance(attempts[0], dict)
+        or type(attempts[0].get("n")) is not int
+        or attempts[0].get("n") != 1
+        or state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest()
     ):
         return ["check-validation"]
     if not plugs:
@@ -158,9 +164,7 @@ def check_validation_findings(text, windows, *, plugs):
         if windows
         else "Impeccable's own findings"
     )
-    return (
-        [] if any(line.startswith(expected) for line in text.splitlines()) else ["check-validation"]
-    )
+    return [] if any(line.startswith(expected) for line in lines) else ["check-validation"]
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -457,6 +461,7 @@ def main():
         else:
             check_failures = check_validation_findings(
                 (kit / "CHECK.md").read_text(encoding="utf-8"),
+                url,
                 windows=os.name == "nt",
                 plugs=args.plugs,
             )

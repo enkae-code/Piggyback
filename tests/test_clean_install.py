@@ -215,60 +215,134 @@ class CleanInstallParsingTests(unittest.TestCase):
         }
         self.assertEqual(clean_install.kit_stage_findings(win, windows=True), [])
 
-    def test_check_validation_rejects_placeholder_and_accepts_real_attempt(self):
-        placeholder = "# Check\n\nNot run.\n"
-        self.assertEqual(
-            clean_install.check_validation_findings(placeholder, windows=False, plugs=True),
-            ["check-validation"],
-        )
-        real = "\n".join(
-            [
-                "# Check",
-                "",
-                "## Attempt 1",
-                "Impeccable's own findings: 0",
-                '<!-- piggyback-check {"attempts":[{}]} -->',
-                "",
-            ]
-        )
-        self.assertEqual(
-            clean_install.check_validation_findings(real, windows=False, plugs=True), []
-        )
-        win = "\n".join(
-            [
-                "# Check",
-                "",
-                "## Attempt 1",
-                "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet",
-                '<!-- piggyback-check {"attempts":[{}]} -->',
-                "",
-            ]
-        )
-        self.assertEqual(clean_install.check_validation_findings(win, windows=True, plugs=True), [])
+    def test_check_validation_requires_attempt_one_record_for_checked_url(self):
+        import hashlib
+        import json
 
-    def test_check_without_plugs_accepts_real_attempt_without_impeccable_line(self):
-        real = "\n".join(
-            ["# Check", "", "## Attempt 1", '<!-- piggyback-check {"attempts":[{}]} -->', ""]
+        url = "http://127.0.0.1:41827/"
+        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        sample_footer = (
+            '<!-- piggyback-check {"build": "'
+            "67d879e33a3bcd339fe796c60b7357e75ff2c81b07648b47569896a46fad88b1"
+            '", "attempts": [{"n": 1, "open": [], "fixed": [], '
+            '"uncomparable": [], "warnings": 1, "anchors": '
+            '{"nav_type": "378116d1e2e3b702"}}]} -->'
         )
+        footer_data = json.loads(sample_footer[len("<!-- piggyback-check ") : -len(" -->")])
+        footer_data["build"] = build
+        footer = "<!-- piggyback-check " + json.dumps(footer_data) + " -->"
+
+        def document(heading="## Attempt 1", attempt=None, footer_lines=None):
+            record = footer_data["attempts"][0] if attempt is None else attempt
+            record_line = (
+                "<!-- piggyback-check "
+                + json.dumps({"build": build, "attempts": [record]})
+                + " -->"
+            )
+            endings = [record_line] if footer_lines is None else footer_lines
+            return (
+                "# Check\n\n" + heading + "\n\nImpeccable's own findings: 0\n" + "\n".join(endings)
+            )
+
         self.assertEqual(
-            clean_install.check_validation_findings(real, windows=False, plugs=False), []
+            clean_install.check_validation_findings(document(), url, windows=False, plugs=True), []
         )
+        invalid = {
+            "attempt 10": document("## Attempt 10"),
+            "empty attempt": document(attempt={}),
+            "attempt number 2": document(attempt={**footer_data["attempts"][0], "n": 2}),
+            "two footer lines": document(footer_lines=[footer, footer]),
+            "footer not last": document(footer_lines=[footer, "after footer"]),
+            "different URL digest": document().replace(build, "0" * 64),
+            "no footer": "# Check\n\n## Attempt 1\n",
+        }
+        for reason, text in invalid.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    clean_install.check_validation_findings(text, url, windows=False, plugs=False),
+                    ["check-validation"],
+                )
+
+    def test_check_validation_checks_each_pass_url_for_both_platforms(self):
+        import hashlib
+
+        url = "http://127.0.0.1:41827/"
+        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        footer = (
+            '<!-- piggyback-check {"build": "'
+            + build
+            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
+            '"uncomparable": [], "warnings": 1, "anchors": '
+            '{"nav_type": "378116d1e2e3b702"}}]} -->'
+        )
+        for pass_name in ("cold", "warm"):
+            for windows, line in (
+                (False, "Impeccable's own findings: 0"),
+                (
+                    True,
+                    "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet",
+                ),
+            ):
+                with self.subTest(pass_name=pass_name, windows=windows):
+                    text = "# Check\n\n## Attempt 1\n" + line + "\n" + footer
+                    self.assertEqual(
+                        clean_install.check_validation_findings(
+                            text, url, windows=windows, plugs=True
+                        ),
+                        [],
+                    )
+                    for bad_text in (
+                        "# Check\n\n## Attempt 1\n",  # a no-op check
+                        text.replace('"n": 1', '"n": 2'),
+                    ):
+                        self.assertEqual(
+                            clean_install.check_validation_findings(
+                                bad_text, url, windows=windows, plugs=True
+                            ),
+                            ["check-validation"],
+                        )
+
+    def test_check_without_plugs_accepts_valid_attempt(self):
+        import hashlib
+
+        url = "http://127.0.0.1:41827/"
+        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        footer = (
+            '<!-- piggyback-check {"build": "'
+            + build
+            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
+            '"uncomparable": [], "warnings": 1, "anchors": '
+            '{"nav_type": "378116d1e2e3b702"}}]} -->'
+        )
+        text = "# Check\n\n## Attempt 1\n" + footer
+        self.assertEqual(
+            clean_install.check_validation_findings(text, url, windows=False, plugs=False), []
+        )
+
+    def test_check_with_plugs_requires_impeccable_line(self):
+        import hashlib
+
+        url = "http://127.0.0.1/"
+        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        footer = (
+            '<!-- piggyback-check {"build": "'
+            + build
+            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
+            '"uncomparable": [], "warnings": 1, "anchors": '
+            '{"nav_type": "378116d1e2e3b702"}}]} -->'
+        )
+        text = "# Check\n\n## Attempt 1\n" + footer
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                self.assertEqual(
+                    clean_install.check_validation_findings(text, url, windows=windows, plugs=True),
+                    ["check-validation"],
+                )
 
     def test_check_without_plugs_still_rejects_placeholder(self):
         self.assertEqual(
             clean_install.check_validation_findings(
-                "# Check\n\nNot run.\n", windows=False, plugs=False
+                "# Check\n\nNot run.\n", "http://127.0.0.1/", windows=False, plugs=False
             ),
             ["check-validation"],
         )
-
-    def test_check_with_plugs_requires_impeccable_line_on_both_platforms(self):
-        real = "\n".join(
-            ["# Check", "", "## Attempt 1", '<!-- piggyback-check {"attempts":[{}]} -->', ""]
-        )
-        for windows in (False, True):
-            with self.subTest(windows=windows):
-                self.assertEqual(
-                    clean_install.check_validation_findings(real, windows=windows, plugs=True),
-                    ["check-validation"],
-                )
