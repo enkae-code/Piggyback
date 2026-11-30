@@ -313,6 +313,27 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([row[:4] for row in rows], expected_rows)
                 self.assertEqual(missed, expected_missed)
 
+    def test_gsap_scroll_trigger_expression_counts_as_unread(self):
+        cases = {
+            "gsap.to('.box', {scrollTrigger: '.box' && opts})": ([], 1),
+            "gsap.to('.box', {x: 1, scrollTrigger: '.a' + b})": ([], 1),
+            "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
+            "gsap.to('.box', {x: 1, scrollTrigger: st})": ([], 1),
+            "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
+                [[".box", "scrub", 1.0, "s"]],
+                0,
+            ),
+            "chart.to('.box', {duration: 1, scrollTrigger: '.box' && opts})": (
+                [[".box", "duration", 1.0, "s"]],
+                0,
+            ),
+        }
+        for source, (expected_rows, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
+
     def test_negative_duration_is_rejected_but_negative_delay_is_valid(self):
         self.assertEqual(motion.extract("e.to(t,{duration:-1})"), ([], 1))
         self.assertFalse(motion.valid_value("duration", -0.5, "s"))

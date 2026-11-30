@@ -575,7 +575,7 @@ class _Scan:
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
                     value = self.w[x]
-                    if key != "scrollTrigger" or not _string(value):
+                    if key != "scrollTrigger" or y != x + 1 or not _string(value):
                         self.missed += 1
                 continue
             if key == "scrollTrigger":
