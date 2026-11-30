@@ -46,13 +46,14 @@ SELECTOR_MAX = 60  # equals fingerprint.MAX_TEXT, the cap publish_rea and MOTION
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _JS_DIGITS = r"[0-9](?:_?[0-9])*"
+_JS_NUM_LITERAL = re.compile(
+    rf"(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
+    rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.(?:{_JS_DIGITS})?)?|\.{_JS_DIGITS})"
+    rf"(?:[eE][+-]?{_JS_DIGITS})?)"
+)
 # Signs and parentheses around a literal still give a number, and GSAP picks its overload by
 # the runtime type; `1.` is a number too.
-_JS_NUM = re.compile(
-    rf"[\s(+-]*(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
-    rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.(?:{_JS_DIGITS})?)?|\.{_JS_DIGITS})"
-    rf"(?:[eE][+-]?{_JS_DIGITS})?)[\s)]*"
-)
+_JS_NUM = re.compile(rf"[\s(+-]*{_JS_NUM_LITERAL.pattern}[\s)]*")
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
 _ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
@@ -561,8 +562,14 @@ class _Scan:
 
     def numeric_argument(self, arg):
         a, b = arg
+        while a < b and self.w[a] in {"(", "+", "-"}:
+            a += 1
+        while a < b and self.w[b - 1] == ")":
+            b -= 1
+        if a == b:
+            return False
         start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-        return bool(_JS_NUM.fullmatch(self.text[start:end]))
+        return bool(_JS_NUM_LITERAL.fullmatch(self.text[start:end]))
 
     def string_literal(self, arg):
         a, b = arg

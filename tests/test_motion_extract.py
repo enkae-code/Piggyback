@@ -393,6 +393,34 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([row[:4] for row in rows], expected_rows)
                 self.assertEqual(missed, expected_missed)
 
+    def test_comments_in_gsap_numeric_arguments_preserve_overload_classification(self):
+        cases = {
+            "tl.fromTo('.box', (/* seconds */ 1), {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', (/*d*/1), {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', -/*d*/1, {duration: 9}, '<')": ([], 1),
+            "gsap.fromTo('.box', (/*d*/ 1), {x: 0}, {x: 9, duration: 2}, '<')": ([], 1),
+            "tl.fromTo('.box', 1 /*d*/, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', - 1, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1.e3, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1 . e3, {duration: 9}, '<')": (
+                [[".box", "duration", 9.0, "s"]],
+                0,
+            ),
+            "tl.to('.box', {duration: 9}, (/*p*/ 1))": (
+                [[".box", "duration", 9.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', {x: 0}, {x: 9, duration: 2}, (/*p*/ 1))": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+        }
+        for source, (expected_rows, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
+
     def test_gsap_unread_options_are_counted_only_for_clear_gsap_calls(self):
         cases = {
             "gsap.fromTo('.box', fromVars, {duration: 0.4})": ([[".box", "duration", 0.4, "s"]], 0),
