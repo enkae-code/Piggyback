@@ -3,6 +3,7 @@
 
 import argparse
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -14,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 def pinned_spec(skill_text, version):
@@ -79,6 +80,31 @@ def inherited_plug_findings(output, root):
     ]
 
 
+def component_footprints(root, uv_cache, browsers, npm_prefix, npm_cache):
+    components = {}
+    for name, folder in (
+        ("uv_cache", uv_cache),
+        ("browsers", browsers),
+        ("npm_prefix", npm_prefix),
+        ("npm_cache", npm_cache),
+    ):
+        folder = Path(folder).resolve()
+        item = {"path": str(folder), "size_bytes": None}
+        if not folder.is_relative_to(Path(root).resolve()):
+            item["outside_clean_root"] = True
+        elif not folder.is_dir():
+            item["missing"] = True
+        else:
+            root_path = Path(root).resolve()
+            item["size_bytes"] = sum(
+                path.stat().st_size
+                for path in folder.rglob("*")
+                if path.is_file() and path.resolve().is_relative_to(root_path)
+            )
+        components[name] = item
+    return components
+
+
 def cold_browser_findings(output, allow_preinstalled=False):
     return (
         ["doctor-cold-browser-present"]
@@ -102,10 +128,12 @@ def doctor_plug_findings(output, root, pins, windows):
             continue
         line = lines[0]
         path = line[len(prefix) :].split(",", 1)[0]
-        if not Path(path).is_relative_to(root):
+        path_type = PureWindowsPath if windows else Path
+        if not path_type(path).is_relative_to(path_type(root)):
             failed.append(f"doctor-after-{name}")
         elif windows:
-            if not line.endswith(", unverified: add-on tools aren't verified on Windows yet"):
+            clause = line[len(prefix) :].partition(",")[2].lstrip()
+            if not clause.startswith("unverified: add-on tools aren't verified on Windows yet;"):
                 failed.append(f"doctor-after-{name}")
         elif not re.fullmatch(
             re.escape(prefix) + r".+, verified \(" + re.escape(version) + r"\)", line
@@ -135,18 +163,23 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-def check_validation_findings(text, windows, *, plugs):
-    lines = [line for line in text.splitlines() if line.startswith("<!-- piggyback-check ")]
-    if "## Attempt 1" not in text or len(lines) != 1:
+def check_validation_findings(text, url, windows, *, plugs):
+    lines = text.splitlines()
+    footers = [line for line in lines if line.startswith("<!-- piggyback-check ")]
+    if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
         return ["check-validation"]
     try:
-        state = json.loads(lines[0][len("<!-- piggyback-check ") : -len(" -->")])
+        state = json.loads(footers[0][len("<!-- piggyback-check ") : -len(" -->")])
     except (ValueError, IndexError):
         return ["check-validation"]
+    attempts = state.get("attempts") if isinstance(state, dict) else None
     if (
-        not isinstance(state, dict)
-        or not isinstance(state.get("attempts"), list)
-        or len(state["attempts"]) != 1
+        not isinstance(attempts, list)
+        or len(attempts) != 1
+        or not isinstance(attempts[0], dict)
+        or type(attempts[0].get("n")) is not int
+        or attempts[0].get("n") != 1
+        or state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest()
     ):
         return ["check-validation"]
     if not plugs:
@@ -156,9 +189,7 @@ def check_validation_findings(text, windows, *, plugs):
         if windows
         else "Impeccable's own findings"
     )
-    return (
-        [] if any(line.startswith(expected) for line in text.splitlines()) else ["check-validation"]
-    )
+    return [] if any(line.startswith(expected) for line in lines) else ["check-validation"]
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -395,6 +426,7 @@ def main():
             versions[name] = "missing"
     t = time.monotonic()
     sizes = {}
+    components = {}
     for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
         if label == "warm":
             spans["cold"] = round(time.monotonic() - t, 3)
@@ -455,6 +487,7 @@ def main():
         else:
             check_failures = check_validation_findings(
                 (kit / "CHECK.md").read_text(encoding="utf-8"),
+                url,
                 windows=os.name == "nt",
                 plugs=args.plugs,
             )
@@ -469,6 +502,35 @@ def main():
                 )
                 for item in home.iterdir()
             }
+
+            def configured_path(argv, fallback):
+                executable = shutil.which(argv[0], path=env["PATH"])
+                if not executable:
+                    return fallback
+                result = subprocess.run(
+                    [executable, *argv[1:]],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    check=False,
+                )
+                return (
+                    Path(result.stdout.strip())
+                    if result.returncode == 0 and result.stdout.strip()
+                    else fallback
+                )
+
+            uv_cache = configured_path(["uv", "cache", "dir"], root / "uv-cache-missing")
+            npm_cache = configured_path(
+                ["npm", "config", "get", "cache"], root / "npm-cache-missing"
+            )
+            browser_dirs = list(root.rglob("ms-playwright"))
+            browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
+            components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
     spans["warm"] = round(time.monotonic() - t, 3)
     server.shutdown()
     server.server_close()
@@ -500,6 +562,7 @@ def main():
             "entries": sizes,
             "total": sum(sizes.values()),
         },
+        "component_footprints_bytes": components,
         "spans_seconds": spans,
         "steps": records,
         "failures": sorted(set(failures)),
@@ -517,6 +580,20 @@ def main():
         rows.append(
             f"| {record['name']} | {record['exit_code']} | {record['seconds']} | {output} |"
         )
+    component_lines = [
+        f"- {name}: "
+        + (
+            f"{item['size_bytes']} bytes ({item['path']})"
+            if item["size_bytes"] is not None
+            else (
+                "not measured (outside clean root): "
+                if item.get("outside_clean_root")
+                else "not measured (missing): "
+            )
+            + item["path"]
+        )
+        for name, item in components.items()
+    ]
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
         + (
@@ -525,7 +602,11 @@ def main():
             else f"preinstalled ({browser_label}), not a cold install"
         )
         + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
-        "the cold pass, not network bytes.\n\n| Step | Exit | Seconds | Output / state |\n"
+        "the cold pass, not network bytes. HOME total: "
+        + str(summary["home_sizes_bytes"]["total"])
+        + " bytes.\n\nComponent footprint:\n"
+        + "\n".join(component_lines)
+        + "\n\n| Step | Exit | Seconds | Output / state |\n"
         "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
         encoding="utf-8",
     )
