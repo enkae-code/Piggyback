@@ -579,8 +579,9 @@ class MeasureIntegration(unittest.TestCase):
 class BrowserErrorOutputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.site = serve()
-        cls.url = f"http://127.0.0.1:{cls.site.server_address[1]}/page-error-canary.html"
+        cls.hits = []
+        cls.site = serve(cls.hits)
+        cls.origin = f"http://127.0.0.1:{cls.site.server_address[1]}"
 
     @classmethod
     def tearDownClass(cls):
@@ -592,18 +593,29 @@ class BrowserErrorOutputTests(unittest.TestCase):
             "the browser failed while measuring the page; run piggyback doctor to check the browser"
         )
 
-        for args in (
-            ["measure", self.url, "--out", None, "--allow-loopback"],
-            ["kit", self.url, "--out", None, "--request", "x", "--allow-loopback"],
-        ):
-            with self.subTest(command=args[0]), tempfile.TemporaryDirectory() as tmp:
-                args[3] = tmp
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr):
-                    code = main(args)
-                self.assertEqual(code, 1)
-                self.assertIn(browser_failed, stderr.getvalue())
-                self.assertNotIn("CANARY-7f3a", stderr.getvalue())
+        for command, extra in (("measure", []), ("kit", ["--request", "x"])):
+            for page, code_expected in (("canvas-paper.html", 0), ("page-error-canary.html", 1)):
+                with self.subTest(command=command, page=page), tempfile.TemporaryDirectory() as tmp:
+                    self.hits.clear()
+                    args = [
+                        command,
+                        f"{self.origin}/{page}",
+                        "--out",
+                        tmp,
+                        *extra,
+                        "--allow-loopback",
+                    ]
+                    stderr = io.StringIO()
+                    with (
+                        contextlib.redirect_stderr(stderr),
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        code = main(args)
+                    self.assertEqual(code, code_expected, stderr.getvalue())
+                    if code_expected:
+                        self.assertIn("/canary-reached", self.hits)
+                        self.assertIn(browser_failed, stderr.getvalue())
+                        self.assertNotIn("CANARY-7f3a", stderr.getvalue())
 
 
 if __name__ == "__main__":
