@@ -11,6 +11,43 @@ SPEC.loader.exec_module(clean_install)
 
 
 class CleanInstallParsingTests(unittest.TestCase):
+    def test_component_footprints_report_sizes_missing_and_outside_paths(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "clean"
+            root.mkdir()
+            uv = root / ".cache/uv"
+            browsers = root / ".cache/ms-playwright"
+            prefix = root / ".npm-global"
+            npm_cache = root / ".npm"
+            for folder, size in ((uv, 3), (browsers, 5), (prefix, 7), (npm_cache, 11)):
+                folder.mkdir(parents=True)
+                (folder / "data").write_bytes(b"x" * size)
+
+            outside = Path(temp) / "external-npm-cache"
+            outside.mkdir()
+            result = clean_install.component_footprints(root, uv, browsers, prefix, outside)
+
+            self.assertEqual(result["uv_cache"], {"path": str(uv), "size_bytes": 3})
+            self.assertEqual(result["browsers"], {"path": str(browsers), "size_bytes": 5})
+            self.assertEqual(result["npm_prefix"], {"path": str(prefix), "size_bytes": 7})
+            self.assertEqual(
+                result["npm_cache"],
+                {"path": str(outside), "size_bytes": None, "outside_clean_root": True},
+            )
+
+    def test_component_footprints_record_missing_component(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            missing = root / "home/.cache/uv"
+            result = clean_install.component_footprints(root, missing, missing, missing, missing)
+            self.assertEqual(
+                result["uv_cache"], {"path": str(missing), "size_bytes": None, "missing": True}
+            )
+
     def test_parsing_helpers(self):
         repo = SCRIPT.parents[1]
         version = __version__

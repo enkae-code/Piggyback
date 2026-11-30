@@ -80,6 +80,31 @@ def inherited_plug_findings(output, root):
     ]
 
 
+def component_footprints(root, uv_cache, browsers, npm_prefix, npm_cache):
+    components = {}
+    for name, folder in (
+        ("uv_cache", uv_cache),
+        ("browsers", browsers),
+        ("npm_prefix", npm_prefix),
+        ("npm_cache", npm_cache),
+    ):
+        folder = Path(folder).resolve()
+        item = {"path": str(folder), "size_bytes": None}
+        if not folder.is_relative_to(Path(root).resolve()):
+            item["outside_clean_root"] = True
+        elif not folder.is_dir():
+            item["missing"] = True
+        else:
+            root_path = Path(root).resolve()
+            item["size_bytes"] = sum(
+                path.stat().st_size
+                for path in folder.rglob("*")
+                if path.is_file() and path.resolve().is_relative_to(root_path)
+            )
+        components[name] = item
+    return components
+
+
 def cold_browser_findings(output, allow_preinstalled=False):
     return (
         ["doctor-cold-browser-present"]
@@ -480,6 +505,33 @@ def main():
     server.shutdown()
     server.server_close()
 
+    def configured_path(argv, fallback):
+        executable = shutil.which(argv[0], path=env["PATH"])
+        if not executable:
+            return fallback
+        result = subprocess.run(
+            [executable, *argv[1:]],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        return (
+            Path(result.stdout.strip())
+            if result.returncode == 0 and result.stdout.strip()
+            else fallback
+        )
+
+    uv_cache = configured_path(["uv", "cache", "dir"], root / "uv-cache-missing")
+    npm_cache = configured_path(["npm", "config", "get", "cache"], root / "npm-cache-missing")
+    browser_dirs = list(root.rglob("ms-playwright"))
+    browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
+    components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
+
     browser_is_cold = browser_cold(
         cold,
         bool(
@@ -507,6 +559,7 @@ def main():
             "entries": sizes,
             "total": sum(sizes.values()),
         },
+        "component_footprints_bytes": components,
         "spans_seconds": spans,
         "steps": records,
         "failures": sorted(set(failures)),
@@ -524,6 +577,20 @@ def main():
         rows.append(
             f"| {record['name']} | {record['exit_code']} | {record['seconds']} | {output} |"
         )
+    component_lines = [
+        f"- {name}: "
+        + (
+            f"{item['size_bytes']} bytes ({item['path']})"
+            if item["size_bytes"] is not None
+            else (
+                "not measured (outside clean root): "
+                if item.get("outside_clean_root")
+                else "not measured (missing): "
+            )
+            + item["path"]
+        )
+        for name, item in components.items()
+    ]
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
         + (
@@ -532,7 +599,11 @@ def main():
             else f"preinstalled ({browser_label}), not a cold install"
         )
         + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
-        "the cold pass, not network bytes.\n\n| Step | Exit | Seconds | Output / state |\n"
+        "the cold pass, not network bytes. HOME total: "
+        + str(summary["home_sizes_bytes"]["total"])
+        + " bytes.\n\nComponent footprint:\n"
+        + "\n".join(component_lines)
+        + "\n\n| Step | Exit | Seconds | Output / state |\n"
         "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
         encoding="utf-8",
     )
