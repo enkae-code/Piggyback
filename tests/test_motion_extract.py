@@ -5,11 +5,20 @@ from collections import Counter
 from pathlib import Path
 
 from piggyback import _motion_extract as motion
+from piggyback import fingerprint
 
 FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_selector_limit_matches_published_text_and_rejects_longer_targets(self):
+        self.assertEqual(motion.SELECTOR_MAX, fingerprint.MAX_TEXT)
+        accepted = "." + "x" * 59
+        rejected = "." + "x" * 60
+        self.assertTrue(motion.valid_target(accepted))
+        self.assertFalse(motion.valid_target(rejected))
+        self.assertEqual(motion.extract(f'e.to("{rejected}",{{duration:1}})')[0][0][0], "unknown")
+
     def test_answer_keys(self):
         found, expected = Counter(), Counter()
         for style in ("plain", "minified"):
@@ -240,6 +249,24 @@ class MotionExtractTests(unittest.TestCase):
             "x.fromTo('.box', a, b)": ([], 1),
             "TweenMax.to('.box', 1, {x: 100, duration: 2})": ([], 1),
             "TweenLite.fromTo('.box', 1, {delay: 9}, {delay: 0.2})": ([], 1),
+            "TweenMax.fromTo('.box', 1, {duration: 9}, toVars)": ([], 1),
+            "TweenMax.fromTo('.box', d, {duration: 9}, toVars)": ([], 1),
+            "gsap.to('.box', {x: 1, scrollTrigger: st})": ([], 1),
+            "gsap.timeline({defaults: d})": ([], 1),
+            "chart.timeline({defaults: d})": ([], 0),
+            "gsap.fromTo('.box', {x: 0}, {duration: 2}, '<')": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
+            "tl.to('.box', {duration: 1}, '<')": (
+                [[".box", "duration", 1.0, "s"]],
+                0,
+            ),
+            "gsap.to('.box', {x: 1, scrollTrigger: '.trigger'})": ([], 0),
+            "gsap.to('.box', {x: 1, scrollTrigger: {scrub: 1}})": (
+                [[".box", "scrub", 1.0, "s"]],
+                0,
+            ),
             "Array.from(items, mapper)": ([], 0),
             "Buffer.from(text, 'utf8')": ([], 0),
             "Array.from(items, mapFn, {})": ([], 0),

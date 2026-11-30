@@ -74,13 +74,15 @@ class MotionTableTests(unittest.TestCase):
             )
             for i in range(2)
         ]
-        text = motion.build(data(steps, coverage="COVERAGE"))
+        text = motion.build(data(steps, coverage="COVERAGE_a_b"))
         blocks = re.compile(r"^(`{3,})page-data\n(.*?)^\1$", re.MULTILINE | re.DOTALL)
         inside = "\n".join(body for _, body in blocks.findall(text))
         outside = blocks.sub("", text)
         for marker in ("COVERAGE", "TAG", "EASE"):
             self.assertIn(marker, inside)
             self.assertNotIn(marker, outside)
+        self.assertIn("Coverage: COVERAGE_a_b.", inside)
+        self.assertNotIn("Coverage: COVERAGE_a_b.", outside)
         self.assertNotIn("TOO-LONG", text)
         self.assertNotIn("\u202e", text)
 
@@ -149,11 +151,6 @@ class MotionTableTests(unittest.TestCase):
         block = re.search(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
         self.assertIsNotNone(block)
         self.assertIn("a_b #c*d\\|e (observed/runtime)", block[2])
-
-    def test_coverage_page_text_is_unescaped_inside_its_page_data_block(self):
-        text = motion.build(data([step(0, 0)], coverage="a_b"))
-        self.assertIn("Coverage: a_b.", text)
-        self.assertNotIn("Coverage: a\\_b.", text)
 
     def test_a_table_cell_never_gains_a_pipe_or_newline_from_page_text(self):
         steps = [step(0, 0, elements=[element(tag="x|y\nz", transform=[1, 0, 0, 1, 0, 0])])]
