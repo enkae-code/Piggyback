@@ -437,6 +437,12 @@ def _check_summary(folder):
     """The latest attempt's number and counts from CHECK.md's validated footer record."""
     if not os.path.lexists(folder / "CHECK.md"):
         return None
+    try:
+        raw = read_plain(folder / "CHECK.md", CHECK_MAX)
+    except (OSError, ValueError):
+        return UNSUMMARISED
+    if raw == CHECK_NOT_RUN.encode("utf-8"):
+        return None
     state = _state(folder)
     if not isinstance(state, dict):
         return UNSUMMARISED
