@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .fingerprint import page_text
-from .measure import _host, kill_tree, publish_json
+from .measure import _host, kill_tree, publish_json, read_plain
 
 PINS = {
     "impeccable": {
@@ -54,13 +54,22 @@ PINS = {
 }
 
 
+class _Unverified(Exception):
+    """A fixed identity refusal reason, distinct from filesystem and parse failures."""
+
+
 def _read_package(directory):
     package = directory / "package.json"
     try:
-        if package.stat().st_size > 1024 * 1024:
+        raw = read_plain(package, 1024 * 1024)
+        if raw is None:
+            if os.path.lexists(package):
+                raise _Unverified("installation identity could not be read")
             return None
-        data = json.loads(package.read_text(encoding="utf-8"))
+        data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, dict) else None
+    except RecursionError:
+        raise _Unverified("installation identity could not be read") from None
     except (OSError, UnicodeError, ValueError):
         return None
 
@@ -81,10 +90,6 @@ def _file_hash(path):
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-class _Unverified(Exception):
-    """A fixed identity refusal reason, distinct from filesystem and parse failures."""
 
 
 def _impeccable_identity(path, pin, key, arch):
@@ -129,14 +134,14 @@ def _craft_identity(path, pin, key, arch):
 
 
 def tool_identity(name, executable):
-    """Return (identity, reason); never invoke the executable to discover its identity."""
+    """Return (identity, reason, launch); never invoke the executable to discover its identity."""
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
     machine = platform.machine().lower()
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
     if sys.platform == "win32":
-        return None, "add-on tools aren't verified on Windows yet"
+        return None, "add-on tools aren't verified on Windows yet", None
     if key is None or arch is None:
-        return None, "platform isn't verified"
+        return None, "platform isn't verified", None
     path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
         expected, file_to_hash = {
@@ -144,16 +149,18 @@ def tool_identity(name, executable):
             "rea": lambda: _rea_identity(path, pin),
             "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
         }[name]()
+        if name == "rea" and path != file_to_hash.resolve():
+            return None, "launcher is not the pinned entry point", None
         actual = _file_hash(file_to_hash)
         if expected is None:
-            return None, "platform isn't verified"
+            return None, "platform isn't verified", None
         if actual != expected:
-            return None, "SHA-256 does not match the pin"
-        return {"version": pin["version"], "sha256": actual}, None
+            return None, "SHA-256 does not match the pin", None
+        return {"version": pin["version"], "sha256": actual}, None, str(file_to_hash.resolve())
     except _Unverified as exc:
-        return None, str(exc)
+        return None, str(exc), None
     except (OSError, ValueError, json.JSONDecodeError):
-        return None, "installation identity could not be read"
+        return None, "installation identity could not be read", None
 
 
 ENV_KEYS = ("PATH", "HOME")
@@ -756,8 +763,8 @@ def _craft_compare(binary, project, host, stops):
             found = mcp.tool(
                 "web_pixels_compare",
                 {
-                    "before": {"path": str(arrival)},
-                    "after": {"path": str(late)},
+                    "before": {"path": os.path.abspath(arrival)},
+                    "after": {"path": os.path.abspath(late)},
                     "tolerance": TOLERANCE,
                 },
             )

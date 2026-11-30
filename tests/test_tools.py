@@ -84,6 +84,64 @@ class McpSessionTests(unittest.TestCase):
         self.assertEqual([name for _, name, _ in rows], ORDER)
         self.assertTrue((self.folder / "craft" / "HANDOFF.md").exists())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX only: fake #! script")
+    def test_relative_frame_paths_are_opened_from_crafts_working_directory(self):
+        kit = self.root / "kit"
+        scroll = kit / "scroll"
+        scroll.mkdir(parents=True)
+        for step in range(2):
+            (scroll / f"frame-{step}-arrival.png").write_bytes(b"arrival")
+            (scroll / f"frame-{step}.png").write_bytes(b"late")
+        opened = self.root / "opened.jsonl"
+        script = self.root / "craft-anything-cli"
+        script.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            f"opened = {str(opened)!r}\n"
+            "for line in sys.stdin:\n"
+            " m = json.loads(line)\n"
+            " if m.get('method') == 'initialize':\n"
+            "  r = {'protocolVersion':'2025-06-18','capabilities':{'tools':{}},\n"
+            "       'serverInfo':{'name':'fake','version':'0'}}\n"
+            " elif m.get('method') == 'tools/call':\n"
+            "  a = m['params']['arguments']\n"
+            "  if m['params']['name'] == 'web_pixels_compare':\n"
+            "   paths = [a['before']['path'], a['after']['path']]\n"
+            "   sizes = [os.path.getsize(p) for p in paths]\n"
+            "   with open(opened, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'paths':paths,'sizes':sizes})+'\\n')\n"
+            "   d = {'id':'ev_'+'a'*64,'result':{'comparable':True,\n"
+            "        'difference_fraction':0,'changed_bounding_box':None}}\n"
+            "  else: d = {}\n"
+            "  r = {'content':[{'type':'text','text':json.dumps(d)}],'structuredContent':d}\n"
+            " else: continue\n"
+            " if 'id' in m:\n"
+            "  print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r}), flush=True)\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        previous = Path.cwd()
+        try:
+            os.chdir(self.root)
+            stops = [
+                (
+                    step,
+                    100 * step,
+                    Path(f"kit/scroll/frame-{step}-arrival.png"),
+                    Path(f"kit/scroll/frame-{step}.png"),
+                )
+                for step in range(2)
+            ]
+            self.assertEqual(
+                tools.craft_steps(str(script), Path("kit/craft"), "example.com", stops), []
+            )
+        finally:
+            os.chdir(previous)
+        rows = [json.loads(line) for line in opened.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["sizes"] for row in rows], [[7, 4], [7, 4]])
+        self.assertTrue(all(Path(path).is_absolute() for row in rows for path in row["paths"]))
+
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,8 +40,9 @@ class ToolIdentityTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_verified_engine_reports_the_pinned_identity(self):
-        identity, reason = tools.tool_identity("impeccable", str(self.executable))
+        identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
         self.assertIsNone(reason)
+        self.assertEqual(launch, str(self.engine.resolve()))
         self.assertEqual(
             identity,
             {"version": "4.11.1", "sha256": hashlib.sha256(self.engine.read_bytes()).hexdigest()},
@@ -53,7 +55,7 @@ class ToolIdentityTests(unittest.TestCase):
         )
         self.assertEqual(
             tools.tool_identity("impeccable", str(self.executable)),
-            (None, "package version does not match the pin"),
+            (None, "package version does not match the pin", None),
         )
         rea = self.root / "node_modules/rea-agents"
         rea.mkdir(parents=True)
@@ -62,7 +64,7 @@ class ToolIdentityTests(unittest.TestCase):
         )
         self.assertEqual(
             tools.tool_identity("rea", str(rea / "bin/rea")),
-            (None, "package version does not match the pin"),
+            (None, "package version does not match the pin", None),
         )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
@@ -74,7 +76,7 @@ class ToolIdentityTests(unittest.TestCase):
         )
         self.assertEqual(
             tools.tool_identity("rea", str(rea / "bin/rea")),
-            (None, "pinned entry point is missing"),
+            (None, "pinned entry point is missing", None),
         )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
@@ -82,7 +84,7 @@ class ToolIdentityTests(unittest.TestCase):
         self.engine.write_bytes(b"not the pin")
         self.assertEqual(
             tools.tool_identity("impeccable", str(self.executable)),
-            (None, "SHA-256 does not match the pin"),
+            (None, "SHA-256 does not match the pin", None),
         )
         rea = self.root / "node_modules/rea-agents"
         (rea / "scripts").mkdir(parents=True)
@@ -91,14 +93,14 @@ class ToolIdentityTests(unittest.TestCase):
         )
         (rea / "scripts/rea.mjs").write_text("not the pin", encoding="utf-8")
         self.assertEqual(
-            tools.tool_identity("rea", str(rea / "bin/rea")),
-            (None, "SHA-256 does not match the pin"),
+            tools.tool_identity("rea", str(rea / "scripts/rea.mjs")),
+            (None, "SHA-256 does not match the pin", None),
         )
         craft = self.root / "craft"
         craft.write_text("not the pin", encoding="utf-8")
         self.assertEqual(
             tools.tool_identity("craft-anything-cli", str(craft)),
-            (None, "SHA-256 does not match the pin"),
+            (None, "SHA-256 does not match the pin", None),
         )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
@@ -106,7 +108,7 @@ class ToolIdentityTests(unittest.TestCase):
         with mock.patch.object(tools, "_read_package", side_effect=OSError("unreadable")):
             self.assertEqual(
                 tools.tool_identity("impeccable", str(self.executable)),
-                (None, "installation identity could not be read"),
+                (None, "installation identity could not be read", None),
             )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
@@ -114,7 +116,7 @@ class ToolIdentityTests(unittest.TestCase):
         with mock.patch.object(tools, "_file_hash", side_effect=OSError("unreadable")):
             self.assertEqual(
                 tools.tool_identity("impeccable", str(self.executable)),
-                (None, "installation identity could not be read"),
+                (None, "installation identity could not be read", None),
             )
 
     def test_oversized_package_json_is_unverified(self):
@@ -122,19 +124,86 @@ class ToolIdentityTests(unittest.TestCase):
             '{"name":"impeccable","version":"4.11.1"}' + " " * (1024 * 1024),
             encoding="utf-8",
         )
-        self.assertIsNone(tools.tool_identity("impeccable", str(self.executable))[0])
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
+        self.assertIsNone(identity)
+        self.assertEqual(reason, "package version does not match the pin")
+        self.assertIsNone(launch)
 
     def test_non_json_package_file_is_unverified_without_raising(self):
         (self.package / "package.json").write_text("not json", encoding="utf-8")
-        identity, reason = tools.tool_identity("impeccable", str(self.executable))
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
         self.assertIsNone(identity)
-        self.assertIsNotNone(reason)
+        self.assertEqual(reason, "package version does not match the pin")
+        self.assertIsNone(launch)
+
+    def test_deeply_nested_package_json_is_unreadable_metadata(self):
+        (self.package / "package.json").write_text("[" * 100_000 + "0" + "]" * 100_000)
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            self.assertEqual(
+                tools.tool_identity("impeccable", str(self.executable)),
+                (None, "installation identity could not be read", None),
+            )
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_fifo_package_json_is_refused_without_blocking(self):
+        package = self.package / "package.json"
+        package.unlink()
+        os.mkfifo(package)
+        code = (
+            "from unittest.mock import patch; from piggyback import tools; import sys; "
+            "e=sys.argv[1]; "
+            "c=patch.object(tools.sys,'platform','linux'); c.start(); "
+            "a=patch.object(tools.platform,'machine',return_value='x86_64'); a.start(); "
+            "print(tools.tool_identity('impeccable',e)[1])"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(self.executable)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "installation identity could not be read")
+
+    def test_rea_refuses_a_different_launcher_inside_the_pinned_package(self):
+        rea = self.root / "node_modules/rea-agents"
+        entry = rea / "scripts/rea.mjs"
+        entry.parent.mkdir(parents=True)
+        (rea / "package.json").write_text(
+            '{"name":"rea-agents","version":"6.10.1"}', encoding="utf-8"
+        )
+        entry.write_text("pinned entry", encoding="utf-8")
+        evil = rea / "evil.sh"
+        evil.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        pins = dict(tools.PINS)
+        pins["rea"] = {**pins["rea"], "sha256": hashlib.sha256(entry.read_bytes()).hexdigest()}
+        with (
+            mock.patch.object(tools, "PINS", pins),
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            self.assertEqual(
+                tools.tool_identity("rea", str(evil)),
+                (None, "launcher is not the pinned entry point", None),
+            )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_missing_engine_is_unverified_and_shim_never_runs(self):
         self.engine.unlink()
         with mock.patch.dict(os.environ, {"MARKER": str(self.marker)}):
-            identity, reason = tools.tool_identity("impeccable", str(self.executable))
+            identity, reason, _ = tools.tool_identity("impeccable", str(self.executable))
             self.assertIsNone(identity)
             self.assertEqual(reason, "pinned engine package is missing")
         self.assertFalse(self.marker.exists())
@@ -142,15 +211,16 @@ class ToolIdentityTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unknown_platform_is_unverified(self):
         with mock.patch.object(tools.platform, "machine", return_value="mips"):
-            identity, reason = tools.tool_identity("impeccable", str(self.executable))
-        self.assertIsNone(identity)
-        self.assertEqual(reason, "platform isn't verified")
+            identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
+            self.assertIsNone(identity)
+            self.assertEqual(reason, "platform isn't verified")
+            self.assertIsNone(launch)
 
     def test_windows_reports_exact_reason(self):
         with mock.patch.object(tools.sys, "platform", "win32"):
             self.assertEqual(
                 tools.tool_identity("impeccable", str(self.executable)),
-                (None, "add-on tools aren't verified on Windows yet"),
+                (None, "add-on tools aren't verified on Windows yet", None),
             )
 
     def test_impeccable_stage_skips_wrong_version_without_running_the_shim(self):

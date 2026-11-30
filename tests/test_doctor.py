@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from piggyback import kit
 from piggyback.cli import doctor
+from tests.test_kit import URL, fake_write_measure
 
 
 class DoctorTests(unittest.TestCase):
@@ -99,8 +101,8 @@ class DoctorTests(unittest.TestCase):
                 patch(
                     "piggyback.cli.tools.tool_identity",
                     side_effect=[
-                        ({"version": "4.11.1", "sha256": "a" * 64}, None),
-                        (None, "wrong hash"),
+                        ({"version": "4.11.1", "sha256": "a" * 64}, None, "/verified/engine"),
+                        (None, "wrong hash", None),
                     ],
                 ),
             ):
@@ -115,7 +117,35 @@ class DoctorTests(unittest.TestCase):
             "craft-anything-cli: missing (optional stage); install with: release v0.6.1:",
             output,
         )
-        print(output)
+
+    def test_deeply_nested_package_metadata_keeps_doctor_and_kit_creation_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "node_modules/impeccable"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text("[" * 100_000 + "0" + "]" * 100_000)
+            executable = package / "bin/impeccable"
+            executable.parent.mkdir()
+            executable.write_text("not executed", encoding="utf-8")
+            executable.chmod(0o755)
+            env = {"PIGGYBACK_IMPECCABLE": str(executable)}
+            code, output = self.run_doctor(root, env=env)
+            self.assertEqual(code, 0)
+            self.assertIn("impeccable: found at", output)
+            self.assertIn("installation identity could not be read", output)
+            for tool in ("impeccable", "rea", "craft-anything-cli"):
+                self.assertIn(f"{tool}:", output)
+
+            out = root / "kit"
+            with (
+                patch.dict(os.environ, env),
+                patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+            ):
+                result = kit.make(URL, out, "a page")
+            self.assertTrue(result.is_file())
+            stages = __import__("json").loads(result.read_text(encoding="utf-8"))["stages"]
+            self.assertEqual(stages["impeccable"]["state"], "skipped")
+            self.assertIn("installation identity could not be read", stages["impeccable"]["reason"])
 
     def test_missing_playwright_reports_pinned_install_command(self):
         with tempfile.TemporaryDirectory() as tmp:

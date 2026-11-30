@@ -17,7 +17,7 @@ from . import format as ref_format
 from . import gap as gap_mod
 from . import kit as kit_mod
 from .browser import BrowserUnavailable, launch
-from .measure import MeasureError, write_measure
+from .measure import MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH, MeasureError, write_measure
 
 INSTALL_SPEC = f"piggyback-design[measure]=={__version__}"
 
@@ -71,7 +71,12 @@ def viewport_arg(value):
     match = re.fullmatch(r"(\d{3,5})x(\d{3,5})", value)
     if not match:
         raise argparse.ArgumentTypeError("viewport must look like 1440x900")
-    return int(match[1]), int(match[2])
+    width, height = map(int, match.groups())
+    if not MIN_WIDTH <= width <= MAX_WIDTH or not MIN_HEIGHT <= height <= MAX_HEIGHT:
+        raise argparse.ArgumentTypeError(
+            f"viewport width must be {MIN_WIDTH}..{MAX_WIDTH} and height {MIN_HEIGHT}..{MAX_HEIGHT}"
+        )
+    return width, height
 
 
 def run_measure(url, out, viewport, allow_loopback):
@@ -235,7 +240,7 @@ def _unwind_on_stop():
 def _doctor_tool(name, env):
     found = tools.find(env, name)
     if found:
-        identity, reason = tools.tool_identity(name, found)
+        identity, reason, _ = tools.tool_identity(name, found)
         if identity:
             print(f"{name}: found at {found}, verified ({identity['version']})")
             return

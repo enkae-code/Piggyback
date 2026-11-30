@@ -147,7 +147,7 @@ def _craft_stage(folder, host, samples):
     binary = tools.find("PIGGYBACK_CRAFT", "craft-anything-cli")
     if binary is None:
         return {"state": "missing"}
-    identity, reason = tools.tool_identity("craft-anything-cli", binary)
+    identity, reason, launch = tools.tool_identity("craft-anything-cli", binary)
     if identity is None:
         return {"tool": "craft-anything-cli", "state": "skipped", "reason": f"unverified: {reason}"}
     stops = [
@@ -161,8 +161,8 @@ def _craft_stage(folder, host, samples):
     ]
     stage = folder / "craft"
     try:
-        version = tools.craft_version(binary)
-        changed = tools.craft_steps(binary, stage, host, stops)
+        version = tools.craft_version(launch)
+        changed = tools.craft_steps(launch, stage, host, stops)
     except tools.ToolError as exc:
         tools.remove_tree(stage)
         return {
@@ -188,7 +188,7 @@ def _rea_stage(folder, rea):
 def _impeccable_stage():
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is not None:
-        identity, reason = tools.tool_identity("impeccable", binary)
+        identity, reason, _ = tools.tool_identity("impeccable", binary)
         if identity is not None:
             return {"state": "done", "version": identity["version"], "identity": identity}
         return {"tool": "impeccable", "state": "skipped", "reason": f"unverified: {reason}"}
@@ -196,15 +196,15 @@ def _impeccable_stage():
 
 
 def _rea_reference(url, folder, allow_loopback, rea_binary):
-    rea_identity, rea_reason = (
-        tools.tool_identity("rea", rea_binary) if rea_binary else (None, None)
+    rea_identity, rea_reason, rea_launch = (
+        tools.tool_identity("rea", rea_binary) if rea_binary else (None, None, None)
     )
     write_measure(
         url,
         folder,
         allow_loopback=allow_loopback,
         scroll=True,
-        rea_binary=rea_binary if rea_identity else None,
+        rea_binary=rea_launch if rea_identity else None,
     )
     fp = fingerprints.load(folder / "fingerprint.json")
     if rea_binary and not rea_identity:
@@ -687,12 +687,12 @@ def _detect(stage, workspace, skipped, reference):
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is None:
         return {"impeccable": "not run: impeccable not found", "warnings": [], "warning_total": 0}
-    identity, reason = tools.tool_identity("impeccable", binary)
+    identity, reason, launch = tools.tool_identity("impeccable", binary)
     if identity is None:
         return {"impeccable": f"skipped: unverified: {reason}", "warnings": [], "warning_total": 0}
     try:
         raw = tools.run(
-            [binary, "detect", "--json", str(stage)],
+            [launch, "detect", "--json", str(stage)],
             timeout=DETECT_S,
             cap=tools.IMPECCABLE_OUT_MAX,
             ok=(0, 2),  # 2: primary findings; 1: a target could not be scanned

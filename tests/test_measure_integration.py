@@ -117,6 +117,34 @@ class MeasureIntegration(unittest.TestCase):
         self.assertEqual(reduced["groups"][0]["kind"], "animation")
         self.assertEqual(reduced["groups"][0]["name"], "spin")
 
+    def test_reduced_motion_names_each_element_running_the_same_animation(self):
+        html = b"""<!doctype html><style>@keyframes spin { to { transform: rotate(360deg) } }
+        .spin { animation: spin 2s linear infinite }</style>
+        <div id='first' class='spin'></div><div id='second' class='spin'></div>"""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(html)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        result = measure(f"http://127.0.0.1:{server.server_address[1]}/", allow_loopback=True)[
+            "reduced_motion"
+        ]
+        self.assertEqual(result["still_running"], 2)
+        self.assertEqual(
+            {group["target"] for group in result["groups"]}, {"div#first.spin", "div#second.spin"}
+        )
+
     def test_motion_types_counts_distinct_signatures_beyond_the_cap(self):
         result = measure(f"{self.base}/motion-25-types.html", allow_loopback=True)
         self.assertEqual(result["motion_types"], 25)

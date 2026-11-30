@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from piggyback import kit
+from piggyback import kit, tools
 from piggyback.cli import main
 from piggyback.measure import MeasureError
-from tests.test_tool_fakes import impeccable_engine, verify_fake
+from tests.test_tool_fakes import impeccable_engine, impeccable_engine_key, verify_fake
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 URL = "https://93.184.216.34/"
@@ -104,17 +104,34 @@ class KitCheckTests(unittest.TestCase):
             json.dumps({"name": "impeccable", "version": "4.11.1"}), encoding="utf-8"
         )
         engine = impeccable_engine(self.fake.parent)
+        self.engine = engine
         engine.parent.mkdir(parents=True)
-        engine.write_bytes(b"verified test engine")
+        engine.write_text(
+            f"#!{sys.executable}\nfrom pathlib import Path\n"
+            f"Path({str(self.root / 'engine-marker')!r}).touch()\n{FAKE_DETECT}",
+            encoding="utf-8",
+        )
+        engine.chmod(0o755)
         identity_patch = verify_fake("impeccable", self.fake, engine=engine)
         identity_patch.start()
         self.addCleanup(identity_patch.stop)
-        self.fake.write_text(f"#!{sys.executable}\n{FAKE_DETECT}", encoding="utf-8")
+        self.fake.write_text(
+            f"#!{sys.executable}\\nfrom pathlib import Path\\n"
+            f"Path({str(self.root / 'shim-marker')!r}).touch()\\n",
+            encoding="utf-8",
+        )
         self.fake.chmod(0o755)
-        (self.fake.parent / "count").write_text("1", encoding="utf-8")
+        (engine.parent / "count").write_text("1", encoding="utf-8")
         env = mock.patch.dict(os.environ, {"PIGGYBACK_IMPECCABLE": str(self.fake)})
         env.start()
         self.addCleanup(env.stop)
+
+    def write_engine(self, script, **kwargs):
+        self.engine.write_text(script, **kwargs)
+        key = impeccable_engine_key()
+        tools.PINS["impeccable"]["hashes"][key] = hashlib.sha256(
+            self.engine.read_bytes()
+        ).hexdigest()
 
     def check(self, build=BUILD, workspace=None):
         with mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure):
@@ -134,6 +151,11 @@ class KitCheckTests(unittest.TestCase):
         saved = json.loads((self.kit / "kit.json").read_text(encoding="utf-8"))
         self.assertNotIn("viewport", saved)
         self.assertEqual(saved["browser"]["viewport"], {"width": 1440, "height": 900})
+
+    def test_check_runs_the_verified_engine_not_the_shim(self):
+        self.check()
+        self.assertTrue((self.root / "engine-marker").exists())
+        self.assertFalse((self.root / "shim-marker").exists())
 
     def test_check_writes_check_md_with_an_attempt_and_the_detect_findings(self):
         path = self.check()
@@ -503,13 +525,13 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("Impeccable: skipped: workspace too large", text)
 
     def test_detect_lists_at_most_detect_max_findings(self):
-        (self.fake.parent / "count").write_text("5", encoding="utf-8")
+        (self.engine.parent / "count").write_text("5", encoding="utf-8")
         with mock.patch.object(kit, "DETECT_MAX", 2):
             text, _ = self.make_build(load("build.json"), workspace=self.workspace)
         self.assertEqual(text.count("```page-data\nSide-tab accent border"), 2)
 
     def test_detect_section_reports_listed_and_total_findings(self):
-        (self.fake.parent / "count").write_text("88", encoding="utf-8")
+        (self.engine.parent / "count").write_text("88", encoding="utf-8")
         with mock.patch.object(kit, "DETECT_MAX", 64):
             text, _ = self.make_build(load("build.json"), workspace=self.workspace)
         self.assertIn(
@@ -525,7 +547,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("## Impeccable detect\n\nImpeccable: not run: no --workspace", text)
 
     def test_attempt_stores_the_total_and_accepts_legacy_count(self):
-        (self.fake.parent / "count").write_text("88", encoding="utf-8")
+        (self.engine.parent / "count").write_text("88", encoding="utf-8")
         self.check()
         state = json.loads(
             (self.kit / "CHECK.md").read_text().split("<!-- piggyback-check ")[1].split(" -->")[0]
@@ -546,7 +568,7 @@ class KitCheckTests(unittest.TestCase):
             for name in ("fingerprint.json", "DESIGN.md")
         }
         (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: mona sans #FFF', "
             "'severity':'warning', 'file':'index.html', "
@@ -632,7 +654,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(output.count("Borrow conflict:"), 1)
 
     def test_large_warning_total_is_stored_within_history_bound(self):
-        (self.fake.parent / "count").write_text("6", encoding="utf-8")
+        (self.engine.parent / "count").write_text("6", encoding="utf-8")
         with mock.patch.object(kit, "WARNINGS_TOTAL_MAX", 5):
             self.check()
             text = self.check().read_text(encoding="utf-8")
@@ -648,7 +670,7 @@ class KitCheckTests(unittest.TestCase):
             for name in ("fingerprint.json", "DESIGN.md")
         }
         (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: canary typeface', "
             "'severity':'warning', 'file':'index.html', 'snippet':''}]))\n"
@@ -685,7 +707,7 @@ class KitCheckTests(unittest.TestCase):
             for name in ("fingerprint.json", "DESIGN.md")
         }
         (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'Overused font: Mona Sans', 'severity':'warning', "
             "'file':'index.html', 'snippet':''}]))\n"
@@ -783,7 +805,7 @@ class KitCheckTests(unittest.TestCase):
 
     def test_a_workspace_with_its_own_design_md_uses_the_kit_copy(self):
         (self.workspace / "DESIGN.md").write_text("workspace design", encoding="utf-8")
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
             "design = open(os.path.join(sys.argv[-1], 'DESIGN.md')).read()\n"
@@ -863,7 +885,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertLessEqual(len(seen), 11)
 
     def test_a_finding_that_names_the_staging_folder_shows_no_stage_path(self):
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\n"
             "import json, sys\n"
             "item = {'name': 'n', 'severity': 'warning', 'file': '',\n"
@@ -931,7 +953,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("## Attempt 1", text)
 
     def test_a_finding_outside_the_stage_shows_only_its_last_name(self):
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\n"
             "import json\n"
             "item = {'name': 'n', 'severity': 'warning', 'snippet': ''}\n"
@@ -944,7 +966,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("/elsewhere", text)
 
     def test_relative_impeccable_file_names_render_as_stage_relative_paths(self):
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\n"
             "import json, sys\n"
             "item = {'name': 'n', 'severity': 'warning', 'snippet': ''}\n"

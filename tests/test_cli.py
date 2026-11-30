@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import io
 import tempfile
@@ -6,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from piggyback import format as ref_format
-from piggyback.cli import check_refs, run_measure
+from piggyback.cli import check_refs, run_measure, viewport_arg
 from piggyback.measure import MeasureError
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
@@ -23,6 +24,19 @@ class StderrErrorTests(unittest.TestCase):
         self.assertEqual(
             stderr.getvalue(), "measure failed: net::ERR_HTTP_RESPONSE_CODE_FAILURE second line\n"
         )
+
+
+class ViewportArgTests(unittest.TestCase):
+    def test_rejects_dimensions_outside_measurement_bounds(self):
+        for value in ("319x900", "3841x900", "1440x319"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(argparse.ArgumentTypeError, "320.*3840.*320.*4320"),
+            ):
+                viewport_arg(value)
+
+    def test_accepts_minimum_dimensions(self):
+        self.assertEqual(viewport_arg("320x320"), (320, 320))
 
 
 class CheckRefsTests(unittest.TestCase):
