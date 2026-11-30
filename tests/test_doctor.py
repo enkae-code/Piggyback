@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -90,6 +91,41 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(f"{name}: found at ", output)
             self.assertIn(str(bindir / name), output)
             self.assertIn("unverified:", output)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_doctor_finishes_when_craft_on_path_is_a_fifo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp) / "craft-anything-cli")
+            code = """
+import contextlib, io, os, sys, types
+from unittest.mock import patch
+from piggyback.cli import doctor
+p = types.ModuleType("playwright")
+s = types.ModuleType("playwright.sync_api")
+p.sync_api = s
+class Context:
+    def __enter__(self): return object()
+    def __exit__(self, *_): return False
+s.sync_playwright = Context
+out = io.StringIO()
+launcher = types.SimpleNamespace(
+    close=lambda: None,
+    browser_type=types.SimpleNamespace(name="chromium"),
+    version="test",
+)
+with patch.dict(os.environ, {"PATH":sys.argv[1]}), \\
+     patch.dict(sys.modules, {"playwright":p,"playwright.sync_api":s}), \\
+     patch("piggyback.cli.launch", return_value=(launcher, "fake")), \\
+     contextlib.redirect_stdout(out):
+    code = doctor()
+print(code)
+print(out.getvalue())
+"""
+            result = subprocess.run(
+                [sys.executable, "-c", code, tmp], capture_output=True, text=True, timeout=5
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("craft-anything-cli: missing (optional stage)", result.stdout)
 
     def test_doctor_reports_verified_unverified_and_missing_states(self):
         with tempfile.TemporaryDirectory() as tmp:

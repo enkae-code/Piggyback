@@ -718,6 +718,15 @@ class SafeReadTests(unittest.TestCase):
         self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
 
+class FindToolTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_fifo_on_path_is_not_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp) / "craft-anything-cli")
+            with mock.patch.dict(os.environ, {"PATH": tmp}, clear=False):
+                self.assertIsNone(tools.find("PIGGYBACK_CRAFT", "craft-anything-cli"))
+
+
 @unittest.skipUnless(os.name == "posix", "POSIX only: file modes and umask")
 class PublishModeTests(unittest.TestCase):
     def test_the_temp_file_has_its_final_mode_before_any_byte_is_written(self):

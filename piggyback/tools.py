@@ -13,6 +13,7 @@ import platform
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -82,12 +83,21 @@ def _find_package(path, name):
     return None
 
 
+HASH_MAX_BYTES = 512 * 1024 * 1024
+
+
 def _file_hash(path):
-    if os.path.getsize(path) > 512 * 1024 * 1024:
-        raise ValueError("file exceeds identity hash limit")
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("identity artifact is not a regular file")
+        size = 0
+        while chunk := handle.read(min(1024 * 1024, HASH_MAX_BYTES - size + 1)):
+            size += len(chunk)
+            if size > HASH_MAX_BYTES:
+                raise ValueError("file exceeds identity hash limit")
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -149,14 +159,15 @@ def tool_identity(name, executable):
             "rea": lambda: _rea_identity(path, pin),
             "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
         }[name]()
-        if name == "rea" and path != file_to_hash.resolve():
+        file_to_hash = file_to_hash.resolve()
+        if name == "rea" and path != file_to_hash:
             return None, "launcher is not the pinned entry point", None
         actual = _file_hash(file_to_hash)
         if expected is None:
             return None, "platform isn't verified", None
         if actual != expected:
             return None, "SHA-256 does not match the pin", None
-        return {"version": pin["version"], "sha256": actual}, None, str(file_to_hash.resolve())
+        return {"version": pin["version"], "sha256": actual}, None, str(file_to_hash)
     except _Unverified as exc:
         return None, str(exc), None
     except (OSError, ValueError, json.JSONDecodeError):
@@ -210,7 +221,7 @@ def find(env_name, name):
         usable = os.path.isabs(configured) and os.path.isfile(configured)
         return configured if usable and os.access(configured, os.X_OK) else None
     found = shutil.which(name)
-    return os.path.abspath(found) if found else None
+    return os.path.abspath(found) if found and os.path.isfile(found) else None
 
 
 def _spawn(argv, *, stdin, stdout, cwd=None):
