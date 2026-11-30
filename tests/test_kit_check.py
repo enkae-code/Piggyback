@@ -687,6 +687,20 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("```page-data\nMona Sans\n```", text)
         self.assertIn("```page-data\n#ffffff\n```", text)
 
+    def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
+        finding = {"name": "Primary font: Inter", "severity": "x"}
+        for stack, marked in (('"Acme, Inter, Display", Arial', False), ("Inter, Arial", True)):
+            with self.subTest(stack=stack):
+                reference = {
+                    "type": {
+                        "families": fp.page_fields(
+                            [{"value": stack, "share": 1}], fp.CAPTURE_FIELDS["type"]["families"]
+                        )
+                    }
+                }
+                output = kit._finding(finding, Path("."), reference)
+                self.assertEqual("Borrow conflict" in output, marked)
+
     def test_each_opaque_colour_and_primary_font_form_is_matched(self):
         reference = {
             "type": {"families": [{"value": "Mona Sans, Arial, sans-serif", "share": 1}]},

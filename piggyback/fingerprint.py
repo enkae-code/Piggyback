@@ -325,21 +325,47 @@ def _font_token(raw):
     return name if all(c.isalpha() or c.isdigit() or c in " ._-" for c in name) else None
 
 
+def _font_parts(value):
+    parts = []
+    start = 0
+    quote = None
+    for index, char in enumerate(value):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == ",":
+            parts.append(value[start:index])
+            start = index + 1
+    if quote:
+        return None
+    parts.append(value[start:])
+    return parts
+
+
 def font_names(value):
     """Family names from a computed font-family list, instruction-like names dropped."""
+    if not isinstance(value, str):
+        return []
+    parts = _font_parts(value)
+    if parts is None:
+        return []
     names = []
-    for part in value.split(",") if isinstance(value, str) else ():
+    for index, part in enumerate(parts):
         name = _font_token(part)
         if name:
             names.append(name)
             if len(names) == 8:
                 break
+        elif index == 0:
+            return []
     return names
 
 
 def primary_font(value):
     """The first family of one computed font stack; fallbacks are not read. None if it fails."""
-    names = font_names(value.partition(",")[0]) if isinstance(value, str) else []
+    names = font_names(value)
     return names[0] if names else None
 
 
