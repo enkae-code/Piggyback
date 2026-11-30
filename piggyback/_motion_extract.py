@@ -46,10 +46,12 @@ SELECTOR_MAX = 60  # equals fingerprint.MAX_TEXT, the cap publish_rea and MOTION
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _JS_DIGITS = r"[0-9](?:_?[0-9])*"
+# Signs and parentheses around a literal still give a number, and GSAP picks its overload by
+# the runtime type; `1.` is a number too.
 _JS_NUM = re.compile(
-    rf"[+-]?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
-    rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.{_JS_DIGITS}?)?|\.{_JS_DIGITS})"
-    rf"(?:[eE][+-]?{_JS_DIGITS})?)"
+    rf"[\s(+-]*(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
+    rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.(?:{_JS_DIGITS})?)?|\.{_JS_DIGITS})"
+    rf"(?:[eE][+-]?{_JS_DIGITS})?)[\s)]*"
 )
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
