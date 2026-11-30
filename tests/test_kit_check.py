@@ -336,17 +336,20 @@ class KitCheckTests(unittest.TestCase):
         )
 
     def test_reach_is_uncomparable_when_reference_capped_list_omits_build_signature(self):
-        signature = {
-            "kind": "fade_in",
-            "duration": 100,
-            "delay": 0,
-            "props": ["opacity"],
-            "easing": "linear",
-            "count": 1,
-        }
+        def row(kind, count=1):
+            return {
+                "kind": kind,
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": count,
+            }
+
+        # One frozen reference for both attempts: it lists 20 of its 21 motion types.
         reference = load("ref.json")
-        reference["motion"] = [signature]
-        reference["motion_types"] = 1
+        reference["motion"] = [row("fade_in"), *(row(f"other_{n}") for n in range(19))]
+        reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         (self.kit / "kit.json").write_text(
             json.dumps(
@@ -369,49 +372,10 @@ class KitCheckTests(unittest.TestCase):
             (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
         )
 
-        reference["motion"] = [
-            signature,
-            *[
-                {
-                    "kind": f"other_{index}",
-                    "duration": 100,
-                    "delay": 0,
-                    "props": ["opacity"],
-                    "easing": "linear",
-                    "count": 1,
-                }
-                for index in range(19)
-            ],
-        ]
-        reference["motion_types"] = 21
-        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
-        (self.kit / "kit.json").write_text(
-            json.dumps(
-                {
-                    "piggyback": __version__,
-                    "artifacts": {
-                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        # The build lists all of its motion types: only the reference's cap can hide the
+        # build's extra signature, so only that cap keeps reach from reading as fixed.
         build = json.loads(json.dumps(reference))
-        build["motion"] = [
-            signature,
-            *[
-                {
-                    "kind": f"build_other_{index}",
-                    "duration": 100,
-                    "delay": 0,
-                    "props": ["opacity"],
-                    "easing": "linear",
-                    "count": 1,
-                }
-                for index in range(19)
-            ],
-        ]
+        build["motion"].append(row("build_only"))
         build["motion_types"] = 21
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
             kit.check(self.kit, BUILD, allow_loopback=True)
@@ -420,6 +384,7 @@ class KitCheckTests(unittest.TestCase):
         attempt_two = text.split("## Attempt 2", 1)[1]
         self.assertIn("Still open: none", attempt_two)
         self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt_two)
+        self.assertNotIn("Fixed: motion_reach", attempt_two)
         self.assertIn(
             "Stop: nothing open, but some items could not be compared. Check them by hand.",
             attempt_two,
