@@ -227,7 +227,9 @@ class KitCheckTests(unittest.TestCase):
             "'file':'index.html', 'snippet':'#fff <div class=\\\"a_b\\\"> *'}]))\n"
         )
         text = self.check().read_text(encoding="utf-8")
-        self.assertIn('literal (warning) at index.html: #fff <div class="a_b"> *', text)
+        line = 'literal (warning) at index.html: #fff <div class="a_b"> *'
+        self.assertIn(f"```page-data\n{line}\n```", text)
+        self.assertEqual(text.count("#fff <div"), 1)
 
     def test_the_frozen_reference_is_never_refreshed(self):
         before = (self.kit / "fingerprint.json").read_bytes()
