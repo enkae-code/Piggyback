@@ -529,6 +529,9 @@ class _Scan:
                 t = self.target(a, b)
         self.props(g, t, _SCROLL)
 
+    def legacy_tween(self, args):
+        return not (self.object(*args[1]) and not self.object(*args[-1]))
+
     def tween(self, i, args, method):
         arity = 3 if method == "fromTo" else 2
         if len(args) not in (arity, arity + 1):
@@ -536,7 +539,7 @@ class _Scan:
         # ponytail: renamed receivers hide variable options; add resolution if misses matter.
         receiver = self.w[i - 2] if i >= 2 else ""
         clearly_gsap = method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}
-        if len(args) == arity + 1 and self.object(*args[-1]):
+        if len(args) == arity + 1 and self.legacy_tween(args):
             if clearly_gsap:
                 self.missed += 1
             return
@@ -546,12 +549,16 @@ class _Scan:
             return
         t = self.target(*args[0])
         # GSAP applies a fromTo start object as a zero-length set.
-        self.gsap(args[arity - 1][0], t)
+        self.gsap(args[arity - 1][0], t, clearly_gsap)
 
-    def gsap(self, g, t):
+    def gsap(self, g, t, clearly_gsap=False):
         self.props(g, t, _GSAP)
         for key, x, y in self.items(g):
             if not self.object(x, y):
+                if clearly_gsap and key in {"scrollTrigger", "defaults"}:
+                    value = self.w[x]
+                    if key != "scrollTrigger" or not _string(value):
+                        self.missed += 1
                 continue
             if key == "scrollTrigger":
                 self.scroll(x, t)
@@ -568,7 +575,8 @@ class _Scan:
         if name in ("to", "from", "fromTo"):
             self.tween(i, args, name)
         elif name == "timeline":
-            self.gsap(args[-1][0], "unknown")
+            receiver = self.w[i - 2] if i >= 2 else ""
+            self.gsap(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
             self.scroll(args[-1][0], "unknown")
         elif name == "animate" and len(args) == 3:
