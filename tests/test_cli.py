@@ -48,6 +48,36 @@ class StderrErrorTests(unittest.TestCase):
                 self.assertNotIn(marker, message)
 
 
+class SkillOptionTests(unittest.TestCase):
+    def test_dynamic_options_use_equals_form(self):
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        text = skill.read_text(encoding="utf-8")
+        for option in ("out", "request", "kit", "build", "workspace"):
+            with self.subTest(option=option):
+                self.assertNotIn(f"--{option} '", text)
+
+    def test_kit_parser_accepts_leading_dash_request_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp) / "kit.json"
+            kit.write_text(
+                '{"stages": {"craft": {"state": "done"}, "rea": {"state": "done"}, '
+                '"impeccable": {"state": "done"}}}',
+                encoding="utf-8",
+            )
+            with patch("piggyback.cli.kit_mod.make", return_value=kit) as make:
+                self.assertEqual(
+                    main(["kit", "https://example.com", "--out=kit", "--request=-polish"]), 0
+                )
+        self.assertEqual(make.call_args.args[2], "-polish")
+
+    def test_kit_check_parser_accepts_leading_dash_kit_value(self):
+        with patch("piggyback.cli.kit_mod.check", return_value="CHECK.md") as check:
+            self.assertEqual(
+                main(["kit", "check", "--kit=-work", "--build=https://example.com"]), 0
+            )
+        self.assertEqual(check.call_args.args[0], "-work")
+
+
 class ViewportArgTests(unittest.TestCase):
     def test_rejects_dimensions_outside_measurement_bounds(self):
         for value in ("319x900", "3841x900", "1440x319"):
