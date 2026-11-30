@@ -635,12 +635,19 @@ def _page_viewport(page):
         bounds = (
             (MIN_WIDTH, MAX_WIDTH),
             (MIN_HEIGHT, MAX_HEIGHT),
-            (MIN_WIDTH, MAX_WIDTH),
+            (0, MAX_WIDTH),
             (0.1, 10),
         )
-        if len(window) != 2 or any(
-            type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high
-            for value, (low, high) in zip(values, bounds, strict=True)
+        if (
+            len(window) != 2
+            or any(
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or not low <= value <= high
+                for value, (low, high) in zip(values, bounds, strict=True)
+            )
+            or values[2] <= 0
+            or values[2] > values[0]
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
@@ -675,8 +682,8 @@ def _capture_page(req, tmp):
             page.evaluate("() => document.fonts.ready")
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
-            fingerprint = _capture_motion(page, tmp, req.get("evidence"))
             effective_viewport = _page_viewport(page)
+            fingerprint = _capture_motion(page, tmp, req.get("evidence"))
             try:
                 _refuse_if_moved(status, req, page, tmp)  # a script may redirect while it settles
             except MeasureError as exc:

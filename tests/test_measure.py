@@ -89,7 +89,7 @@ class FakeSyncPlaywright:
         return False
 
 
-def run_capture(shot, on_shot):
+def run_capture(shot, on_shot, page=None):
     """Run the real _capture with Playwright, the proxy and the browser faked."""
     api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
     fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
@@ -99,7 +99,7 @@ def run_capture(shot, on_shot):
         "loopback": None,
         "screenshot": str(shot),
     }
-    browser = FakeBrowser(FakePage(on_shot))
+    browser = FakeBrowser(page or FakePage(on_shot))
     with (
         mock.patch.dict(sys.modules, fake_modules),
         mock.patch("piggyback.measure.EgressProxy", FakeProxy),
@@ -140,6 +140,55 @@ class MeasureRefusalTests(unittest.TestCase):
         self.assertEqual(
             measure_mod._page_viewport(page),
             {"window": [1440, 900], "layout_width": 1425, "dpr": 1.25},
+        )
+
+    def test_page_viewport_accepts_320px_window_with_scrollbar(self):
+        page = types.SimpleNamespace(
+            evaluate=lambda _: {"window": [320, 700], "layout_width": 305, "dpr": 1}
+        )
+        self.assertEqual(
+            measure_mod._page_viewport(page),
+            {"window": [320, 700], "layout_width": 305, "dpr": 1},
+        )
+
+    def test_page_viewport_rejects_zero_or_wider_than_window_layout(self):
+        for width in (0, 321):
+            with (
+                self.subTest(width=width),
+                self.assertRaisesRegex(MeasureError, "invalid viewport"),
+            ):
+                page = types.SimpleNamespace(
+                    evaluate=lambda _, width=width: {
+                        "window": [320, 700],
+                        "layout_width": width,
+                        "dpr": 1,
+                    }
+                )
+                measure_mod._page_viewport(page)
+
+    def test_capture_records_viewport_before_reduced_motion_emulation(self):
+        class ChangingViewportPage(FakePage):
+            def __init__(self, on_shot):
+                super().__init__(on_shot)
+                self.emulated = False
+
+            def evaluate(self, script):
+                if "innerWidth" in script:
+                    width = 320 if not self.emulated else 400
+                    return {"window": [width, 700], "layout_width": width - 15, "dpr": 1}
+                return super().evaluate(script)
+
+            def emulate_media(self, **kwargs):
+                self.emulated = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            page = ChangingViewportPage(lambda _page, path: Path(path).touch())
+            result = run_capture(
+                Path(tmp) / "shot.png", lambda _page, path: Path(path).touch(), page
+            )
+        self.assertEqual(
+            result["capture"]["effective_viewport"],
+            {"window": [320, 700], "layout_width": 305, "dpr": 1},
         )
 
     def test_motion_capture_orders_fingerprint_screenshot_then_reduced_motion(self):
