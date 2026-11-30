@@ -222,6 +222,15 @@ class VersionPinTests(unittest.TestCase):
             ),
             (
                 readme.replace(
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback",
+                    "npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback "
+                    "&& npx skills@1.9.0 add enkae-code/piggyback --skill piggyback",
+                    1,
+                ),
+                "second skills invocation with the pinned CLI but no tag",
+            ),
+            (
+                readme.replace(
                     '"piggyback-design[measure]==0.2.1",',
                     '"piggyback-design",',
                     1,
