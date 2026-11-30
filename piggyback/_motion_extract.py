@@ -42,6 +42,7 @@ _REGISTERED_EASE = {
 }
 _BACK_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith("back")}
 _ELASTIC_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith("elastic")}
+SELECTOR_MAX = 60  # equals fingerprint.MAX_TEXT, the cap publish_rea and MOTION.md apply
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
@@ -77,7 +78,7 @@ def _finite(x):
 
 
 def valid_target(target):
-    return type(target) is str and bool(_SELECTOR.fullmatch(target))
+    return type(target) is str and len(target) <= SELECTOR_MAX and bool(_SELECTOR.fullmatch(target))
 
 
 def _ease_config_parts(name, args):

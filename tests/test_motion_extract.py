@@ -5,11 +5,20 @@ from collections import Counter
 from pathlib import Path
 
 from piggyback import _motion_extract as motion
+from piggyback import fingerprint
 
 FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_selector_limit_matches_published_text_and_rejects_longer_targets(self):
+        self.assertEqual(motion.SELECTOR_MAX, fingerprint.MAX_TEXT)
+        accepted = "." + "x" * 59
+        rejected = "." + "x" * 60
+        self.assertTrue(motion.valid_target(accepted))
+        self.assertFalse(motion.valid_target(rejected))
+        self.assertEqual(motion.extract(f'e.to("{rejected}",{{duration:1}})')[0][0][0], "unknown")
+
     def test_answer_keys(self):
         found, expected = Counter(), Counter()
         for style in ("plain", "minified"):

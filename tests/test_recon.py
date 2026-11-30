@@ -9,13 +9,38 @@ from pathlib import Path
 from unittest.mock import patch
 
 from piggyback import motion as motion_report
-from piggyback import recon
+from piggyback import recon, tools
 
 CAPTURE = "c" * 32
 GOOD = b"e.to(t,{duration:.8})"
 
 
 class ReconTests(unittest.TestCase):
+    def test_confirmed_boundary_selector_is_published_unchanged(self):
+        selector = "." + "x" * 59
+        source = f'e.to("{selector}",{{duration:1}})'
+        seen = []
+
+        def confirm(selectors):
+            seen.extend(selectors)
+            return [selector]
+
+        result = recon.confirm(recon.recover([source], CAPTURE), confirm)
+        self.assertEqual(seen, [selector])
+        self.assertEqual(result["values"][0]["target"], selector)
+        observation = {"version": "0.2.0", "recon": result}
+        with tempfile.TemporaryDirectory() as folder:
+            tools.publish_rea(folder, observation)
+            stored = __import__("json").loads((Path(folder) / "rea-observation.json").read_text())
+        self.assertEqual(stored["recon"]["values"][0]["target"], selector)
+        self.assertIn(f"{selector} duration:", motion_report.recon_section(result))
+
+    def test_over_limit_selector_recovers_as_unknown(self):
+        selector = "." + "x" * 60
+        result = recon.recover([f'e.to("{selector}",{{duration:1}})'], CAPTURE)
+        self.assertEqual(result["values"][0]["target"], "unknown")
+        self.assertEqual(result["unvalidated"], 0)
+
     @unittest.skipIf(
         sys.platform == "win32",
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
