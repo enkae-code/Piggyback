@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from piggyback import fingerprint as fp
 from piggyback import kit, tools
 from piggyback.cli import main
 from piggyback.measure import MeasureError
@@ -245,7 +246,7 @@ class KitCheckTests(unittest.TestCase):
             "count": 1,
         }
         reference["motion"] = [signature]
-        reference["motion_types"] = 1
+        reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         (self.kit / "kit.json").write_text(
             json.dumps(
@@ -313,15 +314,18 @@ class KitCheckTests(unittest.TestCase):
         )
 
         reference["motion"] = [
-            {
-                "kind": f"other_{index}",
-                "duration": 100,
-                "delay": 0,
-                "props": ["opacity"],
-                "easing": "linear",
-                "count": 1,
-            }
-            for index in range(20)
+            signature,
+            *[
+                {
+                    "kind": f"other_{index}",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": "linear",
+                    "count": 1,
+                }
+                for index in range(19)
+            ],
         ]
         reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
@@ -336,15 +340,85 @@ class KitCheckTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        build = load("build.json")
-        build["motion"] = [signature]
-        build["motion"][0]["count"] = 1
-        build["motion_types"] = 1
+        build = json.loads(json.dumps(reference))
+        build["motion"] = [
+            signature,
+            *[
+                {
+                    "kind": f"build_other_{index}",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": "linear",
+                    "count": 1,
+                }
+                for index in range(19)
+            ],
+        ]
+        build["motion_types"] = 21
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
             kit.check(self.kit, BUILD, allow_loopback=True)
 
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
-        self.assertIn("Uncomparable: motion_reach", text.split("## Attempt 2", 1)[1])
+        attempt_two = text.split("## Attempt 2", 1)[1]
+        self.assertIn("Still open: none", attempt_two)
+        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            attempt_two,
+        )
+
+    def test_distinct_long_easings_are_uncomparable_through_kit_check(self):
+        reference = load("ref.json")
+        long_easings = [
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")",
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5 + 1:g}%" for i in range(41)) + ")",
+        ]
+        reference["motion"] = fp.page_fields(
+            [
+                {
+                    "kind": "animation",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": long_easings[0],
+                    "count": 1,
+                }
+            ],
+            fp.CAPTURE_FIELDS["motion"],
+        )
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}), encoding="utf-8")
+        build = json.loads(json.dumps(reference))
+        build["motion"] = fp.page_fields(
+            [
+                {
+                    "kind": "animation",
+                    "duration": 100,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "easing": long_easings[1],
+                    "count": 1,
+                }
+            ],
+            fp.CAPTURE_FIELDS["motion"],
+        )
+
+        text, measure = self.make_build(build)
+
+        measure.assert_called_once()
+        self.assertIn("Still open: none", text)
+        self.assertIn("Uncomparable: motion_only_one_page", text)
+        self.assertRegex(text, r"Uncomparable: [^\n]*motion_reach")
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            text,
+        )
 
     def test_uncapped_one_page_signature_is_still_compared_as_absent(self):
         build = load("build.json")

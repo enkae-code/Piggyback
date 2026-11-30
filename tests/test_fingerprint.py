@@ -47,6 +47,26 @@ class NumberTests(unittest.TestCase):
         self.assertEqual(fp.number(10**300), 1e300)
 
 
+class MotionProjectionTests(unittest.TestCase):
+    def test_motion_rows_record_projection_loss_not_page_supplied_lossy(self):
+        long_easing = "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")"
+        self.assertGreater(len(long_easing), 256)
+        rows = [
+            {"easing": long_easing, "lossy": False},
+            {"easing": long_easing.replace("0.025", "0.026", 1), "lossy": False},
+            {"easing": "ease-in", "lossy": True},
+            {"easing": "ease-in", "props": ["x" * 41]},
+        ]
+
+        projected: list[dict] = fp.page_fields(rows, fp.CAPTURE_FIELDS["motion"])
+
+        self.assertTrue(projected[0]["lossy"])
+        self.assertTrue(projected[1]["lossy"])
+        self.assertNotIn("lossy", projected[2])
+        self.assertTrue(projected[3]["lossy"])
+        self.assertEqual(projected[3]["props"], ["x" * 40])
+
+
 class LoadTests(unittest.TestCase):
     def write(self, data):
         handle, name = tempfile.mkstemp(dir=os.environ.get("TMPDIR"))
