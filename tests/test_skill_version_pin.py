@@ -1,4 +1,5 @@
 import re
+import shlex
 import tomllib
 import unittest
 from pathlib import Path
@@ -8,7 +9,45 @@ from piggyback import __version__, tools
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def shell_invocations(text):
+    """Split shell snippets at command separators while respecting quotes."""
+    parts, start, quote, escaped = [], 0, None, False
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif char in ";|\n":
+            parts.append(text[start:index].strip())
+            if char == "|" and index + 1 < len(text) and text[index + 1] == "|":
+                index += 1
+            elif char == "&" and index + 1 < len(text) and text[index + 1] == "&":
+                index += 1
+            start = index + 1
+        elif char == "&":
+            parts.append(text[start:index].strip())
+            if index + 1 < len(text) and text[index + 1] == "&":
+                index += 1
+            start = index + 1
+        index += 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
 class VersionPinTests(unittest.TestCase):
+    def test_shell_invocations_split_outside_quotes(self):
+        self.assertEqual(
+            shell_invocations('uvx --request "a;b" && uvx piggyback || uvx x | uvx y\nuvx z'),
+            ['uvx --request "a;b"', "uvx piggyback", "uvx x", "uvx y", "uvx z"],
+        )
+
     def test_readme_commands_match_the_pins(self):
         pins = {"rea-agents": tools.PINS["rea"]["version"]}
         pins["impeccable"] = tools.PINS["impeccable"]["version"]
@@ -25,21 +64,41 @@ class VersionPinTests(unittest.TestCase):
                         bad.append("skills CLI unpinned or wrong")
                     if not re.search(rf"enkae-code/piggyback@v{re.escape(__version__)}\b", command):
                         bad.append("Piggyback skill tag unpinned or wrong")
-                for target, pin in pins.items():
-                    for command in re.findall(
-                        rf"\bnpm install\b[^\n]*\b{re.escape(target)}(?:@[^\s\"'`)]+)?", line
-                    ):
-                        if not re.search(rf"\b{re.escape(target)}@{re.escape(pin)}\b", command):
-                            bad.append(f"{target} install unpinned or wrong")
-                invocations = re.split(r"\buvx\b", line)[1:]
-                invocations = [
-                    part for part in invocations if part.lstrip().startswith(("--", "piggyback"))
-                ]
-                for invocation in invocations:
-                    if not re.search(
-                        rf"piggyback-design\[measure\]=={re.escape(__version__)}\b", invocation
-                    ):
-                        bad.append("uvx invocation unpinned or wrong")
+            for snippet in re.findall(r"`([^`]+)`", text):
+                for invocation in shell_invocations(snippet):
+                    try:
+                        tokens = [token.strip("`.,") for token in shlex.split(invocation)]
+                    except ValueError:
+                        continue
+                    for index, token in enumerate(tokens):
+                        args = tokens[index + 1 :]
+                        if token == "uvx" and "--from" in args:
+                            source_index = args.index("--from")
+                            target = (
+                                args[source_index + 1] if source_index + 1 < len(args) else None
+                            )
+                        elif token == "uvx":
+                            target = next(
+                                (item for item in args if item.startswith("piggyback-design")), None
+                            )
+                        else:
+                            target = None
+                        if token == "uvx" and (target or "piggyback" in args):
+                            expected = f"piggyback-design[measure]=={__version__}"
+                            if target != expected:
+                                bad.append(f"uvx invocation unpinned or wrong: {invocation}")
+                        if token == "npm" and tokens[index + 1 : index + 2] == ["install"]:
+                            for name, pin in pins.items():
+                                target = next(
+                                    (
+                                        t
+                                        for t in tokens[index + 2 :]
+                                        if t == name or t.startswith(name + "@")
+                                    ),
+                                    None,
+                                )
+                                if target and target != f"{name}@{pin}":
+                                    bad.append(f"{name} install unpinned or wrong: {invocation}")
             for spec in re.findall(r"piggyback-design\[[^\]]+\](?:==[^\s\"'`)]+)?", text):
                 if spec.rstrip(".,;:").partition("==")[2] != __version__:
                     bad.append(spec)
@@ -48,8 +107,11 @@ class VersionPinTests(unittest.TestCase):
                     if version.rstrip(".,;:") != pin:
                         bad.append(f"{name}@{version}")
             bad += ["rea-agents (no version)"] * len(re.findall(r"\brea-agents\b(?!@)", text))
-            for tag in re.findall(r"enkae-code/piggyback(?:/blob)?[/@]v(\d+\.\d+\.\d+)", text):
-                if tag != __version__:
+            for tag in re.findall(r"enkae-code/piggyback@([^\s`]+)", text):
+                if tag.rstrip(".,;:") != f"v{__version__}":
+                    bad.append(f"{tag}")
+            for tag in re.findall(r"enkae-code/piggyback/blob/v([^/\s`]+)", text):
+                if tag.rstrip(".,;:") != __version__:
                     bad.append(f"v{tag}")
             return bad
 
@@ -92,8 +154,31 @@ class VersionPinTests(unittest.TestCase):
                 1,
             ),
         ):
-            with self.subTest(mutation=mutated[:80]):
+            with self.subTest(existing_mutation=mutated[:80]):
                 self.assertNotEqual(drift(mutated), [])
+        mutations = (
+            (
+                f"npx skills@{cli_version} add enkae-code/piggyback@v0.2.1-rc.1 --skill piggyback",
+                "rc tag",
+            ),
+            (
+                f"`npm install impeccable@{pins['impeccable']} && npm install impeccable`",
+                "second unpinned npm target",
+            ),
+            (
+                f'`uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor; '
+                'uvx "piggyback-design"`',
+                "quoted uvx target",
+            ),
+            (
+                f'`uvx --from "piggyback-design[measure]=={__version__}" piggyback doctor; '
+                "uvx piggyback kit`",
+                "second uvx invocation",
+            ),
+        )
+        for mutated, reason in mutations:
+            with self.subTest(rejects=reason):
+                self.assertNotEqual(drift(mutated), [], reason)
 
     def test_skill_uvx_commands_and_project_version_match_package_version(self):
         skill = (ROOT / "skills/piggyback/SKILL.md").read_text()
