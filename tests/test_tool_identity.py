@@ -323,15 +323,19 @@ class ToolIdentityTests(unittest.TestCase):
         self.assertTrue(stage["reason"].startswith("unverified:"))
         spawn.assert_not_called()
 
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_craft_stage_skips_hash_mismatch_without_running_the_binary(self):
         binary = self.root / "craft"
         binary.write_text('#!/bin/sh\necho ran > "$MARKER"\n', encoding="utf-8")
         binary.chmod(0o755)
+        # A pin for this machine's key, so the check reaches the hash on every architecture.
+        pins = {craft_key(): "0" * 64}
         with (
+            mock.patch.dict(tools.PINS["craft-anything-cli"]["hashes"], pins),
             mock.patch("piggyback.kit.tools.find", return_value=str(binary)),
             mock.patch.object(tools, "_spawn") as spawn,
         ):
             stage = kit._craft_stage(self.root / "kit", "example.com", [])
         self.assertEqual(stage["state"], "skipped")
-        self.assertTrue(stage["reason"].startswith("unverified:"))
+        self.assertEqual(stage["reason"], "unverified: SHA-256 does not match the pin")
         spawn.assert_not_called()
