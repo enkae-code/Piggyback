@@ -560,7 +560,7 @@ REDUCED_MOTION_SCRIPT = """async () => {
     const label = `${tag}${id ? `#${id}` : ''}${cls ? `.${cls}` : ''}`.slice(0, 64);
     const duration = Number.isFinite(t.duration) ? t.duration : null;
     const iterations = Number.isFinite(t.iterations) ? t.iterations : 'infinite';
-    const key = JSON.stringify([kind, name, duration, iterations]);
+    const key = JSON.stringify([kind, name, duration, iterations, label]);
     const old = groups.get(key) || {kind, name, duration, iterations, count: 0, target: label};
     old.count++;
     groups.set(key, old);
