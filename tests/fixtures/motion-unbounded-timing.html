@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+@keyframes ordinary { to { opacity: 0.5; } }
+@keyframes scroll-driven { to { transform: translateY(20px); } }
+.ordinary { animation: ordinary 1s linear infinite; }
+.scroll-driven { animation: scroll-driven 1s linear both; animation-timeline: scroll(); }
+body { min-height: 200vh; }
+</style>
+<div class="ordinary"></div>
+<div class="scroll-driven"></div>
+<div id="waapi"></div>
+<script>
+document.querySelector("#waapi").animate(
+  [{ opacity: 1 }, { opacity: 0.5 }], { duration: Infinity, iterations: 2 }
+);
+</script>

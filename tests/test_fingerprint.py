@@ -48,6 +48,39 @@ class NumberTests(unittest.TestCase):
 
 
 class MotionProjectionTests(unittest.TestCase):
+    def test_non_fixed_motion_timing_is_unknown_and_lossy(self):
+        cases = (
+            ("duration", None),
+            ("duration", {}),
+            ("duration", "auto"),
+            ("delay", {}),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                row = {
+                    "kind": "animation",
+                    "duration": 1000,
+                    "delay": 0,
+                    "easing": "ease-in",
+                    "props": ["opacity"],
+                    "count": 2,
+                }
+                row[field] = value
+                projected = fp.page_fields([row], fp.CAPTURE_FIELDS["motion"])[0]
+                self.assertIsNone(projected[field])
+                self.assertTrue(projected["lossy"])
+                for kept in ("kind", "easing", "props", "count"):
+                    self.assertEqual(projected[kept], row[kept])
+
+        exact = fp.page_fields(
+            [{"kind": "animation", "duration": 1000, "delay": 0}],
+            fp.CAPTURE_FIELDS["motion"],
+        )[0]
+        self.assertEqual((exact["duration"], exact["delay"]), (1000, 0))
+        self.assertNotIn("lossy", exact)
+        with self.assertRaisesRegex(ValueError, "expected finite page number"):
+            fp.page_fields({"width": None, "height": 1}, fp.CAPTURE_FIELDS["viewport"])
+
     def test_motion_rows_record_projection_loss_not_page_supplied_lossy(self):
         long_easing = "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")"
         self.assertGreater(len(long_easing), 256)

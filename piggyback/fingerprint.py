@@ -114,8 +114,8 @@ CAPTURE_FIELDS = {
     "motion": [
         {
             "kind": "kind",
-            "duration": 0,
-            "delay": 0,
+            "duration": "motion_time",
+            "delay": "motion_time",
             "easing": "easing",
             "props": [40],
             "count": 0,
@@ -149,7 +149,7 @@ CAPTURE_FIELDS = {
 
 
 def _page_scalar(value, spec):
-    if spec in {"iterations", "motion_duration", "motion_name", "motion_kind"}:
+    if spec in {"iterations", "motion_duration", "motion_name", "motion_kind", "motion_time"}:
         return _motion_scalar(value, spec)
     if spec == 0:
         if number(value) is None:
@@ -167,6 +167,8 @@ def _page_scalar(value, spec):
 
 
 def _motion_scalar(value, spec):
+    if spec == "motion_time":
+        return number(value)
     if spec in {"iterations", "motion_duration"}:
         return "infinite" if value == "infinite" and spec == "iterations" else number(value)
     return _motion_text(value, spec)
@@ -211,6 +213,8 @@ def _motion_projection_is_lossy(source, projected):
     if isinstance(easing, str) and projected.get("easing") is None:
         return True
     props = source.get("props")
+    if any(key in source and projected.get(key) is None for key in ("duration", "delay")):
+        return True
     return isinstance(props, list) and any(
         isinstance(prop, str) and len(prop) > 40 for prop in props
     )

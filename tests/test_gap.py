@@ -104,6 +104,37 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
 
 
 class CappedMotionTests(unittest.TestCase):
+    def test_non_fixed_timing_uses_lossy_notice(self):
+        lossy = {
+            "motion": [
+                {
+                    "kind": "animation",
+                    "duration": None,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "count": 1,
+                    "lossy": True,
+                }
+            ]
+        }
+        build = {
+            "motion": [
+                {
+                    "kind": "animation",
+                    "duration": 1000,
+                    "delay": 0,
+                    "props": ["opacity"],
+                    "count": 1,
+                }
+            ]
+        }
+        expected = (
+            "Motion: the reference capture has motion whose easing or properties were too long "
+            "to record, or whose timing isn't a fixed number of milliseconds, so motion "
+            "signatures weren't compared."
+        )
+        self.assertIn(expected, [pin.detail for pin in gap_mod.gap(lossy, build)])
+
     def test_lossy_motion_is_uncomparable_but_same_capture_is_exact(self):
         lossy = {"motion": [{"kind": "animation", "props": ["opacity"], "count": 1, "lossy": True}]}
         build = {"motion": [{"kind": "transition", "props": ["transform"], "count": 1}]}

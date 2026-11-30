@@ -249,7 +249,8 @@ def _motion_rows(ref, build):
             (
                 None,
                 f"Motion: the {side} capture has motion whose easing or properties were too long "
-                "to record, so motion signatures weren't compared.",
+                "to record, or whose timing isn't a fixed number of milliseconds, so motion "
+                "signatures weren't compared.",
             )
             for page, side in ((ref, "reference"), (build, "build"))
             if _lossy(page)
@@ -345,7 +346,7 @@ def _counts_known(ref, build):
 
 
 def _lossy(page):
-    """A motion row whose easing or properties the capture projection dropped or cut."""
+    """A motion row whose easing, properties, or timing the projection dropped or cut."""
     return any(row.get("lossy") is True for row in _valid_motion(page))
 
 
