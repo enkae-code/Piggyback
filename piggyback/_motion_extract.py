@@ -623,11 +623,25 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def unread_known_options(self, i, name, args):
+        if len(args) != 1 or self.object(*args[0]):
+            return False
+        receiver = self.w[i - 2] if i >= 2 else ""
+        is_new = i > 0 and self.w[i - 1] == "new"
+        if (receiver, name) in {("gsap", "timeline"), ("ScrollTrigger", "create")} or (
+            is_new and name == "Lenis"
+        ):
+            self.missed += 1
+            return True
+        return False
+
     def call(self, i, name, group):
         args = list(self.fields(group))
         if name == "useScroll":
             if len(args) == 1 and self.object(*args[0]):
                 self.props(args[0][0], "unknown", {"offset"})
+        elif self.unread_known_options(i, name, args):
+            return
         elif args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
             self.call_method(i, name, args)
 

@@ -315,6 +315,19 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_counts_known_calls_with_unread_options_in_design_summary(self):
+        for source in ("gsap.timeline(opts)", "ScrollTrigger.create(opts)", "new Lenis(opts)"):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+                self.assertNotIn("0 found", motion_report._design_recon_line(result))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_counts_scroll_trigger_variable_in_design_summary(self):
         source = "gsap.to('.box', {x: 1, scrollTrigger: scrollOptions});"
         result = recon.recover([source], CAPTURE)

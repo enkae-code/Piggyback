@@ -484,6 +484,21 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([row[:4] for row in rows], [["unknown", "lerp", 0.1, "number"]])
         self.assertEqual(missed, 0)
 
+    def test_known_calls_count_unread_options_only_for_named_receivers(self):
+        for source, expected_rows, expected_missed in (
+            ("gsap.timeline(opts)", [], 1),
+            ("ScrollTrigger.create(opts)", [], 1),
+            ("new Lenis(opts)", [], 1),
+            ("gsap.timeline()", [], 0),
+            ("t.timeline(opts)", [], 0),
+            ("e.create(opts)", [], 0),
+            ("gsap.timeline({defaults: {duration: 2}})", [["unknown", "duration", 2.0, "s"]], 0),
+        ):
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",
