@@ -205,6 +205,48 @@ class MotionExtractTests(unittest.TestCase):
                 rows, _ = motion.extract(source)
                 self.assertEqual([row[:4] for row in rows], expected)
 
+    def test_scrolltrigger_end_target_follows_endtrigger_when_element_relative(self):
+        cases = {
+            (
+                "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',"
+                "start:'top bottom',end:'bottom top'})"
+            ): [
+                [".first", "start", "top bottom", "position"],
+                [".last", "end", "bottom top", "position"],
+            ],
+            (
+                "gsap.to('.box',{x:1,scrollTrigger:{trigger:'.first',"
+                "endTrigger:'.last',end:'bottom top'}})"
+            ): [[".last", "end", "bottom top", "position"]],
+            "ScrollTrigger.create({trigger:'.first',endTrigger:el,end:'bottom top'})": [
+                ["unknown", "end", "bottom top", "position"]
+            ],
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'-=100'})": [
+                [".last", "end", -100.0, "relative-px"]
+            ],
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'+=500'})": [
+                [".first", "end", 500.0, "relative-px"]
+            ],
+            "ScrollTrigger.create({trigger:'.first',start:'top bottom',end:'bottom top'})": [
+                [".first", "start", "top bottom", "position"],
+                [".first", "end", "bottom top", "position"],
+            ],
+            "ScrollTrigger.create({trigger:'.first',end:'-=100'})": [
+                [".first", "end", -100.0, "relative-px"]
+            ],
+            "ScrollTrigger.create({pin:'.pinned',end:'bottom top'})": [
+                [".pinned", "end", "bottom top", "position"]
+            ],
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',scrub:1})": [
+                [".first", "scrub", 1.0, "s"]
+            ],
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(missed, 0)
+
     def test_scrolltrigger_position_grammar_and_offsets_keep_exact_spans(self):
         values = [
             ("start", "top 70%"),

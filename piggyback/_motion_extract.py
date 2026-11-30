@@ -542,9 +542,25 @@ class _Scan:
                 return self.target(a, b)
         return "unknown"
 
+    def scroll_end_target(self, g, target, a, b):
+        raw = _string(self.w[a]) if b == a + 1 else None
+        if raw and raw.startswith("+=") and " " not in raw:
+            return target
+        for key, x, y in self.items(g):
+            if key == "endTrigger":
+                return self.target(x, y)
+        return target
+
     def scroll(self, g):
         t = self.scroll_target(g)
-        self.props(g, t, _SCROLL)
+        for p, a, b in self.items(g):
+            if p not in _SCROLL:
+                continue
+            target = self.scroll_end_target(g, t, a, b) if p == "end" else t
+            start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+            source = self.text[start:end] if end - start <= 256 else ""
+            value, unit = _literal(p, source)
+            self.emit(target, p, value, unit, start, end)
 
     def numeric_argument(self, arg):
         a, b = arg
