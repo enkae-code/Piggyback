@@ -192,7 +192,6 @@ BROWSER_PATH = re.compile(r"/devtools/browser/[A-Za-z0-9_-]{1,128}")
 TARGET_ID = re.compile(r"[A-Za-z0-9]{1,128}")
 ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(:\d{1,5})?")
 CRAFT_VERSION = re.compile(r"craft-anything-cli (\d+\.\d+\.\d+)")
-IMPECCABLE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 IMPECCABLE_TIMEOUT_S = 60
 IMPECCABLE_OUT_MAX = 1024 * 1024  # `detect --json` on a whole project: a long list still fits
 REA_VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -562,14 +561,6 @@ def craft_version(binary):
     if not match:
         raise ToolError("bad output")
     return match[1]
-
-
-def impeccable_version(binary):
-    text = run([binary, "--version"], timeout=IMPECCABLE_TIMEOUT_S, cap=4096)
-    text = text.decode("utf-8", "replace").strip()
-    if not IMPECCABLE_VERSION.fullmatch(text):
-        raise ToolError("bad output")
-    return text
 
 
 def write_new_bytes(path, data):
