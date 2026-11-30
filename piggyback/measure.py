@@ -1289,7 +1289,11 @@ def _worker_error(exc):
     match = re.match(r"[Pp]age\.goto: (net::ERR_[A-Z0-9_]{1,64})\b", str(exc))
     if match:
         return f"the page didn't load: {match.group(1)}"
-    if re.search(r"\bTimeout \d+ms exceeded", str(exc)):
+    try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    except ImportError:
+        return BROWSER_FAILED
+    if isinstance(exc, PlaywrightTimeout):
         return BROWSER_TIMED_OUT
     return BROWSER_FAILED
 
