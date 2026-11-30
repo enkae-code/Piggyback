@@ -251,9 +251,10 @@ class BodyText(unittest.TestCase):
             with self.subTest(length=length):
                 ev = evidence([el("p", box=(0, 0, 400, 80), text="short")])
                 backend = self._paragraph_backend(ev, "P")
-                ev["inner_text"] = {backend: "a b"}
+                # 45 units qualify only if the invalid length is ignored (S3-R7-04).
+                ev["inner_text"] = {backend: "x" * 45}
                 ev["inner_text_length"] = {backend: length}
-                self.assertEqual(targets.lock_targets(ev)["body"], {"absent": True})
+                self.assertEqual(targets.lock_targets(ev)["body"].get("tag"), "p")
 
     def test_paragraph_evidence_records_sanitized_text_and_valid_length_only(self):
         ev = evidence(
