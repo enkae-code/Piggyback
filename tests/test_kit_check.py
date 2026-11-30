@@ -298,7 +298,8 @@ class KitCheckTests(unittest.TestCase):
             "Stop: nothing open, but some items could not be compared. Check them by hand.",
             attempt_two,
         )
-        self.assertIn("Uncomparable: motion_only_one_page", attempt_two)
+        self.assertNotIn("Fixed: motion_reach", attempt_two)
+        self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt_two)
 
     def test_identical_capped_motion_rows_through_check_require_manual_review(self):
         reference = load("ref.json")

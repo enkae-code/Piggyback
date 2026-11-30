@@ -186,9 +186,8 @@ class CappedMotionTests(unittest.TestCase):
             "motion": [{"kind": f"type_{i}", "count": 1} for i in range(20)],
             "motion_types": 21,
         }
-        build = {
-            "motion": [{"kind": f"type_{i}", "count": 1} for i in range(19)]
-            + [{"kind": "other", "count": 1}],
+        build = {  # the same list as the reference, in another object
+            "motion": [{"kind": f"type_{i}", "count": 1} for i in range(20)],
             "motion_types": 21,
         }
 
