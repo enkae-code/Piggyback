@@ -165,9 +165,9 @@ def receipt_refusal(status, requested, final):
     if status is None:
         return "page gave no HTTP response"
     if not 200 <= status < 300:
-        return f"page answered HTTP {status} from {final_host}: measure a page that loads with 2xx"
+        return f"page answered HTTP {status}: measure a page that loads with 2xx"
     if final_host != urlsplit(requested).hostname:
-        return f"page redirected to {final}, not the host you gave: measure that address"
+        return "page redirected to another host: ask the user for the address to measure"
     return None
 
 

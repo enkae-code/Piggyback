@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from piggyback import format as ref_format
-from piggyback.cli import check_refs, run_measure, viewport_arg
-from piggyback.measure import MeasureError
+from piggyback.cli import check_refs, main, run_measure, viewport_arg
+from piggyback.measure import MeasureError, receipt_refusal
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
 
@@ -24,6 +24,28 @@ class StderrErrorTests(unittest.TestCase):
         self.assertEqual(
             stderr.getvalue(), "measure failed: net::ERR_HTTP_RESPONSE_CODE_FAILURE second line\n"
         )
+
+    def test_kit_commands_do_not_print_page_chosen_redirect_host(self):
+        marker = "pb-marker-7f3a"
+        error = MeasureError(
+            receipt_refusal(200, "https://ref.example/", f"https://{marker}.example/x")
+        )
+        commands = (
+            ["kit", "https://ref.example/", "--out", "kit", "--request", "test"],
+            ["kit", "check", "--kit", "kit", "--build", "https://build.example/"],
+        )
+        seams = ("piggyback.cli.kit_mod.make", "piggyback.cli.kit_mod.check")
+        for argv, seam in zip(commands, seams, strict=True):
+            with self.subTest(argv=argv), patch(seam, side_effect=error):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(main(argv), 1)
+                message = stderr.getvalue()
+                self.assertIn(
+                    "page redirected to another host: ask the user for the address to measure",
+                    message,
+                )
+                self.assertNotIn(marker, message)
 
 
 class ViewportArgTests(unittest.TestCase):
