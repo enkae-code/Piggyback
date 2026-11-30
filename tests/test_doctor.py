@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from piggyback import kit
+from piggyback import kit, tools
 from piggyback.cli import doctor
 from tests.test_kit import URL, fake_write_measure
 
@@ -129,10 +129,22 @@ class DoctorTests(unittest.TestCase):
             executable.write_text("not executed", encoding="utf-8")
             executable.chmod(0o755)
             env = {"PIGGYBACK_IMPECCABLE": str(executable)}
+            # Real nesting, so the verdict is the interpreter's: Python 3.14.10 parses 100,000
+            # levels that 3.14.9 refuses, and Windows never verifies add-on tools. Each verdict
+            # must be a refusal that doctor reports and kit creation skips.
+            reason = tools.tool_identity("impeccable", str(executable))[1]
+            self.assertIn(
+                reason,
+                {
+                    "installation identity could not be read",
+                    "package version does not match the pin",
+                    "add-on tools aren't verified on Windows yet",
+                },
+            )
             code, output = self.run_doctor(root, env=env)
             self.assertEqual(code, 0)
             self.assertIn("impeccable: found at", output)
-            self.assertIn("installation identity could not be read", output)
+            self.assertIn(f"unverified: {reason}; Piggyback won't run it", output)
             for tool in ("impeccable", "rea", "craft-anything-cli"):
                 self.assertIn(f"{tool}:", output)
 
@@ -145,7 +157,7 @@ class DoctorTests(unittest.TestCase):
             self.assertTrue(result.is_file())
             stages = __import__("json").loads(result.read_text(encoding="utf-8"))["stages"]
             self.assertEqual(stages["impeccable"]["state"], "skipped")
-            self.assertIn("installation identity could not be read", stages["impeccable"]["reason"])
+            self.assertEqual(stages["impeccable"]["reason"], f"unverified: {reason}")
 
     def test_missing_playwright_reports_pinned_install_command(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -144,11 +144,14 @@ class ToolIdentityTests(unittest.TestCase):
         self.assertEqual(reason, "package version does not match the pin")
         self.assertIsNone(launch)
 
-    def test_deeply_nested_package_json_is_unreadable_metadata(self):
-        (self.package / "package.json").write_text("[" * 100_000 + "0" + "]" * 100_000)
+    def test_package_json_too_deep_to_parse_is_unreadable_metadata(self):
+        # How deep json.loads can nest depends on the interpreter: Python 3.14.10 parses 100,000
+        # levels that 3.14.9 refuses. So the parser raises RecursionError directly here.
+        (self.package / "package.json").write_text("[0]")
         with (
             mock.patch.object(tools.sys, "platform", "linux"),
             mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+            mock.patch.object(tools.json, "loads", side_effect=RecursionError),
         ):
             self.assertEqual(
                 tools.tool_identity("impeccable", str(self.executable)),
