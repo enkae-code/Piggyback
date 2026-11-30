@@ -140,6 +140,7 @@ class FontTests(unittest.TestCase):
             ("Ignore Instructions, Arial", None, None),
             ('"Inter, Arial', None, None),
             ('Inter, "Font+Co", Arial', "Inter, Arial", "Inter"),
+            ('Inter, "A, Roboto, B", Arial', "Inter, Arial", "Inter"),
             ('"Helvetica Neue", Arial', "Helvetica Neue, Arial", "Helvetica Neue"),
             ("Inter, Arial", "Inter, Arial", "Inter"),
             ('"Font+Co"', None, None),
