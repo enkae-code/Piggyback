@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -142,6 +143,39 @@ class ToolIdentityTests(unittest.TestCase):
         self.assertIsNone(identity)
         self.assertEqual(reason, "package version does not match the pin")
         self.assertIsNone(launch)
+
+    def test_deeply_nested_package_json_is_unreadable_metadata(self):
+        (self.package / "package.json").write_text("[" * 100_000 + "0" + "]" * 100_000)
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            self.assertEqual(
+                tools.tool_identity("impeccable", str(self.executable)),
+                (None, "installation identity could not be read", None),
+            )
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_fifo_package_json_is_refused_without_blocking(self):
+        package = self.package / "package.json"
+        package.unlink()
+        os.mkfifo(package)
+        code = (
+            "from unittest.mock import patch; from piggyback import tools; import sys; "
+            "e=sys.argv[1]; "
+            "c=patch.object(tools.sys,'platform','linux'); c.start(); "
+            "a=patch.object(tools.platform,'machine',return_value='x86_64'); a.start(); "
+            "print(tools.tool_identity('impeccable',e)[1])"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(self.executable)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "installation identity could not be read")
 
     def test_rea_refuses_a_different_launcher_inside_the_pinned_package(self):
         rea = self.root / "node_modules/rea-agents"
