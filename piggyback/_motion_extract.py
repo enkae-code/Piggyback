@@ -529,11 +529,20 @@ class _Scan:
                 t = self.target(a, b)
         self.props(g, t, _SCROLL)
 
-    def tween(self, args, method):
+    def tween(self, i, args, method):
         arity = 3 if method == "fromTo" else 2
-        if len(args) not in (arity, arity + 1) or not all(
-            self.object(*arg) for arg in args[1:arity]
-        ):
+        if len(args) not in (arity, arity + 1):
+            return
+        # ponytail: renamed receivers hide variable options; add resolution if misses matter.
+        receiver = self.w[i - 2] if i >= 2 else ""
+        clearly_gsap = method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}
+        if len(args) == arity + 1 and self.object(*args[-1]):
+            if clearly_gsap:
+                self.missed += 1
+            return
+        if not self.object(*args[arity - 1]):
+            if clearly_gsap:
+                self.missed += 1
             return
         t = self.target(*args[0])
         # GSAP applies a fromTo start object as a zero-length set.
@@ -557,7 +566,7 @@ class _Scan:
 
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
-            self.tween(args, name)
+            self.tween(i, args, name)
         elif name == "timeline":
             self.gsap(args[-1][0], "unknown")
         elif name == "create":

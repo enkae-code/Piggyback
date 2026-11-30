@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from piggyback import motion as motion_report
 from piggyback import recon
 
 CAPTURE = "c" * 32
@@ -215,6 +216,18 @@ class ReconTests(unittest.TestCase):
             ],
             [(t, p, v, u, [a, b]) for t, p, v, u, a, b in rows],
         )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_unread_gsap_options_in_design_summary(self):
+        source = "gsap.to('.box', options);"
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+        self.assertNotIn("0 found", motion_report._design_recon_line(result))
 
     @unittest.skipIf(
         sys.platform == "win32",
