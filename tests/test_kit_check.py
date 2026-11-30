@@ -705,6 +705,21 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("Borrow conflict:", output)
 
+    def test_font_marks_match_only_the_capped_snippet(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        finding = {
+            "name": "Overused font",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "x " * (kit.TEXT_MAX // 2) + "Primary font: inter",
+        }
+        output = kit._finding(finding, self.root, reference)
+        self.assertNotIn("Borrow conflict:", output)
+
+        finding["snippet"] = "Primary font: inter"
+        output = kit._finding(finding, self.root, reference)
+        self.assertIn("Borrow conflict:", output)
+
     def test_font_marks_match_complete_families_in_name_or_snippet(self):
         reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
         cases = (

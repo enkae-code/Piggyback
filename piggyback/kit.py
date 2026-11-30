@@ -644,6 +644,18 @@ def _reference_values(reference):
     return fonts, {colour for value in colours if (colour := _colour(value))}
 
 
+def _complete_family(text, family):
+    """Whether text contains family as a complete, case-insensitive name."""
+    for match in re.finditer(re.escape(family), text, re.I):
+        before = text[: match.start()].rstrip()
+        after = text[match.end() :].lstrip()
+        if (not before or not re.match(r"[\w-]", before[-1])) and (
+            not after or not re.match(r"[\w-]", after[0])
+        ):
+            return True
+    return False
+
+
 def _finding(item, stage, reference=None):
     """One finding's page-data block plus any borrow-conflict marks."""
     if not isinstance(item, dict):
@@ -661,35 +673,32 @@ def _finding(item, stage, reference=None):
     )
     fonts, colours = _reference_values(reference or {})
 
-    def complete_family(text, family):
-        for match in re.finditer(re.escape(family), text, re.I):
-            before = text[: match.start()].rstrip()
-            after = text[match.end() :].lstrip()
-            if (not before or not re.match(r"[\w-]", before[-1])) and (
-                not after or not re.match(r"[\w-]", after[0])
-            ):
-                return True
-        return False
-
+    font_text = tuple(
+        fingerprints.page_text(item.get(key), TEXT_MAX)
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+    )
     marks = [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family)}"
-        for family in fonts
-        if any(
-            complete_family(item.get(key), family)
-            for key in ("name", "snippet")
-            if isinstance(item.get(key), str)
+        for family in filter(
+            lambda family: any(_complete_family(text, family) for text in font_text), fonts
         )
     ]
-    seen_colours = set()
-    for value in re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text):
-        colour = _colour(value)
-        if colour in colours and colour not in seen_colours:
-            marks.append(
-                "Possible borrow conflict: the reference's frozen fingerprint.json "
-                f"uses this colour:\n{fingerprints.page_data(colour)}"
-            )
-            seen_colours.add(colour)
+    matched_colours = dict.fromkeys(
+        filter(
+            colours.__contains__,
+            map(
+                _colour,
+                re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text),
+            ),
+        )
+    )
+    marks.extend(
+        "Possible borrow conflict: the reference's frozen fingerprint.json "
+        f"uses this colour:\n{fingerprints.page_data(colour)}"
+        for colour in matched_colours
+    )
     return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 
