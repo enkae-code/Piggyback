@@ -329,8 +329,13 @@ def _font_parts(value):
     parts = []
     start = 0
     quote = None
+    escaped = False
     for index, char in enumerate(value):
-        if quote:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote:
             if char == quote:
                 quote = None
         elif char in "'\"":
