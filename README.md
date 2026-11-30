@@ -138,7 +138,7 @@ The browser worker of a kit run has a 240 s time limit. REA then runs in its own
 uvx --from "piggyback-design[measure]==0.2.1" piggyback kit check --kit kit/ --build http://localhost:8000/ --workspace my-site/ --allow-loopback
 ```
 
-The skill passes only a URL you typed and your own project folder. Before measuring, `kit check` refuses the kit unless `fingerprint.json` and `DESIGN.md` still match the SHA-256 that `kit.json` recorded when the kit was made. Every kit file and workspace file is read through one checked file descriptor: a link, a special file (a FIFO would block) or a hard link is refused, and a kit folder that is a link is refused. The workspace is copied and bounded before the build is measured: 50 MB read in total, 5000 files and folders, 32 levels deep. Past a bound Impeccable is `skipped: workspace too large` and the gap check still runs. Links, hard links and unreadable files in the workspace are skipped and counted in CHECK.md. A workspace `DESIGN.md` is ignored: the kit's frozen one is used. With `--allow-loopback`, the loopback exception covers only the build's own address and port: a local build can't reach a second local port (an API on `:8080`, for example) during measurement, and its public requests follow the normal network policy.
+The skill passes only a URL you typed and your own project folder. Before measuring, `kit check` refuses the kit unless `fingerprint.json`, `DESIGN.md`, `BRIEF.md` and `MOTION.md` still match the SHA-256 that `kit.json` recorded when the kit was made. Every kit file and workspace file Piggyback reads goes through one checked file descriptor: a link, a special file (a FIFO would block) or a hard link is refused, and a kit folder that is a link is refused. The workspace is copied and bounded before the build is measured: 50 MB read in total, 5000 files and folders, 32 levels deep. Past a bound Impeccable is `skipped: workspace too large` and the gap check still runs. Links, hard links and unreadable files in the workspace are skipped and counted in CHECK.md. A workspace `DESIGN.md` is ignored: the kit's frozen one is used. With `--allow-loopback`, the loopback exception covers only the build's own address and port: a local build can't reach a second local port (an API on `:8080`, for example) during measurement, and its public requests follow the normal network policy.
 
 The check measures the build at the kit's viewport and lists the differences the same way the brief does. Each attempt lists what is fixed, what is still open and what is uncomparable (a reference item the build does not report, such as a navigation with no measured line-height). "No actionable gaps remain" needs both lists empty.
 
@@ -189,11 +189,11 @@ MCP is optional, read-only and set up by you. The skill does not need it. You ca
 
 ### Read-only kit mode
 
-`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. It checks the kit at startup and again on every call that reads it; `list_starters` reads no kit. Kit-consuming calls recheck the four digests against the `kit.json` pin taken at startup. It refuses to start if `fingerprint.json`, `DESIGN.md`, `BRIEF.md` or `MOTION.md` no longer matches the SHA-256 that `kit.json` recorded when the kit was made; other files are checked only for presence.
+`piggyback mcp --kit DIR [--build URL]` serves a folder from [Build kit](#build-kit) instead of `--ref`. It checks the kit at startup and again on every call that reads it; `list_starters` reads no kit. Kit-consuming calls recheck the four digests against the `kit.json` pin taken at startup. It refuses to start if `fingerprint.json`, `DESIGN.md`, `BRIEF.md` or `MOTION.md` no longer matches the SHA-256 that `kit.json` recorded when the kit was made.
 
 - `get_brief` and `get_design_md` return the kit's frozen `BRIEF.md` and `DESIGN.md`. In this mode, `get_brief` has no `refresh` flag.
 - `check` measures `--build` against the kit's frozen fingerprint and lists open, fixed and uncomparable items. It writes nothing. Without `--build`, it refuses. This check runs per session; it does not run Impeccable `detect` or write `CHECK.md`.
-- `get_kit` returns readiness, the kit's file names and structured fields only: BRIEF.md's line and byte counts, MOTION.md's row count, the version and schema when well formed (otherwise `unknown`), and the latest CHECK.md counts. It does not return kit text, paths or whole files. Its digest claim covers only `fingerprint.json`, `DESIGN.md`, `BRIEF.md` and `MOTION.md`; other files are listed as present. `kit.json` is pinned when the server starts, so a rewrite during the session is refused.
+- `get_kit` returns readiness, the kit's file names and structured fields only: BRIEF.md's line and byte counts, MOTION.md's row count, the version and schema when well formed (otherwise `unknown`), and the latest CHECK.md counts. It does not return kit text, paths or whole files. Its digest claim covers only `fingerprint.json`, `DESIGN.md`, `BRIEF.md` and `MOTION.md`; readiness lists which known optional artifacts are present: `screenshot.png`, `scroll/frame-0.png` through `scroll/frame-5.png`, `BUILD-PROMPT.md` and `CHECK.md`. `kit.json` is pinned when the server starts, so a rewrite during the session is refused.
 
 ## Works with design skills
 
@@ -257,7 +257,7 @@ Then:
 1. **Piggyback:** give your agent the brief and the reference screenshot.
 2. **REA:** read how the reference's motion works and note its values.
 3. **Craft Anything:** record each value with where it came from.
-4. **Build fresh**, then run Piggyback's `kit check` against the reference.
+4. **Build fresh**, then call Piggyback's MCP `check` tool, which compares the build with the reference. For a `CHECK.md` record across attempts, see [Build kit](#build-kit).
 
 Study how a page works, then write your own code and assets. The tools' licences cover the tools, not the sites you study: don't copy a site's code, images or text. This combination is not part of Piggyback's benchmarks.
 
