@@ -288,8 +288,7 @@ def _motion_absence_rows(ref, build, ref_counts, build_counts):
         (ref, build_counts, ref_counts, "reference"),
         (build, ref_counts, build_counts, "build"),
     ):
-        missing = counts.keys() - other.keys()
-        if missing and _motion_capped(page):
+        if _motion_capped(page):
             total = fp.number(fp.get(page, "motion_types"))
             suffix = f" ({fp.fmt(total)} in all)" if total is not None else ""
             rows.append(
@@ -374,7 +373,7 @@ def _motion_compared(ref, build):
 def _motion_concepts_compared(ref, build):
     total = {"motion_total"} if _totals_known(ref, build) or _both_uncapped(ref, build) else set()
     signatures = (
-        {"motion_only_one_page"} if _both_uncapped(ref, build) and _exact(ref, build) else set()
+        {"motion_only_one_page"} if _exact(ref, build) and _same_or_uncapped(ref, build) else set()
     )
     reach = {"motion_reach"} if _counts_known(ref, build) and _exact(ref, build) else set()
     return total | signatures | reach
@@ -382,6 +381,11 @@ def _motion_concepts_compared(ref, build):
 
 def _totals_known(ref, build):
     return all(fp.number(fp.get(page, "motion_types")) is not None for page in (ref, build))
+
+
+def _same_or_uncapped(ref, build):
+    """A capture compared with itself is complete."""
+    return ref is build or _both_uncapped(ref, build)
 
 
 def _both_uncapped(ref, build):

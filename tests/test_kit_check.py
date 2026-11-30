@@ -267,18 +267,14 @@ class KitCheckTests(unittest.TestCase):
         reference["motion"] = [signature]
         reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        artifacts = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
         (self.kit / "kit.json").write_text(
-            json.dumps(
-                {
-                    "piggyback": __version__,
-                    "artifacts": {
-                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
-                    },
-                }
-            ),
-            encoding="utf-8",
+            json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
         )
+
         first = json.loads(json.dumps(reference))
         first["motion"][0]["count"] = 2
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
@@ -288,17 +284,53 @@ class KitCheckTests(unittest.TestCase):
             (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
         )
 
-        second = load("build.json")
+        second = json.loads(json.dumps(reference))
         second["motion"] = [{**signature, "kind": f"other_{index}"} for index in range(20)]
-        second["motion_types"] = 21
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(second)):
             kit.check(self.kit, BUILD, allow_loopback=True)
+        attempt_two = (
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 2", 1)[1]
+        )
+        self.assertIn("Still open: none", attempt_two)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            attempt_two,
+        )
+        self.assertIn("Uncomparable: motion_only_one_page", attempt_two)
 
-        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
-        attempt_two = text.split("## Attempt 2", 1)[1]
-        self.assertNotIn("Fixed: motion_reach", attempt_two)
-        self.assertIn("Uncomparable: motion_reach", attempt_two)
-        self.assertNotIn("Stop: no actionable gaps remain.", attempt_two)
+    def test_identical_capped_motion_rows_through_check_require_manual_review(self):
+        reference = load("ref.json")
+        rows = [
+            {
+                "kind": f"type_{index}",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+            for index in range(20)
+        ]
+        reference["motion"] = rows
+        reference["motion_types"] = 21
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        artifacts = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
+        )
+        with mock.patch(
+            "piggyback.kit.write_measure", side_effect=write_data(json.loads(json.dumps(reference)))
+        ):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        attempt = (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1]
+        self.assertIn("Still open: none", attempt)
+        self.assertIn("Uncomparable: motion_only_one_page", attempt)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.", attempt
+        )
 
     def test_reach_is_uncomparable_when_reference_capped_list_omits_build_signature(self):
         signature = {
@@ -384,7 +416,7 @@ class KitCheckTests(unittest.TestCase):
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
         attempt_two = text.split("## Attempt 2", 1)[1]
         self.assertIn("Still open: none", attempt_two)
-        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt_two)
         self.assertIn(
             "Stop: nothing open, but some items could not be compared. Check them by hand.",
             attempt_two,

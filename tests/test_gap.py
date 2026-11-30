@@ -181,6 +181,34 @@ class CappedMotionTests(unittest.TestCase):
             any("reference capture lists only the 20 motion types" in pin.detail for pin in pins)
         )
 
+    def test_equal_capped_lists_report_incomplete_coverage_on_both_sides(self):
+        ref = {
+            "motion": [{"kind": f"type_{i}", "count": 1} for i in range(20)],
+            "motion_types": 21,
+        }
+        build = {
+            "motion": [{"kind": f"type_{i}", "count": 1} for i in range(19)]
+            + [{"kind": "other", "count": 1}],
+            "motion_types": 21,
+        }
+
+        notes = [
+            pin.detail
+            for pin in gap_mod.gap(ref, build)
+            if "lists only the 20 motion types" in pin.detail
+        ]
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(any("reference capture" in note for note in notes))
+        self.assertTrue(any("build capture" in note for note in notes))
+
+    def test_identical_uncapped_pair_has_no_cap_note_and_compares_cleanly(self):
+        capture = {"motion": [{"kind": "fade", "count": 1}], "motion_types": 1}
+        pins = gap_mod.gap(capture, dict(capture))
+        self.assertFalse(any("lists only the 20 motion types" in pin.detail for pin in pins))
+        self.assertEqual(
+            [pin for pin in pins if pin.concept and pin.concept.startswith("motion_")], []
+        )
+
     def test_uncapped_lists_keep_existing_absence_comparison(self):
         ref, build = (
             {"motion": []},
