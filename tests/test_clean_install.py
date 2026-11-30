@@ -536,7 +536,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()  # main() names the resolved wheel (/private/var, RUNNER~1)
             wheel_dir = root / "wheels"
             wheel_dir.mkdir()
             wheel = wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl"
