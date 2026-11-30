@@ -384,3 +384,123 @@ class CleanInstallParsingTests(unittest.TestCase):
             ),
             ["check-validation"],
         )
+
+    def test_main_validates_check_records_on_cold_and_warm_passes(self):
+        import hashlib
+        import json
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        scenarios = (
+            ("both", "placeholder", {"check-cold-validation", "check-warm-validation"}),
+            ("both", "incomplete", {"check-cold-validation", "check-warm-validation"}),
+            ("warm", "attempt-two", {"check-warm-validation"}),
+            ("both", "valid", set()),
+        )
+        for pass_name, record_kind, expected in scenarios:
+            with (
+                self.subTest(pass_name=pass_name, record=record_kind),
+                tempfile.TemporaryDirectory() as temp,
+            ):
+                root = Path(temp)
+                wheel_dir = root / "wheels"
+                wheel_dir.mkdir()
+                (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+                out = root / "out"
+                checked = []
+                doctor_calls = 0
+
+                def run(
+                    argv,
+                    _pass_name=pass_name,
+                    _record_kind=record_kind,
+                    _checked=checked,
+                    **kwargs,
+                ):
+                    nonlocal doctor_calls
+                    output = "stubbed subprocess ran"
+                    if argv[0].endswith("npx"):
+                        installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                        installed.parent.mkdir(parents=True)
+                        installed.write_bytes(
+                            (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                        )
+                    elif "doctor" in argv:
+                        doctor_calls += 1
+                        output = (
+                            f"Install the browser with: uvx --from "
+                            f'"piggyback-design[measure]=={__version__}" '
+                            "playwright install chromium"
+                            if doctor_calls == 1
+                            else "browser: starts with sandbox (chromium)"
+                        )
+                    elif "kit" in argv and "check" in argv:
+                        kit = Path(argv[argv.index("--kit") + 1])
+                        _checked.append(kit.name)
+                        url = argv[argv.index("--build") + 1]
+                        target_pass = "kit-1" if _pass_name == "cold" else "kit-2"
+                        target_record = _pass_name == "both" or kit.name == target_pass
+                        if _record_kind == "placeholder" and target_record:
+                            text = "# Check\n\nNot run.\n"
+                        else:
+                            attempt = {
+                                "n": 1,
+                                "open": [],
+                                "fixed": [],
+                                "uncomparable": [],
+                                "warnings": 0,
+                                "anchors": {},
+                            }
+                            if _record_kind == "incomplete" and target_record:
+                                attempt = {"n": 1}
+                            if _record_kind == "attempt-two" and target_record:
+                                attempt["n"] = 2
+                            state = {
+                                "build": hashlib.sha256(url.encode()).hexdigest(),
+                                "attempts": [attempt],
+                            }
+                            text = (
+                                "# Check\n\n## Attempt 1\n<!-- piggyback-check "
+                                + json.dumps(state)
+                                + " -->\n"
+                            )
+                        (kit / "CHECK.md").write_text(text, encoding="utf-8")
+                    elif argv[0].endswith("uvx") and "--out" in argv:
+                        kit = Path(argv[argv.index("--out") + 1])
+                        kit.mkdir()
+                        (kit / "kit.json").write_text(
+                            json.dumps({"piggyback": __version__, "stages": {}})
+                        )
+                    from types import SimpleNamespace
+
+                    return SimpleNamespace(returncode=0, stdout=output)
+
+                with (
+                    patch.object(
+                        clean_install.shutil,
+                        "which",
+                        side_effect=lambda name, **_kw: f"/stub/{name}",
+                    ),
+                    patch.object(clean_install.subprocess, "run", side_effect=run),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            str(SCRIPT),
+                            "--repo",
+                            str(SCRIPT.parents[1]),
+                            "--wheel-dir",
+                            str(wheel_dir),
+                            "--out",
+                            str(out),
+                        ],
+                    ),
+                ):
+                    clean_install.main()
+
+                failures = json.loads((out / "clean-install.json").read_text())["failures"]
+                self.assertEqual(set(failures), expected)
+                self.assertEqual(checked, ["kit-1", "kit-2"])
+                self.assertTrue((out / "07-check-cold.log").exists())
+                self.assertTrue((out / "09-check-warm.log").exists())
