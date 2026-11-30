@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from piggyback import kit, tools
+from tests.test_tool_fakes import craft_key, impeccable_engine, impeccable_engine_key
 
 
 class ToolIdentityTests(unittest.TestCase):
@@ -21,14 +22,13 @@ class ToolIdentityTests(unittest.TestCase):
         (self.package / "package.json").write_text(
             json.dumps({"name": "impeccable", "version": "4.11.1"}), encoding="utf-8"
         )
-        key = "linux-x64" if sys.platform == "linux" else "darwin-arm64"
-        self.engine = self.package / "node_modules/@impeccable" / f"cli-{key}" / "bin/impeccable"
+        key = impeccable_engine_key()
+        self.engine = impeccable_engine(self.package)
         self.engine.parent.mkdir(parents=True)
         self.engine.write_bytes(b"pinned fake engine")
         self.executable = self.package / "cli.js"
         self.executable.write_text('#!/bin/sh\necho ran > "$MARKER"\n', encoding="utf-8")
         self.executable.chmod(0o755)
-        self.marker = self.root / "marker"
         pins = dict(tools.PINS)
         pin = dict(pins["impeccable"])
         pin["hashes"] = dict(pin["hashes"])
@@ -98,10 +98,12 @@ class ToolIdentityTests(unittest.TestCase):
         )
         craft = self.root / "craft"
         craft.write_text("not the pin", encoding="utf-8")
-        self.assertEqual(
-            tools.tool_identity("craft-anything-cli", str(craft)),
-            (None, "SHA-256 does not match the pin", None),
-        )
+        # Craft has no pin on every platform; a host pin makes this the hash path everywhere.
+        with mock.patch.dict(tools.PINS["craft-anything-cli"]["hashes"], {craft_key(): "0" * 64}):
+            self.assertEqual(
+                tools.tool_identity("craft-anything-cli", str(craft)),
+                (None, "SHA-256 does not match the pin", None),
+            )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unreadable_package_reports_exact_reason(self):
@@ -287,11 +289,11 @@ class ToolIdentityTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_missing_engine_is_unverified_and_shim_never_runs(self):
         self.engine.unlink()
-        with mock.patch.dict(os.environ, {"MARKER": str(self.marker)}):
+        with mock.patch.object(tools, "_spawn") as spawn:
             identity, reason, _ = tools.tool_identity("impeccable", str(self.executable))
-            self.assertIsNone(identity)
-            self.assertEqual(reason, "pinned engine package is missing")
-        self.assertFalse(self.marker.exists())
+        self.assertIsNone(identity)
+        self.assertEqual(reason, "pinned engine package is missing")
+        spawn.assert_not_called()
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unknown_platform_is_unverified(self):
@@ -312,18 +314,24 @@ class ToolIdentityTests(unittest.TestCase):
         (self.package / "package.json").write_text(
             '{"name":"impeccable","version":"9.9.9"}', encoding="utf-8"
         )
-        with mock.patch("piggyback.kit.tools.find", return_value=str(self.executable)):
+        with (
+            mock.patch("piggyback.kit.tools.find", return_value=str(self.executable)),
+            mock.patch.object(tools, "_spawn") as spawn,
+        ):
             stage = kit._impeccable_stage()
         self.assertEqual(stage["state"], "skipped")
         self.assertTrue(stage["reason"].startswith("unverified:"))
-        self.assertFalse(self.marker.exists())
+        spawn.assert_not_called()
 
     def test_craft_stage_skips_hash_mismatch_without_running_the_binary(self):
         binary = self.root / "craft"
         binary.write_text('#!/bin/sh\necho ran > "$MARKER"\n', encoding="utf-8")
         binary.chmod(0o755)
-        with mock.patch("piggyback.kit.tools.find", return_value=str(binary)):
+        with (
+            mock.patch("piggyback.kit.tools.find", return_value=str(binary)),
+            mock.patch.object(tools, "_spawn") as spawn,
+        ):
             stage = kit._craft_stage(self.root / "kit", "example.com", [])
         self.assertEqual(stage["state"], "skipped")
         self.assertTrue(stage["reason"].startswith("unverified:"))
-        self.assertFalse(self.marker.exists())
+        spawn.assert_not_called()

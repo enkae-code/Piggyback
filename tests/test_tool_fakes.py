@@ -11,6 +11,10 @@ def impeccable_engine_key():
     return f"{'linux' if sys.platform == 'linux' else 'darwin'}-{_arch()}"
 
 
+def craft_key():
+    return f"linux-{_arch()}" if sys.platform == "linux" else "darwin-universal"
+
+
 def impeccable_engine(package_dir):
     return (
         package_dir
@@ -26,8 +30,7 @@ def verify_fake(name, executable, *, engine=None):
     """Patch the shared pins to accept one isolated fake install in the test scope."""
     pin = dict(tools.PINS[name])
     if name == "craft-anything-cli":
-        key = "linux-x64" if sys.platform == "linux" else "darwin-universal"
-        pin["hashes"] = {**pin["hashes"], key: _hash(executable)}
+        pin["hashes"] = {**pin["hashes"], craft_key(): _hash(executable)}
     elif name == "rea":
         pin["sha256"] = _hash(executable)
     elif name == "impeccable":
