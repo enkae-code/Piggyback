@@ -765,6 +765,47 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("Borrow conflict:", output)
 
+    def test_font_mark_treats_a_dot_followed_by_space_as_a_boundary(self):
+        reference = {"type": {"families": [{"value": "Arial", "share": 1}]}}
+        output = kit._finding(
+            {
+                "name": "Font finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: Arial. Inter",
+            },
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
+    def test_font_marks_require_a_complete_name_before_dots_and_cuts(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        cases = (
+            ("Primary font: Inter.Display", False),
+            ("Primary font: Foo.Inter", False),
+            ("a" * 113 + ": Inter Display", False),
+            ("a" * 112 + ": Inter.Display", False),
+            ("Primary font: Inter", True),
+            ("Primary font: Inter.", True),
+            ("Primary font: Inter. Body: Arial", True),
+            ("Primary font: Inter Display", False),
+            ("Primary font is Inter", False),
+        )
+        for snippet, marked in cases:
+            with self.subTest(snippet=snippet):
+                output = kit._finding(
+                    {
+                        "name": "Font finding",
+                        "severity": "warning",
+                        "file": "index.html",
+                        "snippet": snippet,
+                    },
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
+
     def test_font_marks_match_only_the_capped_snippet(self):
         reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
         finding = {
