@@ -345,7 +345,8 @@ def main():
     except (OSError, ValueError) as exc:
         spec = None
         step("spec", input_text=str(exc), acceptable=())
-    doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
+    engine = f"piggyback-design[measure] @ {wheels[0].as_uri()}"
+    doctor_cmd = ["uvx", "--from", engine, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
     label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
@@ -439,7 +440,7 @@ def main():
             [
                 "uvx",
                 "--from",
-                spec,
+                engine,
                 "piggyback",
                 "kit",
                 url,
@@ -472,7 +473,7 @@ def main():
             [
                 "uvx",
                 "--from",
-                spec,
+                engine,
                 "piggyback",
                 "kit",
                 "check",

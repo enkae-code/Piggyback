@@ -528,6 +528,116 @@ class CleanInstallParsingTests(unittest.TestCase):
                 )
             )
 
+    def test_main_runs_every_engine_call_from_candidate_wheel(self):
+        import json
+        import sys
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            wheel = wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl"
+            wheel.touch()
+            out = root / "out"
+            calls = []
+            doctor_calls = 0
+
+            def run(argv, **kwargs):
+                nonlocal doctor_calls
+                calls.append(argv)
+                output = "stubbed subprocess ran"
+                if argv[0].endswith("npx"):
+                    installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                    installed.parent.mkdir(parents=True)
+                    installed.write_bytes(
+                        (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                    )
+                elif "doctor" in argv:
+                    doctor_calls += 1
+                    output = (
+                        'Install the browser with: uvx --from "piggyback-design[measure]=='
+                        f'{__version__}" playwright install chromium'
+                        if doctor_calls == 1
+                        else "browser: starts with sandbox (chromium)"
+                    )
+                elif "kit" in argv and "check" in argv:
+                    kit = Path(argv[argv.index("--kit") + 1])
+                    url = argv[argv.index("--build") + 1]
+                    import hashlib
+
+                    state = {
+                        "build": hashlib.sha256(url.encode()).hexdigest(),
+                        "attempts": [
+                            {
+                                "n": 1,
+                                "open": [],
+                                "fixed": [],
+                                "uncomparable": [],
+                                "warnings": 0,
+                                "anchors": {},
+                            }
+                        ],
+                    }
+                    (kit / "CHECK.md").write_text(
+                        "# Check\n\n## Attempt 1\n<!-- piggyback-check "
+                        + json.dumps(state)
+                        + " -->\n",
+                        encoding="utf-8",
+                    )
+                elif argv[0].endswith("uvx") and "--out" in argv:
+                    kit = Path(argv[argv.index("--out") + 1])
+                    kit.mkdir()
+                    (kit / "kit.json").write_text(
+                        json.dumps({"piggyback": __version__, "stages": {}})
+                    )
+                return SimpleNamespace(returncode=0, stdout=output)
+
+            with (
+                patch.object(
+                    clean_install.shutil, "which", side_effect=lambda name, **_kw: f"/stub/{name}"
+                ),
+                patch.object(clean_install.subprocess, "run", side_effect=run),
+                patch.object(clean_install.platform, "platform", return_value="stub"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(SCRIPT),
+                        "--repo",
+                        str(SCRIPT.parents[1]),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+            ):
+                status = clean_install.main()
+
+            self.assertEqual(status, 0)
+            engine = f"piggyback-design[measure] @ {wheel.as_uri()}"
+            engine_calls = [argv for argv in calls if argv[0] == "uvx" and "piggyback" in argv]
+            self.assertTrue(any("doctor" in argv for argv in engine_calls))
+            self.assertTrue(any("kit" in argv and "check" not in argv for argv in engine_calls))
+            self.assertTrue(any("kit" in argv and "check" in argv for argv in engine_calls))
+            for argv in engine_calls:
+                self.assertEqual(argv[argv.index("--from") + 1], engine)
+            browser = next(argv for argv in calls if "playwright" in argv and "install" in argv)
+            self.assertEqual(
+                browser,
+                [
+                    "uvx",
+                    "--from",
+                    f"piggyback-design[measure]=={__version__}",
+                    "playwright",
+                    "install",
+                    "chromium",
+                ],
+            )
+
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
         import hashlib
         import json
