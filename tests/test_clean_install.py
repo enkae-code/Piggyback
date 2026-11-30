@@ -87,10 +87,21 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_cold_browser_requires_missing_report(self):
         self.assertEqual(
-            clean_install.cold_browser_findings("browser: starts with sandbox (chrome)"),
+            clean_install.cold_browser_findings("browser: starts with sandbox (chrome)", False),
             ["doctor-cold-browser-present"],
         )
-        self.assertEqual(clean_install.cold_browser_findings("browser: missing"), [])
+        self.assertEqual(
+            clean_install.cold_browser_findings("browser: starts with sandbox (chrome)", True),
+            [],
+        )
+        self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", True))
+        self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", False))
+        self.assertEqual(clean_install.cold_browser_findings("browser: missing", False), [])
+        self.assertTrue(clean_install.browser_cold("browser: missing", True))
+
+    def test_ci_clean_install_never_allows_preinstalled_browser(self):
+        workflow = SCRIPT.parents[1] / ".github/workflows/ci.yml"
+        self.assertNotIn("--allow-preinstalled-browser", workflow.read_text())
 
     def test_doctor_plugs_require_platform_specific_identity(self):
         root = Path("/clean")

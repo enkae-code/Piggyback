@@ -93,7 +93,9 @@ npm install --global --ignore-scripts impeccable@4.11.1
 npm install --global --ignore-scripts rea-agents@6.10.1
 ```
 
-Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
+Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full.
+
+On Ubuntu 26.04, AppArmor lets Playwright's bundled browser use its sandbox only from its default folder, `~/.cache/ms-playwright` under `/home`: with `PLAYWRIGHT_BROWSERS_PATH` set elsewhere, or a home folder outside `/home`, it stops with "No usable sandbox". An installed Google Chrome is used first and isn't affected. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
 
 Without an agent, `piggyback` opens the local screen. With pip, install the pinned spec and Playwright's Chromium:
 

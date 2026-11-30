@@ -79,8 +79,16 @@ def inherited_plug_findings(output, root):
     ]
 
 
-def cold_browser_findings(output):
-    return ["doctor-cold-browser-present"] if "browser: starts with sandbox" in output else []
+def cold_browser_findings(output, allow_preinstalled=False):
+    return (
+        ["doctor-cold-browser-present"]
+        if "browser: starts with sandbox" in output and not allow_preinstalled
+        else []
+    )
+
+
+def browser_cold(output, install_succeeded):
+    return "browser: missing" in output and install_succeeded
 
 
 def doctor_plug_findings(output, root, pins, windows):
@@ -161,6 +169,7 @@ def main():
     parser.add_argument("--wheel-dir", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--plugs", action="store_true")
+    parser.add_argument("--allow-preinstalled-browser", action="store_true")
     args = parser.parse_args()
     repo, wheel_dir, out = (p.resolve() for p in (args.repo, args.wheel_dir, args.out))
     wheels = (
@@ -302,14 +311,21 @@ def main():
     doctor_cmd = ["uvx", "--from", spec, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
-    findings = cold_browser_findings(cold)
+    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
+    browser_label = label.group(1) if label else "missing"
+    findings = cold_browser_findings(cold, args.allow_preinstalled_browser)
     failures.extend(findings)
     inherited_findings = inherited_plug_findings(cold, root)
     findings.extend(inherited_findings)
     if args.plugs:
         failures.extend(inherited_findings)
     if browser_present:
-        step("browser-install", input_text="browser already present")
+        state = (
+            f"browser preinstalled ({browser_label}); allowed by --allow-preinstalled-browser"
+            if args.allow_preinstalled_browser
+            else "browser already present"
+        )
+        step("browser-install", input_text=state)
     else:
         try:
             argv = browser_install_argv(cold, spec)
@@ -454,6 +470,19 @@ def main():
     server.shutdown()
     server.server_close()
 
+    browser_is_cold = browser_cold(
+        cold,
+        bool(
+            next(
+                (
+                    record["exit_code"] == 0
+                    for record in records
+                    if record["name"] == "browser-install"
+                ),
+                False,
+            )
+        ),
+    )
     summary = {
         "version": version,
         "environment_keys": sorted(env),
@@ -462,6 +491,7 @@ def main():
         "node": versions["node"],
         "uv": versions["uv"],
         "platform": platform.platform(),
+        "browser_cold": browser_is_cold,
         "home_sizes_bytes": {
             "label": "on disk after the cold pass, not network bytes",
             "entries": sizes,
@@ -485,7 +515,13 @@ def main():
             f"| {record['name']} | {record['exit_code']} | {record['seconds']} | {output} |"
         )
     (out / "clean-install.md").write_text(
-        "# Clean install\n\nHosted runner images are not bare machines. Sizes are on disk after "
+        "# Clean install\n\nBrowser: "
+        + (
+            "installed cold"
+            if browser_is_cold
+            else f"preinstalled ({browser_label}), not a cold install"
+        )
+        + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
         "the cold pass, not network bytes.\n\n| Step | Exit | Seconds | Output / state |\n"
         "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
         encoding="utf-8",
