@@ -56,7 +56,8 @@ class VersionPinTests(unittest.TestCase):
 
         def drift(text):
             """Check each documented install command at its own target boundary."""
-            text = re.sub(r"\\\r?\n", " ", text)  # a shell continuation joins its lines
+            # sh deletes a backslash-newline, even inside a word, so the lines join with nothing.
+            text = re.sub(r"\\\r?\n", "", text)
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
@@ -182,6 +183,7 @@ class VersionPinTests(unittest.TestCase):
             "npx skills@1.9.0 install enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 i enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 \\\nadd enkae-code/piggyback --skill piggyback",
+            "npx skills@1.9.0 ad\\\nd enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
@@ -193,6 +195,7 @@ class VersionPinTests(unittest.TestCase):
             f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
             f'npx skills@1.9.0 add "enkae-code/piggyback@v{__version__}" --skill piggyback',
             f"npx skills@1.9.0 \\\nadd enkae-code/piggyback@v{__version__} --skill piggyback",
+            f"npx skills@1.9.0 ad\\\nd enkae-code/piggyback@v{__version__} --skill piggyback",
         ):
             with self.subTest(accepts=text):
                 self.assertEqual(drift(text), [])
