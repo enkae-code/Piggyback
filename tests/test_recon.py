@@ -144,6 +144,29 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_endtrigger_targets_survive_confirmation_independently(self):
+        source = (
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',"
+            "start:'top bottom',end:'bottom top'})"
+        )
+        expected = [(".first", "start"), (".last", "end")]
+
+        result = recon.recover([source], CAPTURE)
+        recon.confirm(result, lambda selectors: {".first", ".last"})
+        self.assertEqual([(row["target"], row["property"]) for row in result["values"]], expected)
+
+        result = recon.recover([source], CAPTURE)
+        recon.confirm(result, lambda selectors: {".first"})
+        self.assertEqual(
+            [(row["target"], row["property"]) for row in result["values"]],
+            [(".first", "start"), ("unknown", "end")],
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_adversarial_sources_do_not_poison_next_script(self):
         for kind, bad in {
             "huge": GOOD + b";" * recon.schema.MAX_SOURCE,
