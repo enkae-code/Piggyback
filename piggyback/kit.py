@@ -236,7 +236,7 @@ def _build(url, folder, text, allow_loopback):
     write_new(folder / "MOTION.md", motion_mod.build(samples) + motion_mod.recon_section(recon))
     write_new(
         folder / "DESIGN.md",
-        brief_mod.design_md(fp) + "\n" + motion_mod.design_section(samples, recon),
+        brief_mod.design_md(fp, fonts=False) + "\n" + motion_mod.design_section(samples, recon),
     )
     impeccable = _impeccable_stage()
     if tools.unsafe_tree(folder):  # a link outside the optional stages: the whole kit is refused
@@ -915,7 +915,10 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "site"
         stage.mkdir()
-        _write_name(stage / "DESIGN.md", files["DESIGN.md"])
+        _write_name(
+            stage / "DESIGN.md",
+            brief_mod.stage_design(ref, utf8_text(files["DESIGN.md"], "DESIGN.md")).encode("utf-8"),
+        )
         skipped = None
         copy_notes = ""
         if workspace is not None:

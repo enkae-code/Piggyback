@@ -325,24 +325,24 @@ def _colour_tokens(ref):
     return found
 
 
-def _typography_lines(ref):
+def _typography_lines(ref, *, fonts=True):
     sizes = [f"{fp.fmt(size)}px" for size in _sizes(fp.get(ref, "type", "font_size"))]
-    fonts = _font_names(fp.get(ref, "type", "families"))
+    names = _font_names(fp.get(ref, "type", "families")) if fonts else []
     lines = []
     if sizes:
         lines += ["  scale:"] + [f"    {_quote(px[:-2])}: {_quote(px)}" for px in sizes]
-    if fonts:
-        lines += ["  body:", f"    fontFamily: {_quote(', '.join(fonts))}"]
+    if names:
+        lines += ["  body:", f"    fontFamily: {_quote(', '.join(names))}"]
     return ["typography:"] + lines if lines else []
 
 
-def _front(ref):
+def _front(ref, *, fonts=True):
     """YAML frontmatter: only the tokens Impeccable reads (colors, typography, rounded)."""
     lines = ['name: "Reference"']
     colours = [f"  {key}: {_quote(hex_)}" for key, hex_ in _colour_tokens(ref)]
     if colours:
         lines += ["colors:"] + colours
-    lines += _typography_lines(ref)
+    lines += _typography_lines(ref, fonts=fonts)
     radii = _sizes(fp.get(ref, "radius"))
     # Impeccable treats a radius as a pill only under the key "full"; one pill token is enough.
     rounded = [("full", radii[0])] if radii and radii[0] >= PILL_PX else []
@@ -374,6 +374,15 @@ def _body(ref):
     return "\n\n".join(blocks)
 
 
-def design_md(ref):
+def design_md(ref, *, fonts=True):
     """DESIGN.md for ONE reference: measured tokens in frontmatter, then a short markdown body."""
-    return "---\n" + "\n".join(_front(ref)) + "\n---\n\n" + _body(ref) + "\n"
+    return "---\n" + "\n".join(_front(ref, fonts=fonts)) + "\n---\n\n" + _body(ref) + "\n"
+
+
+def stage_design(ref, frozen_text):
+    """Restore Impeccable's measured font token in a frozen kit DESIGN.md copy."""
+    closing = frozen_text.find("\n---\n", 4) if frozen_text.startswith("---\n") else -1
+    if closing < 0:
+        return frozen_text
+    body = frozen_text[closing + len("\n---\n") :]
+    return "---\n" + "\n".join(_front(ref)) + "\n---\n" + body

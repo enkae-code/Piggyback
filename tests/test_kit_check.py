@@ -145,6 +145,29 @@ class KitCheckTests(unittest.TestCase):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("Side-tab accent border", text)
 
+    def test_impeccable_receives_frozen_reference_fonts_but_kit_design_does_not(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md")
+        }
+        (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
+        seen = self.fake.parent / "seen-design.md"
+        self.fake.write_text(
+            f"#!{sys.executable}\nimport json, os, shutil, sys\n"
+            "shutil.copyfile(os.path.join(sys.argv[-1], 'DESIGN.md'), "
+            "os.path.join(os.path.dirname(os.path.abspath(__file__)), 'seen-design.md'))\n"
+            "print(json.dumps([]))\n",
+            encoding="utf-8",
+        )
+        self.check()
+        staged = seen.read_text(encoding="utf-8")
+        own = (self.kit / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertIn('fontFamily: "Mona Sans"', staged)
+        self.assertNotIn("fontFamily:", own)
+
     def test_detect_findings_are_escaped_and_carry_no_absolute_path(self):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("border-left \\| \\`x\\`", text)
@@ -610,7 +633,7 @@ class KitCheckTests(unittest.TestCase):
             encoding="utf-8",
         )
         text = self.check().read_text(encoding="utf-8")
-        self.assertIn("name: x", text)
+        self.assertIn('name: "Reference"', text)
         self.assertNotIn("workspace design", text)
         self.assertIn("workspace DESIGN.md ignored; the kit's frozen DESIGN.md is used.", text)
 

@@ -572,6 +572,17 @@ def front_lines(text):
 
 
 class DesignMdTests(unittest.TestCase):
+    def test_stage_design_restores_fonts_in_frontmatter_and_preserves_the_body(self):
+        ref = {"type": {"families": [{"value": "Mona Sans", "share": 1}]}}
+        frozen = '---\nname: "Frozen"\n---\n\nbody byte-for-byte\n'
+        staged = brief_mod.stage_design(ref, frozen)
+        self.assertIn('    fontFamily: "Mona Sans"', front_lines(staged))
+        self.assertEqual(staged.split("\n---\n", 1)[1], frozen.split("\n---\n", 1)[1])
+
+    def test_stage_design_leaves_text_without_frontmatter_unchanged(self):
+        text = "no front matter\n"
+        self.assertEqual(brief_mod.stage_design({}, text), text)
+
     def test_frontmatter_contains_only_typed_tokens(self):
         ref = load("ref.json")
         font = "字" * 60 + "_9.-"

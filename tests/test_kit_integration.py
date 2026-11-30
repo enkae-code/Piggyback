@@ -61,16 +61,8 @@ def design_body(test, text):
     test.assertEqual(first, "")
     test.assertNotRegex(front, r"`|~{3}")
     test.assertNotIn(PAGE_FILE, front)
-    for line in front.splitlines():
-        if PAGE_MARK in line:
-            test.assertRegex(line, r'^    fontFamily: "[\w .,-]+"$')
-            fonts = json.loads(line.partition(": ")[2]).split(", ")
-            test.assertLessEqual(len(fonts), 8)
-            test.assertIn(PAGE_MARK + "font", fonts)
-            for font in fonts:
-                test.assertRegex(font, r"^[\w .-]{1,64}$")
-                if PAGE_MARK in font:
-                    test.assertEqual(font, PAGE_MARK + "font")
+    test.assertNotIn(PAGE_MARK, front)
+    test.assertNotRegex(front, r"fontFamily:")
     return body
 
 
@@ -403,7 +395,10 @@ class KitScrollIntegration(unittest.TestCase):
 
             with mock.patch.object(tools, "run", observe):
                 self.assertEqual(main(["kit", "check", *args, "--allow-loopback"]), 0)
-            self.assertEqual(staged, [(out / "DESIGN.md").read_bytes()])
+            self.assertEqual(len(staged), 1)
+            staged_text = staged[0].decode("utf-8")
+            self.assertIn("fontFamily:", staged_text)
+            self.assertNotIn("fontFamily:", (out / "DESIGN.md").read_text())
             self.assertFalse((out / "rea").exists())
             self.assertFalse((out / "impeccable").exists())
             self.assertIn(
