@@ -137,18 +137,46 @@ class ToolIdentityTests(unittest.TestCase):
     def test_file_hash_enforces_cap_while_reading(self):
         path = self.root / "large"
         path.write_bytes(b"larger than cap")
-        real_fstat = os.fstat
+        real_fstat, real_fdopen = os.fstat, os.fdopen
+        reads = []
 
         def report_within_cap(fd):
             result = real_fstat(fd)
             return type("Stat", (), {"st_mode": result.st_mode, "st_size": 4})()
 
+        class BoundedReads:
+            """Refuses a read with no size, and any read that would pass the cap plus one byte."""
+
+            def __init__(self, handle):
+                self.handle, self.seen = handle, 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.handle.close()
+
+            def fileno(self):
+                return self.handle.fileno()
+
+            def read(self, size=-1):
+                reads.append(size)
+                if size is None or size < 0 or self.seen + size > 5:
+                    raise AssertionError(f"unbounded or over-cap read: {size}")
+                chunk = self.handle.read(size)
+                self.seen += len(chunk)
+                return chunk
+
         with (
             mock.patch.object(tools, "HASH_MAX_BYTES", 4),
             mock.patch.object(tools.os, "fstat", side_effect=report_within_cap),
+            mock.patch.object(
+                tools.os, "fdopen", side_effect=lambda *a, **k: BoundedReads(real_fdopen(*a, **k))
+            ),
             self.assertRaisesRegex(ValueError, "file exceeds identity hash limit"),
         ):
             tools._file_hash(path)
+        self.assertEqual(reads, [5])  # the first read asks for the cap plus one byte, then refuses
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are unavailable")
