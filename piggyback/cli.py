@@ -235,7 +235,7 @@ def _unwind_on_stop():
 def _doctor_tool(name, env):
     found = tools.find(env, name)
     if found:
-        identity, reason = tools.tool_identity(name, found)
+        identity, reason, _ = tools.tool_identity(name, found)
         if identity:
             print(f"{name}: found at {found}, verified ({identity['version']})")
             return

@@ -129,14 +129,14 @@ def _craft_identity(path, pin, key, arch):
 
 
 def tool_identity(name, executable):
-    """Return (identity, reason); never invoke the executable to discover its identity."""
+    """Return (identity, reason, launch); never invoke the executable to discover its identity."""
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
     machine = platform.machine().lower()
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
     if sys.platform == "win32":
-        return None, "add-on tools aren't verified on Windows yet"
+        return None, "add-on tools aren't verified on Windows yet", None
     if key is None or arch is None:
-        return None, "platform isn't verified"
+        return None, "platform isn't verified", None
     path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
         expected, file_to_hash = {
@@ -144,16 +144,18 @@ def tool_identity(name, executable):
             "rea": lambda: _rea_identity(path, pin),
             "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
         }[name]()
+        if name == "rea" and path != file_to_hash.resolve():
+            return None, "launcher is not the pinned entry point", None
         actual = _file_hash(file_to_hash)
         if expected is None:
-            return None, "platform isn't verified"
+            return None, "platform isn't verified", None
         if actual != expected:
-            return None, "SHA-256 does not match the pin"
-        return {"version": pin["version"], "sha256": actual}, None
+            return None, "SHA-256 does not match the pin", None
+        return {"version": pin["version"], "sha256": actual}, None, str(file_to_hash.resolve())
     except _Unverified as exc:
-        return None, str(exc)
+        return None, str(exc), None
     except (OSError, ValueError, json.JSONDecodeError):
-        return None, "installation identity could not be read"
+        return None, "installation identity could not be read", None
 
 
 ENV_KEYS = ("PATH", "HOME")

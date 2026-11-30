@@ -1216,15 +1216,18 @@ class KitReaTests(KitCase):
             json.dumps({"name": "rea-agents", "version": "9.9.9"}), encoding="utf-8"
         )
         with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
             mock.patch.dict(os.environ, {"PIGGYBACK_REA": str(entry)}),
-            mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+            mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure) as measure,
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
             mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
         ):
             path = kit.make(URL, self.root / "kit", "a landing page")
+        self.assertIsNone(measure.call_args.kwargs["rea_binary"])
         stage = json.loads(path.read_text(encoding="utf-8"))["stages"]["rea"]
         self.assertEqual(stage["state"], "skipped")
-        self.assertTrue(stage["reason"].startswith("unverified:"))
+        self.assertEqual(stage["reason"], "unverified: package version does not match the pin")
         self.assertFalse(marker.exists())
 
     @unittest.skipUnless(

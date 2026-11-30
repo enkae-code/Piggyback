@@ -99,8 +99,8 @@ class DoctorTests(unittest.TestCase):
                 patch(
                     "piggyback.cli.tools.tool_identity",
                     side_effect=[
-                        ({"version": "4.11.1", "sha256": "a" * 64}, None),
-                        (None, "wrong hash"),
+                        ({"version": "4.11.1", "sha256": "a" * 64}, None, "/verified/engine"),
+                        (None, "wrong hash", None),
                     ],
                 ),
             ):
@@ -115,7 +115,6 @@ class DoctorTests(unittest.TestCase):
             "craft-anything-cli: missing (optional stage); install with: release v0.6.1:",
             output,
         )
-        print(output)
 
     def test_missing_playwright_reports_pinned_install_command(self):
         with tempfile.TemporaryDirectory() as tmp:

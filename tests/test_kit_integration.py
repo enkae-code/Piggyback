@@ -127,10 +127,10 @@ def check_kit_file(test, path):
 class KitScrollIntegration(unittest.TestCase):
     def require_plug(self, env, binary):
         found = tools.find(env, binary)
-        identity, reason = (
+        identity, reason, _ = (
             tools.tool_identity(binary if binary != "rea" else "rea", found)
             if found
-            else (None, None)
+            else (None, None, None)
         )
         if found is None or identity is None:
             if os.environ.get("PIGGYBACK_REQUIRE_PLUGS") == "1":
