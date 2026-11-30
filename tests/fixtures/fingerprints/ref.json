@@ -1,5 +1,6 @@
 {
   "viewport": {"width": 1440, "height": 900},
+  "capture": {"viewport": {"width": 1440, "height": 900}, "effective_viewport": {"window": [1440, 900], "layout_width": 1440, "dpr": 1}},
   "type": {
     "font_size": [{"value": "56px", "share": 0.3}, {"value": "16px", "share": 0.6}, {"value": "14px", "share": 0.1}],
     "line_height": [{"value": "58px", "share": 0.3}, {"value": "24px", "share": 0.7}],

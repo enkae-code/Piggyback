@@ -157,14 +157,14 @@ class KitStartup(unittest.TestCase):
         self.assertIn(b"the kit must be a real folder, not a link", done.stderr)
 
     def test_an_out_of_range_viewport_refuses_to_start(self):
-        with_fingerprint(self.kit, lambda d: d["viewport"].update(width=10**6))
+        with_fingerprint(self.kit, lambda d: d["capture"]["viewport"].update(width=10**6))
         done = cli("--kit", str(self.kit))
         self.assertEqual(done.returncode, 1)
         self.assertIn(b"the reference viewport is out of range", done.stderr)
         self.assertEqual(done.stdout, b"")
 
     def test_a_reference_without_a_viewport_refuses_to_start(self):
-        with_fingerprint(self.kit, lambda d: d.pop("viewport"))
+        with_fingerprint(self.kit, lambda d: d["capture"].pop("viewport"))
         done = cli("--kit", str(self.kit))
         self.assertEqual(done.returncode, 1)
         self.assertIn(b"the reference has no viewport size", done.stderr)
@@ -302,7 +302,7 @@ class KitMode(unittest.TestCase):
         )
 
     def test_check_refuses_an_out_of_range_viewport_without_measuring(self):
-        with_fingerprint(self.kit, lambda d: d["viewport"].update(height=10**6))
+        with_fingerprint(self.kit, lambda d: d["capture"]["viewport"].update(height=10**6))
         # Startup refuses this kit; check must refuse it again on its own, without measuring.
         with mock.patch("piggyback.kit.readiness"):
             session = kit_session(self.kit, BUILD_URL, self.fake)

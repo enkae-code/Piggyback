@@ -653,7 +653,9 @@ class ReceiptScopeMotionTests(unittest.TestCase):
         )
 
     def test_receipt_absent_when_not_captured(self):
-        self.assertNotIn("- Capture:", brief_mod.brief([load("ref.json")]))
+        ref = load("ref.json")
+        del ref["capture"]
+        self.assertNotIn("- Capture:", brief_mod.brief([ref]))
 
     def test_receipt_url_is_cleaned(self):
         capture = {**self.CAPTURE, "final_url": "https://x.example/[a](b)\n## Borrow"}
