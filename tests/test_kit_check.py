@@ -176,8 +176,8 @@ class KitCheckTests(unittest.TestCase):
             for name in ("fingerprint.json", "DESIGN.md")
         }
         (self.kit / "kit.json").write_text(json.dumps({"artifacts": digests}))
-        seen = self.fake.parent / "seen-design.md"
-        self.fake.write_text(
+        seen = self.engine.parent / "seen-design.md"
+        self.write_engine(
             f"#!{sys.executable}\nimport json, os, shutil, sys\n"
             "shutil.copyfile(os.path.join(sys.argv[-1], 'DESIGN.md'), "
             "os.path.join(os.path.dirname(os.path.abspath(__file__)), 'seen-design.md'))\n"
@@ -199,7 +199,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(kit.redact("bad #fff and a_b"), "bad \\#fff and a\\_b")
 
     def test_impeccable_page_text_is_literal_inside_page_data(self):
-        self.fake.write_text(
+        self.write_engine(
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps([{'name':'literal', 'severity':'warning', "
             "'file':'index.html', 'snippet':'#fff <div class=\\\"a_b\\\"> *'}]))\n"
