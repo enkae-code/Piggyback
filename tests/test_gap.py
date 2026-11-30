@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from piggyback import fingerprint as fp
@@ -181,6 +182,47 @@ class CappedMotionTests(unittest.TestCase):
         ref = {"motion": [{"kind": "a", "count": 1, "lossy": True}, {"kind": "b", "count": 1}]}
         build = {"motion": [{"kind": "a", "count": 1}]}
         self.assertIn("motion_total", [p.concept for p in gap_mod.gap(ref, build)])
+
+    def test_long_reach_signature_keeps_counts_and_bounds_property_preview(self):
+        props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]
+        identity = ("k" * 30, tuple(props), 123456789.5, -123456789.5, "e" * 200)
+        rows = gap_mod._count_rows({identity: 987654321}, {identity: 123456789})
+        rendered = gap_mod.render(
+            [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
+        )
+
+        self.assertIn(gap_mod._signature_timing(123456789.5, -123456789.5, "e" * 200), rendered)
+        self.assertIn("9.87654e+08 → 1.23457e+08 elements", rendered)
+        self.assertIn("k" * 30, rendered)
+        self.assertIn("3 custom properties", rendered)
+        preview = gap_mod._signature_props(tuple(props))
+        shown = [name for name in props if not name.startswith("--") and name in preview]
+        omitted = re.search(r"(\d+) more", preview)
+        self.assertIsNotNone(omitted)
+        self.assertEqual(len(shown) + int(omitted[1]), 60)
+
+    def test_long_absence_signature_keeps_timing_when_rendered(self):
+        props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]
+        identity = ("k" * 30, tuple(props), 123456789.5, -123456789.5, "e" * 200)
+        rows = gap_mod._absent_rows(
+            {identity: 987654321}, {}, "present in reference, absent in build"
+        )
+        rendered = gap_mod.render(
+            [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
+        )
+
+        self.assertIn(gap_mod._signature_timing(123456789.5, -123456789.5, "e" * 200), rendered)
+        self.assertIn("9.87654e+08 elements", rendered)
+
+    def test_long_signature_properties_have_a_separate_budget(self):
+        props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]
+        self.assertLessEqual(len(gap_mod._signature_props(tuple(props))), 170)
+
+    def test_signature_properties_keep_existing_short_text(self):
+        self.assertEqual(
+            gap_mod._signature_props(("opacity", "transform", "--x")),
+            "opacity, transform, 1 custom property",
+        )
 
     def test_motion_signatures_are_literal_inside_fenced_rows(self):
         common = {

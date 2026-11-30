@@ -139,12 +139,33 @@ def _counts(rows):
     return totals
 
 
+MOTION_PROPERTY_PREVIEW_LIMIT = (
+    170  # protects timing and counts from render's 512-character page-data cap
+)
+
+
+def _property_preview(names, custom_text):
+    shown = []
+    for name in names:
+        candidate = shown + [name]
+        omitted = len(names) - len(candidate)
+        preview = candidate + ([f"{omitted} more"] if omitted else [])
+        if custom_text:
+            preview.append(custom_text)
+        if len(", ".join(preview)) > MOTION_PROPERTY_PREVIEW_LIMIT:
+            break
+        shown.append(name)
+    omitted = len(names) - len(shown)
+    if omitted:
+        shown.append(f"{omitted} more")
+    return ", ".join(shown + ([custom_text] if custom_text else []))
+
+
 def _signature_props(props):
     names = [fp.page_text(prop, 40) for prop in props if not prop.startswith("--")]
     custom = sum(prop.startswith("--") for prop in props)
-    if custom:
-        names.append(f"{custom} custom propert{'y' if custom == 1 else 'ies'}")
-    return ", ".join(names) or "properties not measured"
+    custom_text = f"{custom} custom propert{'y' if custom == 1 else 'ies'}" if custom else None
+    return _property_preview(names, custom_text) or "properties not measured"
 
 
 def _signature_timing(duration, delay, easing):
