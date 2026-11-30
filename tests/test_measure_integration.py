@@ -612,17 +612,18 @@ class BrowserErrorOutputTests(unittest.TestCase):
                         *extra,
                         "--allow-loopback",
                     ]
-                    stderr = io.StringIO()
-                    with (
-                        contextlib.redirect_stderr(stderr),
-                        contextlib.redirect_stdout(io.StringIO()),
-                    ):
+                    stderr, stdout = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
                         code = main(args)
                     self.assertEqual(code, code_expected, stderr.getvalue())
                     if code_expected:
                         self.assertIn("/canary-reached", self.hits)
-                        self.assertIn(browser_failed, stderr.getvalue())
+                        # The whole line, so text added around the sentence fails too.
+                        self.assertIn(
+                            f"{command} failed: {browser_failed}", stderr.getvalue().splitlines()
+                        )
                         self.assertNotIn("CANARY-7f3a", stderr.getvalue())
+                        self.assertNotIn("CANARY-7f3a", stdout.getvalue())
 
 
 if __name__ == "__main__":
