@@ -6,6 +6,7 @@ drives the build. Rows: pinned fixed or sticky elements first, then CSS animatio
 transform and opacity changes.
 """
 
+import json
 import re
 
 from . import fingerprint as fp
@@ -369,12 +370,15 @@ def _recon_line(row):
         return None
     target, prop, value, unit = (row.get(k) for k in ("target", "property", "value", "unit"))
     capture, sha, span = (row.get(k) for k in ("capture_id", "source_sha256", "span"))
-    if not (_hex_id(capture, 32) and _hex_id(sha, 64) and _valid_span(span)):
+    valid = (_hex_id(capture, 32), _hex_id(sha, 64), _valid_span(span))
+    if not all(valid):
         return None
-    if not ((target == "unknown" or valid_target(target)) and valid_value(prop, value, unit)):
+    valid = (any((target == "unknown", valid_target(target))), valid_value(prop, value, unit))
+    if not all(valid):
         return None
     receipt = f"capture {capture}; sha256 {sha}; span [{span[0]}, {span[1]})"
-    return f"{target} {prop}: {value} {unit}; {receipt}"
+    printed = value if isinstance(value, str) else json.dumps(value)
+    return f"{target} {prop}: {printed} {unit}; {receipt}"
 
 
 def _count(n):
@@ -386,10 +390,16 @@ def recon_section(recon):
     rows = _recon_rows(recon)
     if rows is None:
         return heading + "Not measured. The number of script motion values is unknown.\n"
+    heading += (
+        "Values are matched by call and option names (GSAP-style `to`, `from`, `fromTo` and "
+        "`timeline` calls, `ScrollTrigger.create`, Motion-style `animate` and `useScroll`, Lenis "
+        "options, and CSS `transition` and `animation` values set from script), not by proving "
+        "which library made a call. A library's own code can add a few values whose target is "
+        "unknown. Bare numbers are read as seconds, as GSAP and Motion use them.\n\n"
+    )
     if rows:
         heading += fp.page_data(rows, max(map(len, rows))) + "\n\n"
-    missed = recon["unvalidated"] + len(recon["values"]) - len(rows)
-    lost = recon["unmeasured_scripts"]
+    missed, lost = _recon_counts(recon, rows)
     summary = f"Values that couldn't be validated: {missed}."
     if lost:
         summary += f" {lost} scripts not measured; their value count is unknown."
@@ -404,6 +414,10 @@ def _recon_rows(recon):
     if not all(map(_count, (missed, lost))):
         return None
     return [line for row in recon["values"] if (line := _recon_line(row)) is not None]
+
+
+def _recon_counts(recon, rows):
+    return recon["unvalidated"] + len(recon["values"]) - len(rows), recon["unmeasured_scripts"]
 
 
 def _table(data):
@@ -454,13 +468,22 @@ def _design_recon_line(recon):
     rows = _recon_rows(recon)
     if rows is None:
         return "Script motion values: not measured."
+    missed, lost = _recon_counts(recon, rows)
     if not rows:
+        if missed or lost:
+            return (
+                "Script motion values: none validated. MOTION.md gives the counts that couldn't "
+                "be validated or measured."
+            )
         return "Script motion values: 0 found."
-    return (
+    line = (
         f"Script motion values: {len(rows)} read from the page's scripts, "
         "with receipts in MOTION.md. Don't apply a value whose target is unknown "
         "to a guessed component."
     )
+    if missed or lost:
+        line += " MOTION.md also gives the counts that couldn't be validated or measured."
+    return line
 
 
 def design_section(data, recon):

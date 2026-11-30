@@ -562,24 +562,35 @@ class DesignMotionTests(unittest.TestCase):
     def test_summary_ids_and_unassigned_animation_match_motion_rows(self):
         table = motion.build(self.data)
         section = motion.design_section(self.data, None)
-        roles = {
-            f"M{n}": line.split("|", 3)[2].strip()
-            for n, line in enumerate(
-                (line for line in table.splitlines() if line.startswith("| M")), 1
-            )
-        }
+        rows = {}
+        for line in table.splitlines():
+            if line.startswith("| M"):
+                cells = [cell.strip() for cell in line.strip("| ").split("|")]
+                rows[cells[0]] = (cells[1], cells[3])
         blocks = re.findall(r"^(`{3,})page-data\n(.*?)^\1$", section, re.M | re.S)
         groups = "\n".join(body for _, body in blocks)
+        resolved = {}
         for line in groups.splitlines():
-            ids, _ = line.split(": ", 1)
+            ids, values = line.split(": ", 1)
+            role = values.split("; ", 1)[0]
             for row_id in ids.split(", "):
-                self.assertNotEqual(roles[row_id], motion.NOT_MEASURED)
-        animation_id = next(row_id for row_id, role in roles.items() if role == motion.NOT_MEASURED)
+                self.assertIn(row_id, rows)
+                self.assertEqual(rows[row_id][0], role)
+                self.assertNotEqual(rows[row_id][0], motion.NOT_MEASURED)
+                resolved[row_id] = role
+        self.assertEqual(
+            set(resolved),
+            {row_id for row_id, (role, _) in rows.items() if role != motion.NOT_MEASURED},
+        )
         unassigned = next(
             line for line in section.splitlines() if line.startswith("Unassigned signals")
         )
-        self.assertIn(animation_id, unassigned)
-        self.assertNotIn(animation_id, groups)
+        unassigned_ids = unassigned.split("(", 1)[1].split(")", 1)[0].split(", ")
+        self.assertEqual(
+            unassigned_ids,
+            [row_id for row_id, (role, _) in rows.items() if role == motion.NOT_MEASURED],
+        )
+        self.assertTrue(all(rows[row_id][0] == motion.NOT_MEASURED for row_id in unassigned_ids))
 
     def test_empty_summary_and_page_data_canary_fences(self):
         empty = motion.design_section(data([]), None)
@@ -618,6 +629,90 @@ class DesignMotionTests(unittest.TestCase):
         )
         self.assertIn("Script motion values: not measured.", motion.design_section(self.data, None))
         self.assertIn("0 found", motion.design_section(self.data, {**recon, "values": []}))
+
+    def test_design_recon_not_measured(self):
+        self.assertEqual(motion._design_recon_line(None), "Script motion values: not measured.")
+
+    def test_design_recon_empty_complete(self):
+        recon = {"values": [], "unvalidated": 0, "unmeasured_scripts": 0}
+        self.assertEqual(motion._design_recon_line(recon), "Script motion values: 0 found.")
+
+    def test_design_recon_empty_incomplete(self):
+        for recon in (
+            {"values": [], "unvalidated": 1, "unmeasured_scripts": 0},
+            {"values": [], "unvalidated": 0, "unmeasured_scripts": 1},
+        ):
+            with self.subTest(recon=recon):
+                self.assertEqual(
+                    motion._design_recon_line(recon),
+                    "Script motion values: none validated. MOTION.md gives the counts that "
+                    "couldn't be validated or measured.",
+                )
+
+    def test_design_recon_rows_complete(self):
+        row = {
+            "capture_id": "0" * 32,
+            "target": ".box",
+            "property": "duration",
+            "value": 2,
+            "unit": "s",
+            "source_sha256": "a" * 64,
+            "span": [10, 11],
+        }
+        recon = {"values": [row], "unvalidated": 0, "unmeasured_scripts": 0}
+        self.assertEqual(
+            motion._design_recon_line(recon),
+            "Script motion values: 1 read from the page's scripts, with receipts in MOTION.md. "
+            "Don't apply a value whose target is unknown to a guessed component.",
+        )
+
+    def test_design_recon_rows_incomplete(self):
+        row = {
+            "capture_id": "0" * 32,
+            "target": ".box",
+            "property": "duration",
+            "value": 2,
+            "unit": "s",
+            "source_sha256": "a" * 64,
+            "span": [10, 11],
+        }
+        recon = {"values": [row], "unvalidated": 1, "unmeasured_scripts": 0}
+        self.assertEqual(
+            motion._design_recon_line(recon),
+            "Script motion values: 1 read from the page's scripts, with receipts in MOTION.md. "
+            "Don't apply a value whose target is unknown to a guessed component. MOTION.md "
+            "also gives the counts that couldn't be validated or measured.",
+        )
+
+    def test_recon_line_formats_non_strings_as_json(self):
+        base = {
+            "capture_id": "0" * 32,
+            "target": ".box",
+            "source_sha256": "a" * 64,
+            "span": [10, 11],
+        }
+        boolean = motion._recon_line(
+            {**base, "property": "scrub", "value": True, "unit": "boolean"}
+        )
+        offsets = motion._recon_line(
+            {
+                **base,
+                "property": "offset",
+                "value": ["start end", "end start"],
+                "unit": "intersections",
+            }
+        )
+        bezier = motion._recon_line(
+            {
+                **base,
+                "property": "ease",
+                "value": [0.2, 0.0, 0.8, 1.0],
+                "unit": "bezier",
+            }
+        )
+        self.assertIn("scrub: true boolean", boolean or "")
+        self.assertIn('offset: ["start end", "end start"] intersections', offsets or "")
+        self.assertIn("ease: [0.2, 0.0, 0.8, 1.0] bezier", bezier or "")
 
     def test_group_cap_keeps_section_under_24_lines(self):
         first = [element(index=i, tag=f"x-{i}", opacity=1) for i in range(13)]

@@ -32,7 +32,10 @@ class MotionExtractTests(unittest.TestCase):
             self.assertEqual(keys, {})
         if __name__ == "__main__":
             for lib in sorted(expected):
-                print(f"{lib}: {found[lib]}/{expected[lib]} (0 false)")
+                print(
+                    f"{lib}: {found[lib]}/{expected[lib]} on the answer-key fixtures, "
+                    "no extra rows there"
+                )
 
     def test_noncode(self):
         fake = "e.to(t,{duration:42})"

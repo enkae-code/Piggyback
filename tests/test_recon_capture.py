@@ -12,6 +12,20 @@ from tests.test_kit import fake_write_measure
 
 
 class ReconCaptureTests(unittest.TestCase):
+    def test_recon_matching_explanation_only_when_measured(self):
+        explanation = (
+            "Values are matched by call and option names (GSAP-style `to`, `from`, `fromTo` and "
+            "`timeline` calls, `ScrollTrigger.create`, Motion-style `animate` and `useScroll`, "
+            "Lenis options, and CSS `transition` and `animation` values set from script), "
+            "not by proving "
+            "which library made a call. A library's own code can add a few values whose target is "
+            "unknown. Bare numbers are read as seconds, as GSAP and Motion use them."
+        )
+        measured = motion.recon_section({"values": [], "unvalidated": 0, "unmeasured_scripts": 0})
+        unmeasured = motion.recon_section(None)
+        self.assertIn(explanation, measured)
+        self.assertNotIn(explanation, unmeasured)
+
     def test_persisted_target_goes_through_page_text(self):
         observation = {"version": "1", "recon": {"values": [{"target": ".page-selector"}]}}
         with (
