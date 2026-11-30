@@ -411,7 +411,7 @@ class ReconTests(unittest.TestCase):
         result = recon.recover([source], CAPTURE)
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 1)
-        self.assertNotIn("0 found", motion_report._design_recon_line(result))
+        self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
 
     @unittest.skipIf(
         sys.platform == "win32",
