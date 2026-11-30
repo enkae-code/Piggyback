@@ -3,6 +3,7 @@
 import http.server
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -721,8 +722,10 @@ class FindToolTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
     def test_fifo_on_path_is_not_found(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.mkfifo(Path(tmp) / "craft-anything-cli")
-            with mock.patch.dict(os.environ, {"PATH": tmp}, clear=False):
+            fifo = Path(tmp) / "craft-anything-cli"
+            os.mkfifo(fifo, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": tmp, "PIGGYBACK_CRAFT": ""}, clear=False):
+                self.assertEqual(shutil.which("craft-anything-cli"), str(fifo))
                 self.assertIsNone(tools.find("PIGGYBACK_CRAFT", "craft-anything-cli"))
 
 

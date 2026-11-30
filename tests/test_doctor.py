@@ -95,9 +95,10 @@ class DoctorTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are POSIX only")
     def test_doctor_finishes_when_craft_on_path_is_a_fifo(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.mkfifo(Path(tmp) / "craft-anything-cli")
+            fifo = Path(tmp) / "craft-anything-cli"
+            os.mkfifo(fifo, 0o755)
             code = """
-import contextlib, io, os, sys, types
+import contextlib, io, os, shutil, sys, types
 from unittest.mock import patch
 from piggyback.cli import doctor
 p = types.ModuleType("playwright")
@@ -113,10 +114,11 @@ launcher = types.SimpleNamespace(
     browser_type=types.SimpleNamespace(name="chromium"),
     version="test",
 )
-with patch.dict(os.environ, {"PATH":sys.argv[1]}), \\
+with patch.dict(os.environ, {"PATH":sys.argv[1], "PIGGYBACK_CRAFT":""}, clear=False), \\
      patch.dict(sys.modules, {"playwright":p,"playwright.sync_api":s}), \\
      patch("piggyback.cli.launch", return_value=(launcher, "fake")), \\
      contextlib.redirect_stdout(out):
+    assert shutil.which("craft-anything-cli") == os.path.join(sys.argv[1], "craft-anything-cli")
     code = doctor()
 print(code)
 print(out.getvalue())

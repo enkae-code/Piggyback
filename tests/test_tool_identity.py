@@ -137,7 +137,17 @@ class ToolIdentityTests(unittest.TestCase):
     def test_file_hash_enforces_cap_while_reading(self):
         path = self.root / "large"
         path.write_bytes(b"larger than cap")
-        with mock.patch.object(tools, "HASH_MAX_BYTES", 4), self.assertRaises(ValueError):
+        real_fstat = os.fstat
+
+        def report_within_cap(fd):
+            result = real_fstat(fd)
+            return type("Stat", (), {"st_mode": result.st_mode, "st_size": 4})()
+
+        with (
+            mock.patch.object(tools, "HASH_MAX_BYTES", 4),
+            mock.patch.object(tools.os, "fstat", side_effect=report_within_cap),
+            self.assertRaisesRegex(ValueError, "file exceeds identity hash limit"),
+        ):
             tools._file_hash(path)
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
