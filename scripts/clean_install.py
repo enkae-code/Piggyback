@@ -167,17 +167,20 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-def check_validation_findings(kit_dir, url, windows, *, plugs):
-    try:
-        raw = kit_mod.read_plain(kit_dir / "CHECK.md", kit_mod.CHECK_MAX)
-    except (OSError, ValueError):
-        return ["check-validation"]
-    state = kit_mod._state(kit_dir)
-    if raw is None or not isinstance(state, dict):
+def check_validation_findings(raw, url, windows, *, plugs):
+    if raw is None:
         return ["check-validation"]
     lines = raw.decode("utf-8", "replace").splitlines()
+    if not (lines and lines[-1].startswith(kit_mod.MARKER) and lines[-1].endswith(" -->")):
+        return ["check-validation"]
+    try:
+        state = json.loads(lines[-1][len(kit_mod.MARKER) : -len(" -->")])
+    except (ValueError, RecursionError):
+        return ["check-validation"]
+    if not isinstance(state, dict) or not kit_mod._valid_build_digest(state.get("build")):
+        return ["check-validation"]
     attempts = kit_mod._attempts(state.get("attempts"))
-    footers = [line for line in lines if line.startswith("<!-- piggyback-check ")]
+    footers = [line for line in lines if line.startswith(kit_mod.MARKER)]
     if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
         return ["check-validation"]
     if not isinstance(attempts, list) or len(attempts) != 1:
@@ -431,6 +434,8 @@ def main():
     t = time.monotonic()
     sizes = {}
     components = {}
+    cold_manifest_snapshot = None
+    cold_check_snapshot = None
     for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
         if label == "warm":
             spans["cold"] = round(time.monotonic() - t, 3)
@@ -454,13 +459,19 @@ def main():
             else None
         )
         step(f"kit-{label}", cmd, timeout=600) if cmd else None
+        manifest_snapshot = None
+        manifest_valid = False
         try:
             raw_manifest = kit_mod.read_plain(kit / "kit.json", kit_mod.KIT_JSON_MAX)
             if raw_manifest is None:
                 raise ValueError("kit.json is not a plain file")
             data = json.loads(raw_manifest.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("kit.json must contain an object")
             if data.get("piggyback") != version:
                 raise ValueError("kit version mismatch")
+            manifest_snapshot = raw_manifest
+            manifest_valid = True
             records[-1]["stages"] = data.get("stages", {})
             if args.plugs:
                 if kit_stage_findings(data.get("stages", {}), windows=os.name == "nt"):
@@ -489,18 +500,21 @@ def main():
             else None
         )
         step(f"check-{label}", check_cmd, timeout=600) if check_cmd else None
-        if not (kit / "CHECK.md").is_file():
+        try:
+            check_snapshot = kit_mod.read_plain(kit / "CHECK.md", kit_mod.CHECK_MAX)
+        except (OSError, ValueError):
+            check_snapshot = None
+        check_valid = check_snapshot is not None and not check_validation_findings(
+            check_snapshot,
+            url,
+            windows=os.name == "nt",
+            plugs=args.plugs,
+        )
+        if not check_valid:
             failures.append(f"check-{label}-validation")
-        else:
-            check_failures = check_validation_findings(
-                kit,
-                url,
-                windows=os.name == "nt",
-                plugs=args.plugs,
-            )
-            if check_failures:
-                failures.append(f"check-{label}-validation")
         if label == "cold":
+            cold_manifest_snapshot = manifest_snapshot if manifest_valid else None
+            cold_check_snapshot = check_snapshot if check_valid else None
             sizes = {
                 item.name: (
                     sum(path.stat().st_size for path in item.rglob("*") if path.is_file())
@@ -574,16 +588,10 @@ def main():
         "steps": records,
         "failures": sorted(set(failures)),
     }
-    for source, name, cap in (
-        (root / "kit-1/CHECK.md", "CHECK.md", kit_mod.CHECK_MAX),
-        (root / "kit-1/kit.json", "kit.json", kit_mod.KIT_JSON_MAX),
-    ):
-        try:
-            archived = kit_mod.read_plain(source, cap)
-        except (OSError, ValueError):
-            continue
-        if archived is not None:
-            (out / name).write_bytes(archived)
+    if cold_check_snapshot is not None:
+        (out / "CHECK.md").write_bytes(cold_check_snapshot)
+    if cold_manifest_snapshot is not None:
+        (out / "kit.json").write_bytes(cold_manifest_snapshot)
     (out / "clean-install.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     rows = []
     for record in records:
