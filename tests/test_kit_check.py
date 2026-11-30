@@ -212,6 +212,135 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("Fixed: accent", text)
         self.assertIn("no actionable gaps remain", text)
 
+    def test_reach_is_uncomparable_when_build_drops_signature_from_capped_list(self):
+        reference = load("ref.json")
+        signature = {
+            "kind": "fade_in",
+            "duration": 100,
+            "delay": 0,
+            "props": ["opacity"],
+            "easing": "linear",
+            "count": 1,
+        }
+        reference["motion"] = [signature]
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        first = json.loads(json.dumps(reference))
+        first["motion"][0]["count"] = 2
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertIn(
+            "Still open: motion_reach",
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
+        )
+
+        second = load("build.json")
+        second["motion"] = [{**signature, "kind": f"other_{index}"} for index in range(20)]
+        second["motion_types"] = 21
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(second)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        attempt_two = text.split("## Attempt 2", 1)[1]
+        self.assertNotIn("Fixed: motion_reach", attempt_two)
+        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertNotIn("Stop: no actionable gaps remain.", attempt_two)
+
+    def test_reach_is_uncomparable_when_reference_capped_list_omits_build_signature(self):
+        signature = {
+            "kind": "fade_in",
+            "duration": 100,
+            "delay": 0,
+            "props": ["opacity"],
+            "easing": "linear",
+            "count": 1,
+        }
+        reference = load("ref.json")
+        reference["motion"] = [signature]
+        reference["motion_types"] = 1
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        first = json.loads(json.dumps(reference))
+        first["motion"][0]["count"] = 2
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        self.assertIn(
+            "Still open: motion_reach",
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
+        )
+
+        reference["motion"] = [
+            {
+                "kind": f"other_{index}",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+            for index in range(20)
+        ]
+        reference["motion_types"] = 21
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        (self.kit / "kit.json").write_text(
+            json.dumps(
+                {
+                    "artifacts": {
+                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                        for name in ("fingerprint.json", "DESIGN.md")
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        build = load("build.json")
+        build["motion"] = [signature]
+        build["motion"][0]["count"] = 1
+        build["motion_types"] = 1
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        self.assertIn("Uncomparable: motion_reach", text.split("## Attempt 2", 1)[1])
+
+    def test_uncapped_one_page_signature_is_still_compared_as_absent(self):
+        build = load("build.json")
+        build["motion"] = [
+            {
+                "kind": "fade_in",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+        ]
+        build["motion_types"] = 1
+        text, _ = self.make_build(build)
+        self.assertIn("motion_only_one_page", text)
+        self.assertNotIn("Uncomparable: motion_reach", text)
+
     def test_a_new_build_url_starts_a_new_history(self):
         self.check()
         text = self.check(build="https://93.184.216.36/").read_text(encoding="utf-8")

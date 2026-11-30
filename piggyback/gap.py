@@ -328,6 +328,10 @@ def _has_motion(page):
 def _counts_known(ref, build):
     """Every signature on both pages has a numeric count on both sides."""
     ref_counts, build_counts = _counts(_valid_motion(ref)), _counts(_valid_motion(build))
+    if (ref_counts.keys() - build_counts.keys() and _motion_capped(build)) or (
+        build_counts.keys() - ref_counts.keys() and _motion_capped(ref)
+    ):
+        return False
     return all(
         ref_counts[key] is not None and build_counts[key] is not None
         for key in ref_counts.keys() & build_counts.keys()
