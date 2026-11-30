@@ -279,6 +279,18 @@ class VersionPinTests(unittest.TestCase):
             with self.subTest(rejects=reason):
                 self.assertNotEqual(drift(mutated), [], reason)
 
+    def test_measure_extra_and_skill_name_the_tested_playwright_version(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        requirements = project["project"]["optional-dependencies"]["measure"]
+
+        self.assertEqual(len(requirements), 1)
+        match = re.fullmatch(r"playwright==(\d+\.\d+\.\d+)", requirements[0])
+        if match is None:
+            self.fail(f"measure extra must pin Playwright exactly: {requirements}")
+        version = match.group(1)
+        skill = (ROOT / "skills/piggyback/SKILL.md").read_text()
+        self.assertIn(f"Playwright {version}", skill)
+
     def test_skill_uvx_commands_and_project_version_match_package_version(self):
         skill = (ROOT / "skills/piggyback/SKILL.md").read_text()
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())

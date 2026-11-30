@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-measure = ["playwright>=1.47"]
+measure = ["playwright==1.65.2"]
 
 [project.scripts]
 piggyback = "piggyback.cli:main"
