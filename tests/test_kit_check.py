@@ -91,9 +91,11 @@ class KitCheckTests(unittest.TestCase):
         self.kit.mkdir()
         shutil.copy(FIXTURES / "ref.json", self.kit / "fingerprint.json")
         (self.kit / "DESIGN.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+        (self.kit / "BRIEF.md").write_text("# Brief\n", encoding="utf-8")
+        (self.kit / "MOTION.md").write_text("# Motion\n", encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -191,7 +193,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -267,18 +269,14 @@ class KitCheckTests(unittest.TestCase):
         reference["motion"] = [signature]
         reference["motion_types"] = 21
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        artifacts = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
         (self.kit / "kit.json").write_text(
-            json.dumps(
-                {
-                    "piggyback": __version__,
-                    "artifacts": {
-                        name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
-                    },
-                }
-            ),
-            encoding="utf-8",
+            json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
         )
+
         first = json.loads(json.dumps(reference))
         first["motion"][0]["count"] = 2
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(first)):
@@ -288,17 +286,53 @@ class KitCheckTests(unittest.TestCase):
             (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1],
         )
 
-        second = load("build.json")
+        second = json.loads(json.dumps(reference))
         second["motion"] = [{**signature, "kind": f"other_{index}"} for index in range(20)]
-        second["motion_types"] = 21
         with mock.patch("piggyback.kit.write_measure", side_effect=write_data(second)):
             kit.check(self.kit, BUILD, allow_loopback=True)
+        attempt_two = (
+            (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 2", 1)[1]
+        )
+        self.assertIn("Still open: none", attempt_two)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            attempt_two,
+        )
+        self.assertIn("Uncomparable: motion_only_one_page", attempt_two)
 
-        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
-        attempt_two = text.split("## Attempt 2", 1)[1]
-        self.assertNotIn("Fixed: motion_reach", attempt_two)
-        self.assertIn("Uncomparable: motion_reach", attempt_two)
-        self.assertNotIn("Stop: no actionable gaps remain.", attempt_two)
+    def test_identical_capped_motion_rows_through_check_require_manual_review(self):
+        reference = load("ref.json")
+        rows = [
+            {
+                "kind": f"type_{index}",
+                "duration": 100,
+                "delay": 0,
+                "props": ["opacity"],
+                "easing": "linear",
+                "count": 1,
+            }
+            for index in range(20)
+        ]
+        reference["motion"] = rows
+        reference["motion_types"] = 21
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        artifacts = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
+        )
+        with mock.patch(
+            "piggyback.kit.write_measure", side_effect=write_data(json.loads(json.dumps(reference)))
+        ):
+            kit.check(self.kit, BUILD, allow_loopback=True)
+        attempt = (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt 1", 1)[1]
+        self.assertIn("Still open: none", attempt)
+        self.assertIn("Uncomparable: motion_only_one_page", attempt)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.", attempt
+        )
 
     def test_reach_is_uncomparable_when_reference_capped_list_omits_build_signature(self):
         signature = {
@@ -319,7 +353,7 @@ class KitCheckTests(unittest.TestCase):
                     "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
+                        for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
                     },
                 }
             ),
@@ -356,7 +390,7 @@ class KitCheckTests(unittest.TestCase):
                     "piggyback": __version__,
                     "artifacts": {
                         name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-                        for name in ("fingerprint.json", "DESIGN.md")
+                        for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
                     },
                 }
             ),
@@ -384,7 +418,7 @@ class KitCheckTests(unittest.TestCase):
         text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
         attempt_two = text.split("## Attempt 2", 1)[1]
         self.assertIn("Still open: none", attempt_two)
-        self.assertIn("Uncomparable: motion_reach", attempt_two)
+        self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt_two)
         self.assertIn(
             "Stop: nothing open, but some items could not be compared. Check them by hand.",
             attempt_two,
@@ -413,7 +447,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -473,7 +507,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(data), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
@@ -665,7 +699,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -732,6 +766,47 @@ class KitCheckTests(unittest.TestCase):
             reference,
         )
         self.assertIn("Borrow conflict:", output)
+
+    def test_font_mark_treats_a_dot_followed_by_space_as_a_boundary(self):
+        reference = {"type": {"families": [{"value": "Arial", "share": 1}]}}
+        output = kit._finding(
+            {
+                "name": "Font finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "Primary font: Arial. Inter",
+            },
+            self.root,
+            reference,
+        )
+        self.assertIn("Borrow conflict:", output)
+
+    def test_font_marks_require_a_complete_name_before_dots_and_cuts(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        cases = (
+            ("Primary font: Inter.Display", False),
+            ("Primary font: Foo.Inter", False),
+            ("a" * 113 + ": Inter Display", False),
+            ("a" * 112 + ": Inter.Display", False),
+            ("Primary font: Inter", True),
+            ("Primary font: Inter.", True),
+            ("Primary font: Inter. Body: Arial", True),
+            ("Primary font: Inter Display", False),
+            ("Primary font is Inter", False),
+        )
+        for snippet, marked in cases:
+            with self.subTest(snippet=snippet):
+                output = kit._finding(
+                    {
+                        "name": "Font finding",
+                        "severity": "warning",
+                        "file": "index.html",
+                        "snippet": snippet,
+                    },
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Borrow conflict:" in output, marked)
 
     def test_font_marks_match_only_the_capped_snippet(self):
         reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
@@ -828,7 +903,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -867,7 +942,7 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
@@ -1142,6 +1217,23 @@ class KitCheckTests(unittest.TestCase):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("at pages/index.html", text)
         self.assertNotIn("at ?", text)
+
+    def test_a_changed_brief_refuses_before_writing_check_md(self):
+        (self.kit / "BRIEF.md").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "BRIEF.md changed since the kit was made"):
+            self.check()
+        self.assertFalse((self.kit / "CHECK.md").exists())
+
+    def test_a_changed_motion_refuses_before_writing_check_md(self):
+        (self.kit / "MOTION.md").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "MOTION.md changed since the kit was made"):
+            self.check()
+        self.assertFalse((self.kit / "CHECK.md").exists())
+
+    def test_an_unpinned_notes_file_does_not_refuse_check(self):
+        (self.kit / "notes.md").write_text("unfrozen", encoding="utf-8")
+        path = self.check()
+        self.assertIn("## Attempt 1", path.read_text(encoding="utf-8"))
 
     def test_a_changed_design_md_refuses_the_check_before_measuring(self):
         (self.kit / "DESIGN.md").write_text("edited", encoding="utf-8")

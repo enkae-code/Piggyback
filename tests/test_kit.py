@@ -1792,9 +1792,11 @@ class SigtermUnwinds(unittest.TestCase):
         kit_dir.mkdir()
         shutil.copy(REF_FIXTURE, kit_dir / "fingerprint.json")
         (kit_dir / "DESIGN.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+        (kit_dir / "BRIEF.md").write_text("# Brief\n", encoding="utf-8")
+        (kit_dir / "MOTION.md").write_text("# Motion\n", encoding="utf-8")
         digests = {
             name: hashlib.sha256((kit_dir / name).read_bytes()).hexdigest()
-            for name in ("fingerprint.json", "DESIGN.md")
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
         }
         (kit_dir / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"

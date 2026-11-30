@@ -53,9 +53,9 @@ KIT_JSON_MAX = 1024 * 1024
 BRIEF_MAX = 1024 * 1024
 MOTION_MAX = 1024 * 1024
 CHECK_MAX = 4 * 1024 * 1024
-CHECK_FILES = ("fingerprint.json", "DESIGN.md")  # what kit check verifies before measuring
 FROZEN = (
-    *CHECK_FILES,
+    "fingerprint.json",
+    "DESIGN.md",
     "BRIEF.md",
     "MOTION.md",
 )  # every file kit.json pins; get_kit names no others
@@ -437,6 +437,12 @@ def _check_summary(folder):
     """The latest attempt's number and counts from CHECK.md's validated footer record."""
     if not os.path.lexists(folder / "CHECK.md"):
         return None
+    try:
+        raw = read_plain(folder / "CHECK.md", CHECK_MAX)
+    except (OSError, ValueError):
+        return UNSUMMARISED
+    if raw is not None and raw.replace(b"\r\n", b"\n") == CHECK_NOT_RUN.encode("utf-8"):
+        return None
     state = _state(folder)
     if not isinstance(state, dict):
         return UNSUMMARISED
@@ -623,16 +629,42 @@ def _reference_values(reference):
     return fonts, {colour for value in colours if (colour := _colour(value))}
 
 
-def _complete_family(text, family):
+def _dot_joins(text, start, end):
+    """Whether an adjacent dotted token continues a family name."""
+    return (end + 1 < len(text) and text[end] == "." and text[end + 1].isalnum()) or (
+        start >= 2 and text[start - 1] == "." and text[start - 2].isalnum()
+    )
+
+
+def _complete_family(text, family, cut):
     """Whether text contains family as a complete, case-insensitive name."""
     for match in re.finditer(re.escape(family), text, re.I):
-        before = text[: match.start()].rstrip()
-        after = text[match.end() :].lstrip()
-        if (not before or not re.match(r"[\w-]", before[-1])) and (
-            not after or not re.match(r"[\w-]", after[0])
-        ):
-            return True
+        before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
+        if cut and after in ("", "."):
+            continue
+        if _dot_joins(text, match.start(), match.end()):
+            continue
+        if before and re.match(r"[\w-]", before[-1]):
+            continue
+        if after and re.match(r"[\w-]", after[0]):
+            continue
+        return True
     return False
+
+
+def _shown(value):
+    """The bounded page text and whether the original value exceeded that bound."""
+    shown = fingerprints.page_text(value, TEXT_MAX)
+    return shown, len(fingerprints.page_text(value, TEXT_MAX + 1)) > len(shown)
+
+
+def _font_marks(fonts, font_text):
+    return [
+        f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+        f"{fingerprints.page_data(family)}"
+        for family in fonts
+        if any(_complete_family(text, family, cut) for text, cut in font_text)
+    ]
 
 
 def _finding(item, stage, reference=None):
@@ -653,17 +685,9 @@ def _finding(item, stage, reference=None):
     fonts, colours = _reference_values(reference or {})
 
     font_text = tuple(
-        fingerprints.page_text(item.get(key), TEXT_MAX)
-        for key in ("name", "snippet")
-        if isinstance(item.get(key), str)
+        _shown(item[key]) for key in ("name", "snippet") if isinstance(item.get(key), str)
     )
-    marks = [
-        f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
-        f"{fingerprints.page_data(family)}"
-        for family in filter(
-            lambda family: any(_complete_family(text, family) for text in font_text), fonts
-        )
-    ]
+    marks = _font_marks(fonts, font_text)
     matched_colours = dict.fromkeys(
         filter(
             colours.__contains__,
@@ -916,7 +940,7 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
     workspace is copied and bounded before the build is measured.
     """
     folder = Path(kit_dir)
-    files = verified(folder, CHECK_FILES)
+    files = verified(folder, FROZEN)
     ref = parse_fingerprint(files["fingerprint.json"])
     viewport = ref_viewport(ref)
     url = check_url(build_url, allow_loopback)
