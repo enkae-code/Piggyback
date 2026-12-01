@@ -145,6 +145,23 @@ class CardPool(unittest.TestCase):
         t = target_of([el("div", box=(0, 0, 1440, 900))] + cards, "card")
         self.assertEqual(t, {"absent": True})
 
+    def test_blank_sanitized_class_groups_when_class_key_is_present(self):
+        cards = [
+            el("div", parent=0, box=(x, 0, 200, 120), text=f"c{x}", attrs={"class": ""})
+            for x in (0, 220, 440)
+        ]
+        ev = evidence([el("div", box=(0, 0, 1440, 900))] + cards)
+        nodes = ev["documents"][0]["nodes"]
+        card_ids = [
+            str(nodes["backendNodeId"][i])
+            for i, name in enumerate(nodes["nodeName"])
+            if ev["strings"][name] == "DIV" and i != 0
+        ]
+        ev["class_key"] = {backend: 0 for backend in card_ids}
+        self.assertEqual(targets.lock_targets(ev)["card"]["count"], 3)
+        del ev["class_key"]
+        self.assertEqual(targets.lock_targets(ev)["card"], {"absent": True})
+
     def test_class_key_keeps_raw_classes_separate_but_legacy_evidence_still_groups(self):
         cards = [
             el("div", parent=0, box=(x, 0, 200, 120), text=f"c{x}", attrs={"class": cls})
