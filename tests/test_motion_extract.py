@@ -71,6 +71,82 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([row[1] for row in rows], expected)
                 self.assertEqual(unread, missed)
 
+    def test_r10_motion_generator_options_are_not_false_receipts(self):
+        cases = {
+            "animate('.box', {x: 100}, {type: 'spring', visualDuration: 0.5, duration: 1.5})": (
+                [],
+                1,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spring', visualDuration: 0.5, bounce: 0.2, duration: 1.5})"
+            ): (
+                [],
+                1,
+            ),
+            "m.div({transition: {type: 'spring', visualDuration: 0.5, duration: 1.5}})": ([], 1),
+            "animate('.box', {x: 100}, {type: 'spring', duration: 1.5})": (
+                [("duration", 1.5, "s")],
+                0,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spring', visualDuration: 0.5, stiffness: 120, duration: 1.5})"
+            ): (
+                [("stiffness", 120.0, "number")],
+                1,
+            ),
+            "animate('.box', {x: 100}, {visualDuration: 0.5, duration: 1.5})": (
+                [("duration", 1.5, "s")],
+                0,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spr\\u0069ng', stiffness: 120, duration: 1.5, ease: 'linear'})"
+            ): (
+                [],
+                3,
+            ),
+            "animate('.box', {x: 100}, {type: 'inert\\u0069a', duration: 1.5, ease: 'linear'})": (
+                [],
+                2,
+            ),
+            (
+                "m.div({transition: "
+                "{type: 'spr\\x69ng', stiffness: 120, duration: 1.5, ease: 'linear'}})"
+            ): (
+                [],
+                3,
+            ),
+            "animate('.box', {x: 100}, {type: 'spr\\u0069ng', delay: 0.2})": (
+                [("delay", 0.2, "s")],
+                0,
+            ),
+        }
+        for source, (expected, missed) in cases.items():
+            with self.subTest(source=source):
+                rows, unread = motion.extract(source)
+                self.assertEqual([(row[1], row[2], row[3]) for row in rows], expected)
+                self.assertEqual(unread, missed)
+
+    def test_r10_css_step_keywords_reject_the_whole_shorthand(self):
+        cases = {
+            "el.style.transition = '1s step-start'": ([], 1),
+            "el.style.transition = '1s STEP-START'": ([], 1),
+            "el.style.transition = 'opacity 1s step-end'": ([], 1),
+            "el.style.animation = '1s STEP-END'": ([], 1),
+            "el.style.animation = '1s step-end spin'": ([], 1),
+            "el.style.transition = 'opacity 1s ease-in'": (
+                [("duration", 1.0, "s"), ("ease", "ease-in", "name")],
+                0,
+            ),
+        }
+        for source, (expected, missed) in cases.items():
+            with self.subTest(source=source):
+                rows, unread = motion.extract(source)
+                self.assertEqual([(row[1], row[2], row[3]) for row in rows], expected)
+                self.assertEqual(unread, missed)
+
     def test_scrolltrigger_create_reads_first_argument_with_animation(self):
         cases = {
             "ScrollTrigger.create({trigger: '.first', end: 800}, animation)": (

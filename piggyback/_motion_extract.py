@@ -451,6 +451,8 @@ _CSS_WORD = re.compile(rf"cubic-bezier\([^()]*\)(?=[{_CSS_SPACE}]|$)|[^{_CSS_SPA
 
 def _keyword_group(key, word):
     folded = _ascii_lower(word)
+    if folded in ("step-start", "step-end"):
+        return None
     if key == "animation" and folded in _ANIM_FLAGS:
         return _ANIM_FLAGS[folded]
     if folded in ("inherit", "unset", "initial", "revert", "revert-layer", "default"):
@@ -559,9 +561,11 @@ class _Scan:
         v, u = _literal(p, raw, library)
         self.emit(t, p, v, u, start, end)
 
-    def motion_allowed(self, motion_type, has_type, physics):
+    def motion_allowed(self, motion_type, has_type, physics, visual_duration=False):
         if motion_type == "spring":
-            return {"delay", *_SPRING} | ({"duration"} if not physics else set())
+            return {"delay", *_SPRING} | (
+                {"duration"} if not physics and not visual_duration else set()
+            )
         if motion_type in {"inertia", "decay"} or has_type and motion_type is None:
             return {"delay"}
         return {"duration", "delay", "ease"}
@@ -572,11 +576,16 @@ class _Scan:
         type_option = options.get("type")
         motion_type = (
             _string(self.w[type_option[0]])
-            if type_option and type_option[1] == type_option[0] + 1
+            if type_option
+            and type_option[1] == type_option[0] + 1
+            and "\\" not in self.w[type_option[0]]
             else None
         )
         allowed = self.motion_allowed(
-            motion_type, type_option is not None, any(key in options for key in _SPRING)
+            motion_type,
+            type_option is not None,
+            any(key in options for key in _SPRING),
+            "visualDuration" in options,
         )
         for p, a, b in items:
             if p in _MOTION:
