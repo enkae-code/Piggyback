@@ -940,7 +940,7 @@ def _anchor_notes(build, fixed, prior_anchors, digests):
         and concept in prior_anchors
         and prior_anchors[concept] != digests[concept]
     }
-    cut = _cut_anchor_concepts(build)
+    cut = _cut_anchor_concepts(build) & fixed
     labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
     notes = "".join(
         f"- {labels[concept]}: can't compare this round. "

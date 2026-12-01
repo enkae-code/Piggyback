@@ -893,6 +893,29 @@ class KitCheckTests(unittest.TestCase):
         result = self._deep_anchor_attempt(None)
         self.assertIn("heading_type", result["fixed"])
 
+    def test_cut_anchor_path_on_an_open_pin_stays_open_only(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+
+        result = kit.compare(ref, build, set())
+
+        self.assertIn("heading_type", result["open"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+        self.assertNotIn("32 levels deep", result["diffs"])
+
+    def test_cut_anchor_path_on_a_never_open_pin_adds_no_note(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = json.loads(json.dumps(ref))
+        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+
+        result = kit.compare(ref, build, set())
+
+        self.assertNotIn("heading_type", result["open"])
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+        self.assertNotIn("32 levels deep", result["diffs"])
+
     def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
         reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
         for n in range(111, 118):
