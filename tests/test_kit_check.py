@@ -480,9 +480,10 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
         )
+        # kit.check directly: self.check() would patch write_measure again inside this patch.
         with mock.patch("piggyback.kit.write_measure") as measure:
             with self.assertRaisesRegex(ValueError, "the reference viewport is out of range"):
-                self.check()
+                kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
         measure.assert_not_called()
 
     def test_ref_viewport_uses_the_bounded_capture_request(self):
