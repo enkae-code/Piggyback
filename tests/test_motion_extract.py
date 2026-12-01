@@ -145,14 +145,22 @@ class MotionExtractTests(unittest.TestCase):
             "'anticipate'",
             "[.2, 0, .8, 1]",
         ):
-            with self.subTest(library="gsap", value=value):
-                self.assertEqual(motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})"), ([], 1))
+            for source in (
+                f"gsap.to('.b', {{x: 9, ease: {value}}})",
+                f"gsap.timeline({{defaults: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="gsap", value=value, source=source):
+                    self.assertEqual(motion.extract(source), ([], 1))
         for value in ("'power2.out'", "'Power2.easeOut'", "'none'", "'linear'", "'steps(4)'"):
-            with self.subTest(library="gsap", value=value):
-                rows, missed = motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})")
-                self.assertEqual([row[1] for row in rows], ["ease"])
-                self.assertEqual(rows[0][3], "name")
-                self.assertEqual(missed, 0)
+            for source in (
+                f"gsap.to('.b', {{x: 9, ease: {value}}})",
+                f"gsap.timeline({{defaults: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="gsap", value=value, source=source):
+                    rows, missed = motion.extract(source)
+                    self.assertEqual([row[1] for row in rows], ["ease"])
+                    self.assertEqual(rows[0][3], "name")
+                    self.assertEqual(missed, 0)
 
         motion_valid = ("'easeInOut'", "'anticipate'", "'linear'", "[.2, 0, .8, 1]")
         motion_invalid = (
