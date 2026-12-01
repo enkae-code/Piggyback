@@ -228,6 +228,9 @@ class RawSelectionAttributes(unittest.TestCase):
         dialog = str(nodes["backendNodeId"][0])
         ev["selection_attrs"] = {dialog: {}}
         self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 1)
+        # A capture writes no entry for a node with no facts (a padded role): still no role.
+        ev["selection_attrs"] = {}
+        self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 1)
         ev.pop("selection_attrs")
         self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 3)
 

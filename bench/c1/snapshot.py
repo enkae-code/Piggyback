@@ -133,7 +133,8 @@ class Snapshot:
                 style,
                 box,
                 shadow=shadow,
-                selection=self.selection_attrs.get(backend)
+                # With a record, a node it doesn't list has no facts; without one, attrs decide.
+                selection=self.selection_attrs.get(backend, {})
                 if self.selection_attrs is not None
                 else None,
             )
