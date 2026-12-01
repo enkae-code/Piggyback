@@ -603,6 +603,7 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_main_does_not_archive_cold_artifact_when_step_or_stage_fails(self):
         import hashlib
         import json
+        import os
         import sys
         import tempfile
         from types import SimpleNamespace
@@ -650,10 +651,16 @@ class CleanInstallParsingTests(unittest.TestCase):
                                 }
                             ],
                         }
+                        impeccable = (
+                            "Impeccable: skipped: unverified: add-on tools aren't verified on "
+                            "Windows yet"
+                            if os.name == "nt"
+                            else "Impeccable's own findings: 0"
+                        )
                         (kit / "CHECK.md").write_text(
-                            "# Check\\n\\n## Attempt 1\\n<!-- piggyback-check "
+                            f"# Check\n\n## Attempt 1\n{impeccable}\n<!-- piggyback-check "
                             + json.dumps(state)
-                            + " -->\\n",
+                            + " -->\n",
                             encoding="utf-8",
                         )
                         return SimpleNamespace(
@@ -708,6 +715,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                     self.assertFalse((out / "kit.json").exists())
                 else:
                     self.assertIn("check-cold", failures)
+                    # The check is valid, so only its failed step keeps it out.
+                    self.assertNotIn("check-cold-validation", failures)
                     self.assertFalse((out / "CHECK.md").exists())
 
     def test_main_nested_manifest_records_validation_failure_and_summary(self):
@@ -749,7 +758,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     (kit / "kit.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
-                    (kit / "CHECK.md").write_text("# Check\\n\\n## Attempt 1\\n", encoding="utf-8")
+                    (kit / "CHECK.md").write_text("# Check\n\n## Attempt 1\n", encoding="utf-8")
                 return SimpleNamespace(returncode=0, stdout=output)
 
             with (
