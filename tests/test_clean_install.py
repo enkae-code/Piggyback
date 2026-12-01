@@ -150,19 +150,46 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", True))
         self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", False))
-        # What doctor printed on GitHub's Ubuntu runner with no browser (run 46363469833).
-        missing = (
-            "playwright: installed\n"
-            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' is not "
-            "found at /opt/google/chrome/chrome; bundled chromium: BrowserType.launch: "
-            "Executable doesn't exist at /tmp/pb-clean-4q5dilpi/home/.cache/ms-playwright/"
-            "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell\n"
-            'Install the browser with: uvx --from "piggyback-design[measure]==0.2.1" '
-            "playwright install chromium\n"
+        missing = "browser: FAILED chrome: missing\nInstall the browser with: x"
+        self.assertEqual(clean_install.browser_cold(missing, True), True)
+
+    def test_browser_outcome_distinguishes_install_states(self):
+        start = "browser: starts with sandbox (chromium)"
+        self.assertEqual(
+            clean_install.browser_outcome(start, {"argv": None}, ""),
+            ("preinstalled (chromium), not a cold install", False),
         )
-        self.assertEqual(clean_install.cold_browser_findings(missing, False), [])
-        self.assertTrue(clean_install.browser_cold(missing, True))
-        self.assertFalse(clean_install.browser_cold(missing, False))
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing\\nInstall the browser with: uvx",
+                {"argv": None},
+                "",
+            ),
+            ("missing; browser install not run", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: No usable sandbox", {"argv": None}, ""
+            ),
+            ("present but did not start; browser install not run", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", {"argv": ["uvx"], "exit_code": 1}, ""
+            ),
+            ("missing, and the browser install failed", False),
+        )
+        record = {"argv": ["uvx"], "exit_code": 0}
+        self.assertEqual(
+            clean_install.browser_outcome("browser: FAILED chrome: missing", record, start),
+            ("installed cold", True),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", record, "browser: FAILED chrome: no sandbox"
+            ),
+            ("installed, but the browser did not start after install", False),
+        )
 
     def test_ci_clean_install_never_allows_preinstalled_browser(self):
         workflow = (SCRIPT.parents[1] / ".github/workflows/ci.yml").read_text()
@@ -351,14 +378,25 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_browser_report_distinguishes_failed_install_from_preinstalled(self):
         self.assertEqual(
-            clean_install.browser_report(False, False, "missing"),
-            "missing, and the browser install failed",
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", {"argv": ["uvx"], "exit_code": 1}, ""
+            ),
+            ("missing, and the browser install failed", False),
         )
         self.assertEqual(
-            clean_install.browser_report(False, True, "chrome"),
-            "preinstalled (chrome), not a cold install",
+            clean_install.browser_outcome(
+                "browser: starts with sandbox (chrome)", {"argv": None}, ""
+            ),
+            ("preinstalled (chrome), not a cold install", False),
         )
-        self.assertEqual(clean_install.browser_report(True, False, "missing"), "installed cold")
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing",
+                {"argv": ["uvx"], "exit_code": 0},
+                "browser: starts with sandbox (chromium)",
+            ),
+            ("installed cold", True),
+        )
 
     def test_doctor_plugs_require_platform_specific_identity(self):
         root = Path("/clean")

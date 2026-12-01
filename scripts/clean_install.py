@@ -122,12 +122,24 @@ def browser_cold(output, install_succeeded):
     return "Install the browser with: " in output and install_succeeded
 
 
-def browser_report(browser_is_cold, browser_present, browser_label):
-    if browser_is_cold:
-        return "installed cold"
-    if browser_present:
-        return f"preinstalled ({browser_label}), not a cold install"
-    return "missing, and the browser install failed"
+def browser_outcome(cold, install_record, after):
+    present = "browser: starts with sandbox" in cold
+    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
+    browser_label = label.group(1) if label else "missing"
+    if present:
+        return f"preinstalled ({browser_label}), not a cold install", False
+    if install_record["argv"] is None:
+        report = (
+            "missing; browser install not run"
+            if "Install the browser with: " in cold
+            else "present but did not start; browser install not run"
+        )
+        return report, False
+    if install_record["exit_code"] != 0:
+        return "missing, and the browser install failed", False
+    if "browser: starts with sandbox" in after:
+        return "installed cold", True
+    return "installed, but the browser did not start after install", False
 
 
 def doctor_plug_findings(output, root, pins, windows):
@@ -626,19 +638,8 @@ def _main():
     server.shutdown()
     server.server_close()
 
-    browser_is_cold = browser_cold(
-        cold,
-        bool(
-            next(
-                (
-                    record["exit_code"] == 0
-                    for record in records
-                    if record["name"] == "browser-install"
-                ),
-                False,
-            )
-        ),
-    )
+    browser_install = next(record for record in records if record["name"] == "browser-install")
+    browser_report_text, browser_is_cold = browser_outcome(cold, browser_install, after)
     summary = {
         "version": version,
         "environment_keys": sorted(env),
@@ -686,7 +687,7 @@ def _main():
     ]
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
-        + browser_report(browser_is_cold, browser_present, browser_label)
+        + browser_report_text
         + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
         "the cold pass, not network bytes. HOME total: "
         + str(summary["home_sizes_bytes"]["total"])
