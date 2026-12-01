@@ -582,6 +582,20 @@ def _own_text_lengths(session, snapshot):
     return lengths
 
 
+def _raw_text_kept(snapshot):
+    """String indices used by text nodes whose raw text JS keeps but page_text blanks."""
+    nodes, strings = snapshot["documents"][0]["nodes"], snapshot["strings"]
+    return sorted(
+        {
+            nodes["nodeValue"][idx]
+            for idx, kind in enumerate(nodes["nodeType"])
+            if kind == 3
+            and strings[nodes["nodeValue"][idx]].strip(ES_CHARS)
+            and not page_text(strings[nodes["nodeValue"][idx]], 4000).strip(ES_CHARS)
+        }
+    )
+
+
 def _raw_class_keys(snapshot):
     """Opaque equality ids for non-empty raw class attributes in the first document."""
     strings = snapshot["strings"]
@@ -672,6 +686,7 @@ def _save_evidence(page, path):
             "own_text_length": own_text_length,
             "class_key": class_key,
             "selection_attrs": selection_attrs,
+            "raw_text_kept": _raw_text_kept(snapshot),
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },

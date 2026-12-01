@@ -139,7 +139,7 @@ def _target(snap, el, box):
 
 
 def _heading(snap, els, vw, vh):
-    pool = [el for el in els if el.tag in HEADINGS and snap.inner_text(el.idx) != ""]
+    pool = [el for el in els if el.tag in HEADINGS and snap.has_text(el.idx)]
     heading = pick_first_best(
         pool, lambda el: (px(el.style["font-size"]) or 0, clipped_area(el, vw, vh))
     )
@@ -257,9 +257,7 @@ def _cta(snap, els, vw, vh):
 
 def _qualifies_as_card(snap, el, vw):
     x, y, w, h = el.box
-    has_content = snap.inner_text(el.idx) != "" or any(
-        c in snap.els for c in snap.light_children(el.idx)
-    )
+    has_content = snap.has_text(el.idx) or any(c in snap.els for c in snap.light_children(el.idx))
     return (
         w >= 120
         and h >= 80
