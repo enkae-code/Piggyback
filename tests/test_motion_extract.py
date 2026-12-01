@@ -482,7 +482,8 @@ class MotionExtractTests(unittest.TestCase):
                 [[".box", "duration", 9.0, "s"]],
                 0,
             ),
-            "tl.fromTo('.box', {x: 0}, {x: 9, duration: 2}, (/*p*/ 1))": (
+            # A variable start object: only the position decides that this call is modern.
+            "tl.fromTo('.box', fromVars, {x: 9, duration: 2}, (/*p*/ 1))": (
                 [[".box", "duration", 2.0, "s"]],
                 0,
             ),
