@@ -43,6 +43,18 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             )
             self.wfile.write(f"<!doctype html><body>{cards}</body>".encode())
             return
+        if self.path in ("/nel", "/nel-control"):
+            own_text = "\u0085" * 40 if self.path == "/nel" else "y" * 40
+            self.wfile.write(
+                (
+                    "<!doctype html><body><div>"
+                    + own_text
+                    + "</div><div>"
+                    + "x" * 45
+                    + "</div></body>"
+                ).encode("utf-8")
+            )
+            return
         page = (
             b"<!doctype html><body><p style='white-space:pre'>a"
             + b" " * 38
@@ -135,6 +147,20 @@ class EvidenceHook(unittest.TestCase):
                 self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
                 if route == "fallback-split":
                     self.assertEqual(data["own_text_length"][backend], 40)
+
+    def test_nel_own_text_fallback_matches_browser_and_control(self):
+        for route in ("nel", "nel-control"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                nodes = data["documents"][0]["nodes"]
+                div_idx = next(
+                    i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "DIV"
+                )
+                backend = str(nodes["backendNodeId"][div_idx])
+                self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
+                self.assertEqual(data["own_text_length"][backend], 40)
 
     def test_raw_class_card_group_matches_fingerprint_measure(self):
         for route, absent in (("classes", True), ("classes-control", False)):

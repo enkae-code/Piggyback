@@ -7,13 +7,9 @@ recorded at capture). Text boxes come from the DOM snapshot's text layout, not f
 import re
 from dataclasses import dataclass, field
 
+from piggyback.measure import ES_CHARS
+
 PX = re.compile(r"(-?\d+(?:\.\d+)?)px")
-# ECMAScript WhiteSpace and LineTerminator: what JS \s and trim() match (not Python's str.split).
-ES_CHARS = (
-    "\t\n\x0b\x0c\r \u00a0\u1680"
-    + "".join(chr(c) for c in range(0x2000, 0x200B))
-    + "\u2028\u2029\u202f\u205f\u3000\ufeff"
-)
 ES_RUN = re.compile(f"[{ES_CHARS}]+")
 
 

@@ -31,6 +31,13 @@ from .browser import ARGS, CHANNELS, NO_WEBRTC, launch
 from .fingerprint import CAPTURE_FIELDS, number, page_fields, page_text
 from .proxy import EgressProxy
 
+# ECMAScript WhiteSpace and LineTerminator: what JS \s and trim() match.
+ES_CHARS = (
+    "\t\n\x0b\x0c\r \u00a0\u1680"
+    + "".join(chr(c) for c in range(0x2000, 0x200B))
+    + "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
 SCRIPT = (Path(__file__).parent / "measure.js").read_text(encoding="utf-8").strip().rstrip(";")
 BYPASS_ENV = "PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK"
 TOTAL_S = 90  # whole run, browser start included
@@ -535,7 +542,7 @@ def _own_text_candidates(snapshot):
     parents = {  # one pass over the text nodes, not one per element
         nodes["parentIndex"][idx]
         for idx, kind in enumerate(nodes["nodeType"])
-        if kind == 3 and strings[nodes["nodeValue"][idx]].strip()
+        if kind == 3 and strings[nodes["nodeValue"][idx]].strip(ES_CHARS)
     }
     return [
         idx
