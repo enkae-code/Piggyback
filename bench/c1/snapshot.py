@@ -44,6 +44,7 @@ class El:
     box: tuple | None  # x, y, width, height in viewport px
     boxes: list = field(default_factory=list)  # boxes of the text under this element
     shadow: bool = False  # shadow-tree element: transparent to walks, never a candidate
+    selection: dict | None = None
 
 
 class Snapshot:
@@ -73,6 +74,16 @@ class Snapshot:
                 if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
             }
             if isinstance(raw_class_keys, dict)
+            else None
+        )
+        raw_selection = evidence.get("selection_attrs")
+        self.selection_attrs = (
+            {
+                key: value
+                for key, value in raw_selection.items()
+                if isinstance(key, str) and isinstance(value, dict)
+            }
+            if isinstance(raw_selection, dict)
             else None
         )
         self.children = [[] for _ in range(count)]
@@ -113,7 +124,20 @@ class Snapshot:
                 box = self._shift(layout["bounds"][li])
             tag = self._text(nodes["nodeName"][idx]).lower()
             shadow = idx in self.shadow
-            els[idx] = El(idx, tag, attrs, self.parents[idx], style, box, shadow=shadow)
+            backend = str(self.backend[idx])
+            els[idx] = El(
+                idx,
+                tag,
+                attrs,
+                self.parents[idx],
+                style,
+                box,
+                shadow=shadow,
+                # With a record, a node it doesn't list has no facts; without one, attrs decide.
+                selection=self.selection_attrs.get(backend, {})
+                if self.selection_attrs is not None
+                else None,
+            )
         return els
 
     def _attach_text_boxes(self, doc):

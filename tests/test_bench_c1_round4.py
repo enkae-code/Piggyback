@@ -11,7 +11,7 @@ from unittest import mock
 from bench.c1 import capture, manifest, score, targets
 from bench.c1.snapshot import Snapshot
 from piggyback import fingerprint as fp
-from piggyback.measure import _paragraph_texts
+from piggyback.measure import _paragraph_texts, _raw_selection_attrs
 from tests.test_bench_c1 import el, evidence, target_of
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "c1"
@@ -179,6 +179,79 @@ class CardPool(unittest.TestCase):
         self.assertEqual(targets.lock_targets(ev)["card"], {"absent": True})
         del ev["class_key"]
         self.assertEqual(targets.lock_targets(ev)["card"]["count"], 3)
+
+
+class RawSelectionAttributes(unittest.TestCase):
+    def test_raw_selection_attrs_match_chrome_ascii_rules(self):
+        strings = [
+            "role",
+            " dialog ",
+            "Dialog",
+            "type",
+            " button",
+            "class",
+            "coo\u212aie",
+            "dialog",
+            "BUTTON",
+            "x COOKIE",
+            "id",
+            "cookie-bar",
+            "BTN",
+        ]
+        attrs = [[0, 1], [0, 2], [3, 4], [5, 6], [0, 7], [3, 8], [5, 9], [10, 11], [5, 12]]
+        nodes = {
+            "nodeType": [1] * len(attrs),
+            "attributes": attrs,
+            "backendNodeId": list(range(1, len(attrs) + 1)),
+        }
+        got = _raw_selection_attrs({"strings": strings, "documents": [{"nodes": nodes}]})
+        self.assertEqual(
+            got,
+            {
+                "5": {"role": "dialog"},
+                "6": {"type": "button"},
+                "7": {"cookie": True},
+                "8": {"cookie": True},
+                "9": {"btn": True},
+            },
+        )
+
+    def test_oracle_uses_selection_record_and_legacy_evidence(self):
+        ev = evidence(
+            [
+                el("div", box=(0, 0, 400, 80), attrs={"role": "dialog"}),
+                el("p", parent=0, box=(0, 0, 400, 80), text="x" * 45),
+                el("p", box=(0, 100, 400, 80), text="y" * 45),
+            ]
+        )
+        nodes = ev["documents"][0]["nodes"]
+        dialog = str(nodes["backendNodeId"][0])
+        ev["selection_attrs"] = {dialog: {}}
+        self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 1)
+        # A capture writes no entry for a node with no facts (a padded role): still no role.
+        ev["selection_attrs"] = {}
+        self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 1)
+        ev.pop("selection_attrs")
+        self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], 3)
+
+        cookie_ev = evidence(
+            [
+                el("div", box=(0, 0, 400, 80), attrs={"class": "clean"}),
+                el("p", parent=0, box=(0, 0, 400, 80), text="x" * 45),
+                el("p", box=(0, 100, 400, 80), text="y" * 45),
+            ]
+        )
+        cookie_nodes = cookie_ev["documents"][0]["nodes"]
+        cookie_div = str(cookie_nodes["backendNodeId"][0])
+        cookie_ev["selection_attrs"] = {cookie_div: {"cookie": True}}
+        self.assertEqual(targets.lock_targets(cookie_ev)["body"]["dom_index"], 3)
+
+    def test_oracle_uses_raw_type_for_cta_and_drops_wrong_shapes(self):
+        ev = evidence([el("input", box=(0, 0, 100, 30), attrs={"type": "BUTTON"})])
+        idx = ev["documents"][0]["nodes"]["backendNodeId"][0]
+        ev["selection_attrs"] = {str(idx): {"type": "button"}, "wrong": "bad"}
+        self.assertEqual(targets.lock_targets(ev)["cta"]["tag"], "input")
+        self.assertNotIn("wrong", Snapshot(ev).selection_attrs)
 
 
 class ShownPinWithAbsentTarget(unittest.TestCase):
