@@ -124,6 +124,8 @@ def _impeccable_identity(path, pin, key, arch):
     )
     if engine is None:
         raise _Unverified("pinned engine package is missing")
+    if not os.access(engine, os.X_OK):
+        raise _Unverified("pinned engine is not executable")
     return pin["hashes"].get(f"{key}-{arch}"), engine
 
 

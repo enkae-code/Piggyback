@@ -26,6 +26,7 @@ class ToolIdentityTests(unittest.TestCase):
         self.engine = impeccable_engine(self.package)
         self.engine.parent.mkdir(parents=True)
         self.engine.write_bytes(b"pinned fake engine")
+        self.engine.chmod(0o755)
         self.executable = self.package / "cli.js"
         self.executable.write_text('#!/bin/sh\necho ran > "$MARKER"\n', encoding="utf-8")
         self.executable.chmod(0o755)
@@ -104,6 +105,19 @@ class ToolIdentityTests(unittest.TestCase):
                 tools.tool_identity("craft-anything-cli", str(craft)),
                 (None, "SHA-256 does not match the pin", None),
             )
+
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
+    def test_non_executable_engine_is_unverified(self):
+        self.engine.chmod(0o644)
+        self.assertEqual(
+            tools.tool_identity("impeccable", str(self.executable)),
+            (None, "pinned engine is not executable", None),
+        )
+        self.engine.chmod(0o755)
+        identity, reason, launch = tools.tool_identity("impeccable", str(self.executable))
+        self.assertIsNotNone(identity)
+        self.assertIsNone(reason)
+        self.assertEqual(launch, str(self.engine.resolve()))
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_unreadable_package_reports_exact_reason(self):
@@ -189,6 +203,7 @@ class ToolIdentityTests(unittest.TestCase):
         original.unlink()
         original.symlink_to(self.root / "engine-a")
         (self.root / "engine-a").write_bytes(b"pinned fake engine")
+        (self.root / "engine-a").chmod(0o755)
         expected = hashlib.sha256(b"pinned fake engine").hexdigest()
 
         def retarget_after_hash(path):
