@@ -619,10 +619,40 @@ class ScreenTests(unittest.TestCase):
         pins = gap_mod.gap(ref, build)
         views = server._pin_views(pins, set())
 
+        motion = gap_mod.Pin(
+            1,
+            "motion_reach",
+            "motion count differs in whole document: fade_in, opacity, 300ms duration, "
+            "0ms delay, easing: ease, 5 → 6 elements\neasing: ease",
+            None,
+            None,
+        )
+        reduced = gap_mod.Pin(
+            2,
+            "reduced_motion",
+            "fix the build: more animations still running with reduced motion requested — "
+            "build: 2, reference: 0 (whole document)\n```page-data\n"
+            "animation: spin, 1000ms, infinite iterations — 2 elements at div.x\n```",
+            None,
+            None,
+        )
+        views.extend(server._pin_views([motion, reduced], set()))
         for view in views:
-            for key in ("detail", "before", "after"):
+            for key in ("detail", "before", "after", "shared"):
                 self.assertNotIn("matched in the build", view.get(key, ""))
                 self.assertNotIn("`", view.get(key, ""))
+        motion_view = next(view for view in views if view["concept"] == "motion_reach")
+        self.assertEqual(motion_view["after"], "6 elements")
+        self.assertTrue(motion_view["before"].endswith(", 5"))
+        self.assertEqual(motion_view["shared"], "easing: ease")
+        reduced_view = next(view for view in views if view["concept"] == "reduced_motion")
+        self.assertEqual(
+            reduced_view["shared"],
+            "animation: spin, 1000ms, infinite iterations — 2 elements at div.x",
+        )
+        markdown = gap_mod.render([motion, reduced])
+        self.assertIn("easing: ease", markdown)
+        self.assertIn("```page-data", markdown)
         heading = next(view for view in views if view["concept"] == "heading_type")
         self.assertEqual(heading["before"], "Heading at heading anchor: 36/44")
 

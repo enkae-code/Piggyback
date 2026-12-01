@@ -206,16 +206,31 @@ def _defaults(build_fp, seen):
 
 
 def _pin_views(pins, seen):
-    return [
-        {
-            **_arrow(_line(pin.concept, pin.detail.partition(gap_mod.MATCHED_IN_BUILD)[0], seen)),
-            "number": pin.number,
-            "ref_box": pin.ref_box,
-            "build_box": pin.build_box,
-        }
-        for pin in pins
-        if pin.number is not None
-    ]
+    views = []
+    for pin in pins:
+        if pin.number is None:
+            continue
+        detail = pin.detail.partition(gap_mod.MATCHED_IN_BUILD)[0]
+        first, separator, later = detail.partition("\n")
+        line = _line(pin.concept, first, seen)
+        view = _arrow(line)
+        if separator:
+            shared = "\n".join(
+                _plain(item)
+                for item in (later + ("\n" if later else "")).splitlines()
+                if not item.startswith("```")
+            )
+            if shared:
+                view["shared"] = shared
+        views.append(
+            {
+                **view,
+                "number": pin.number,
+                "ref_box": pin.ref_box,
+                "build_box": pin.build_box,
+            }
+        )
+    return views
 
 
 def _ticked(prev, now, can, done):
