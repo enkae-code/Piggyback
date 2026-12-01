@@ -185,6 +185,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertNotRegex(job, r"(?m)^    if:|^ +continue-on-error:")
         self.assertNotIn("--allow-preinstalled-browser", workflow)
 
+    @unittest.skipIf(__import__("os").name == "nt", "the fake uvx and npx are POSIX shell scripts")
     def test_main_reports_harness_error_and_cleans_scratch_after_empty_repo(self):
         import json
         import os
