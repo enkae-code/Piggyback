@@ -530,24 +530,21 @@ def _paragraph_texts(session, snapshot):
 
 def _own_text_candidates(snapshot):
     """Indices of fallback elements with nonblank direct text nodes."""
-    nodes = snapshot["documents"][0]["nodes"]
+    nodes, strings = snapshot["documents"][0]["nodes"], snapshot["strings"]
     pseudo = set(nodes.get("pseudoType", {}).get("index", []))
-    for idx, kind in enumerate(nodes["nodeType"]):
-        if (
-            kind != 1
-            or idx in pseudo
-            or snapshot["strings"][nodes["nodeName"][idx]]
-            not in {"DIV", "SPAN", "LI", "BLOCKQUOTE"}
-        ):
-            continue
-        children = [
-            child
-            for child, parent in enumerate(nodes["parentIndex"])
-            if parent == idx and nodes["nodeType"][child] == 3
-        ]
-        if not any(snapshot["strings"][nodes["nodeValue"][child]].strip() for child in children):
-            continue
-        yield idx
+    parents = {  # one pass over the text nodes, not one per element
+        nodes["parentIndex"][idx]
+        for idx, kind in enumerate(nodes["nodeType"])
+        if kind == 3 and strings[nodes["nodeValue"][idx]].strip()
+    }
+    return [
+        idx
+        for idx in sorted(parents)
+        if idx >= 0
+        and nodes["nodeType"][idx] == 1
+        and idx not in pseudo
+        and strings[nodes["nodeName"][idx]] in {"DIV", "SPAN", "LI", "BLOCKQUOTE"}
+    ]
 
 
 def _own_text_lengths(session, snapshot):
