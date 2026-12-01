@@ -205,6 +205,48 @@ class MotionExtractTests(unittest.TestCase):
                 rows, _ = motion.extract(source)
                 self.assertEqual([row[:4] for row in rows], expected)
 
+    def test_scrolltrigger_absolute_numeric_end_keeps_trigger_target(self):
+        cases = {
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:-800})": (
+                [[".first", "end", -800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:1e3})": (
+                [[".first", "end", 1000.0, "px"]],
+                0,
+            ),
+            "gsap.to('.box',{x:1,scrollTrigger:{trigger:'.first',endTrigger:'.last',end:800}})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'bottom top'})": (
+                [[".last", "end", "bottom top", "position"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'-=100'})": (
+                [[".last", "end", -100.0, "relative-px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'+=500'})": (
+                [[".first", "end", 500.0, "relative-px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',end:800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'800'})": ([], 1),
+        }
+        for source, (expected, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(missed, expected_missed)
+
     def test_scrolltrigger_end_target_follows_endtrigger_when_element_relative(self):
         cases = {
             (

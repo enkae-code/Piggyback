@@ -547,7 +547,7 @@ class _Scan:
 
     def scroll_end_target(self, g, target, a, b):
         raw = _string(self.w[a]) if b == a + 1 else None
-        if raw and raw.startswith("+=") and " " not in raw:
+        if self.numeric_argument((a, b)) or (raw and raw.startswith("+=") and " " not in raw):
             return target
         for key, x, y in self.items(g):
             if key == "endTrigger":
