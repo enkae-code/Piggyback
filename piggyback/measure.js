@@ -274,9 +274,15 @@
     const steps = [];
     for (let node = el; node; ) {
       const parent = node.parentNode;
-      const same = parent ? [...parent.children].filter((c) => c.tagName === node.tagName) : [node];
       const tag = node.tagName.toLowerCase();
-      steps.unshift(`${/^[a-z][a-z0-9-]{0,59}$/.test(tag) ? tag : "*"}:${same.indexOf(node) + 1}`);
+      const written = /^[a-z][a-z0-9-]{0,59}$/.test(tag) ? tag : "*";
+      const same = parent
+        ? [...parent.children].filter((child) => {
+            const name = child.tagName.toLowerCase();
+            return (/^[a-z][a-z0-9-]{0,59}$/.test(name) ? name : "*") === written;
+          })
+        : [node];
+      steps.unshift(`${written}:${same.indexOf(node) + 1}`);
       if (node.parentElement) node = node.parentElement;
       else if (parent instanceof ShadowRoot) { steps.unshift("#shadow"); node = parent.host; }
       else node = null;

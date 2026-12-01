@@ -920,13 +920,18 @@ def _anchor_digests(build):
     }
 
 
-def compare(ref, build, before, prior_anchors=None):
-    """The gap check: differences open now, those fixed since before, and those not comparable.
-    An open difference is actionable even when another metric of it is missing."""
-    pins = gap_mod.gap(ref, build)
-    now = gap_mod.differing(pins)
-    fixed = gap_mod.fixed(before, now, ref, build)
-    digests = _anchor_digests(build)
+def _cut_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in gap_mod.ANCHORS.items()
+        if (anchor := fingerprints.anchor(build, name)) is not None
+        and anchor.get("path") is not None
+        and anchor["path"] != "html:1"
+        and not anchor["path"].startswith("html:1>")
+    }
+
+
+def _anchor_notes(build, fixed, prior_anchors, digests):
     moved = {
         concept
         for concept in fixed
@@ -935,18 +940,34 @@ def compare(ref, build, before, prior_anchors=None):
         and concept in prior_anchors
         and prior_anchors[concept] != digests[concept]
     }
+    cut = _cut_anchor_concepts(build)
+    labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
+    notes = "".join(
+        f"- {labels[concept]}: can't compare this round. "
+        "The check matched a different build element than last time; "
+        "the next check compares again.\n"
+        for concept in sorted(moved)
+    )
+    notes += "".join(
+        f"- {labels[concept]}: can't compare. The matched build element sits more than "
+        "32 levels deep, so the check can't tell it is the same element.\n"
+        for concept in sorted(cut)
+    )
+    return moved, cut, notes
+
+
+def compare(ref, build, before, prior_anchors=None):
+    """The gap check: differences open now, those fixed since before, and those not comparable.
+    An open difference is actionable even when another metric of it is missing."""
+    pins = gap_mod.gap(ref, build)
+    now = gap_mod.differing(pins)
+    fixed = gap_mod.fixed(before, now, ref, build)
+    digests = _anchor_digests(build)
+    moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests)
     uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
-    uncomparable |= moved
-    fixed -= moved
-    diffs = gap_mod.render(pins)
-    if moved:
-        labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
-        diffs += "".join(
-            f"- {labels[concept]}: can't compare this round. "
-            "The check matched a different build element than last time; "
-            "the next check compares again.\n"
-            for concept in sorted(moved)
-        )
+    uncomparable |= moved | cut
+    fixed -= moved | cut
+    diffs = gap_mod.render(pins) + notes
     return {
         "open": sorted(now),
         "fixed": sorted(fixed),

@@ -848,6 +848,51 @@ class KitCheckTests(unittest.TestCase):
         same = kit.compare(ref, same_build, set(one["open"]), one["anchors"])
         self.assertIn("heading_type", same["fixed"])
 
+    def _deep_anchor_attempt(self, path, prior=True):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        build["anchors"]["heading"].update(
+            text="Ship faster with one design kit for every page you build, "
+            "measured against the reference page"[:80],
+            path=path,
+        )
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"].update(text=build["anchors"]["heading"]["text"], path=path)
+        history = first["anchors"] if prior else None
+        return kit.compare(ref, current, set(first["open"]), history)
+
+    def test_cut_anchor_path_is_uncomparable_with_prior_digest(self):
+        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        result = self._deep_anchor_attempt(path)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn(
+            "- Heading: can't compare. The matched build element sits more than 32 levels deep, "
+            "so the check can't tell it is the same element.\n",
+            result["diffs"],
+        )
+
+    def test_cut_anchor_path_is_uncomparable_without_prior_digest(self):
+        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        result = self._deep_anchor_attempt(path, prior=False)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn(
+            "can't compare. The matched build element sits more than 32 levels deep",
+            result["diffs"],
+        )
+
+    def test_full_rooted_anchor_path_is_comparable(self):
+        for path in ("html:1>body:1>main:1>h1:1", "html:1"):
+            with self.subTest(path=path):
+                result = self._deep_anchor_attempt(path)
+                self.assertIn("heading_type", result["fixed"])
+
+    def test_pathless_anchor_remains_comparable(self):
+        result = self._deep_anchor_attempt(None)
+        self.assertIn("heading_type", result["fixed"])
+
     def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
         reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
         for n in range(111, 118):
