@@ -25,6 +25,48 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_scrolltrigger_create_with_animation_uses_first_argument(self):
+        cases = (
+            (
+                "ScrollTrigger.create({trigger: '.first', end: 800}, animation)",
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            (
+                "ScrollTrigger.create({trigger: '.first', start: 'top center', scrub: true}, tl)",
+                [
+                    [".first", "start", "top center", "position"],
+                    [".first", "scrub", True, "boolean"],
+                ],
+                0,
+            ),
+            ("ScrollTrigger.create('.first', animation)", [], 0),
+            ("Mt.ScrollTrigger.create(t,e)", [], 0),
+            ("ScrollTrigger.create(config)", [], 1),
+            (
+                "ScrollTrigger.create({trigger: '.first', end: 800})",
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+        )
+        for source, expected, unread in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [
+                        [row["target"], row["property"], row["value"], row["unit"]]
+                        for row in result["values"]
+                    ],
+                    expected,
+                )
+                self.assertEqual(result["unvalidated"], unread)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_confirmed_boundary_selector_is_published_unchanged(self):
         selector = "." + "x" * 59
         source = f'e.to("{selector}",{{duration:1}})'
@@ -345,7 +387,7 @@ class ReconTests(unittest.TestCase):
         )
         result = recon.recover([source], CAPTURE)
         rows, _ = recon.schema.extract(source)
-        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unvalidated"], 1)
         self.assertEqual(result["unmeasured_scripts"], 0)
         self.assertGreater(len(rows), 10)
         self.assertEqual(

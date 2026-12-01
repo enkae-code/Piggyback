@@ -11,6 +11,33 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_scrolltrigger_create_reads_first_argument_with_animation(self):
+        cases = {
+            "ScrollTrigger.create({trigger: '.first', end: 800}, animation)": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger: '.first', start: 'top center', scrub: true}, tl)": (
+                [
+                    [".first", "start", "top center", "position"],
+                    [".first", "scrub", True, "boolean"],
+                ],
+                0,
+            ),
+            "ScrollTrigger.create('.first', animation)": ([], 0),
+            "Mt.ScrollTrigger.create(t,e)": ([], 0),
+            "ScrollTrigger.create(config)": ([], 1),
+            "ScrollTrigger.create({trigger: '.first', end: 800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+        }
+        for source, (expected_rows, expected_unread) in cases.items():
+            with self.subTest(source=source):
+                rows, unread = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(unread, expected_unread)
+
     def test_selector_limit_matches_published_text_and_rejects_longer_targets(self):
         self.assertEqual(motion.SELECTOR_MAX, fingerprint.MAX_TEXT)
         accepted = "." + "x" * 59
@@ -96,7 +123,7 @@ class MotionExtractTests(unittest.TestCase):
                 0,
             ),
             "gsap.to('.box', {duration: 1., x: 1})": ([[".box", "duration", 1.0, "s"]], 0),
-            "gsap.to('.box', {x: 1, ease: [1., 0, .5, 1]})": (
+            "animate('.box', {x: 1}, {ease: [1., 0, .5, 1]})": (
                 [[".box", "ease", [1.0, 0.0, 0.5, 1.0], "bezier"]],
                 0,
             ),
@@ -108,6 +135,136 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual(missed, unread)
         self.assertEqual(motion.span_value("duration", "1.s"), (None, None))
         self.assertIsNone(motion.span_value("ease", "cubic-bezier(1.,0,.5,1)")[0])
+
+    def test_js_eases_are_scoped_to_their_library(self):
+        for value in (
+            "'cubic-bezier(.2,0,.8,1)'",
+            "'ease-in-out'",
+            "'ease'",
+            "'easeInOut'",
+            "'anticipate'",
+            "[.2, 0, .8, 1]",
+        ):
+            with self.subTest(library="gsap", value=value):
+                self.assertEqual(motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})"), ([], 1))
+        for value in ("'power2.out'", "'Power2.easeOut'", "'none'", "'linear'", "'steps(4)'"):
+            with self.subTest(library="gsap", value=value):
+                rows, missed = motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})")
+                self.assertEqual([row[1] for row in rows], ["ease"])
+                self.assertEqual(rows[0][3], "name")
+                self.assertEqual(missed, 0)
+
+        motion_valid = ("'easeInOut'", "'anticipate'", "'linear'", "[.2, 0, .8, 1]")
+        motion_invalid = (
+            "'power2.out'",
+            "'ease'",
+            "'ease-in-out'",
+            "'none'",
+            "'steps(4)'",
+            "'cubic-bezier(.2,0,.8,1)'",
+        )
+        for value in motion_valid:
+            for source in (
+                f"animate('.b', {{opacity: 1}}, {{ease: {value}}})",
+                f"m.div({{transition: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="motion", value=value, source=source):
+                    rows, missed = motion.extract(source)
+                    self.assertEqual(len([row for row in rows if row[1] == "ease"]), 1)
+                    self.assertEqual(missed, 0)
+        for value in motion_invalid:
+            for source in (
+                f"animate('.b', {{opacity: 1}}, {{ease: {value}}})",
+                f"m.div({{transition: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="motion", value=value, source=source):
+                    rows, missed = motion.extract(source)
+                    self.assertEqual(len([row for row in rows if row[1] == "ease"]), 0)
+                    self.assertEqual(missed, 1)
+        for css in ("opacity 1s ease-in-out", "opacity 1s cubic-bezier(.2,0,.8,1)"):
+            with self.subTest(css=css):
+                rows, missed = motion.extract(f"el.style.transition = '{css}'")
+                self.assertTrue(any(row[1] == "ease" for row in rows))
+                self.assertEqual(missed, 0)
+
+    def test_css_whitespace_matches_css_tokens(self):
+        rejected = (
+            "opacity 1s\u00a02s",
+            "opacity 1s\u00a0cubic-bezier(.2,0,.8,1)",
+            "opacity 1s cubic-bezier(\u00a0.2,0,.8,1)",
+            "opacity\u000b1s\u000b2s",
+            "opacity 1s cubic-bezier(\u000b.2,0,.8,1)",
+        )
+        for shorthand in rejected:
+            with self.subTest(shorthand=shorthand):
+                self.assertEqual(motion.extract(f"el.style.transition = '{shorthand}'"), ([], 1))
+
+        expected = [
+            ["unknown", "duration", 1.0, "s"],
+            ["unknown", "delay", 2.0, "s"],
+        ]
+        for whitespace in ("\t", "\f"):
+            with self.subTest(whitespace=whitespace):
+                rows, unread = motion.extract(
+                    f"el.style.transition = 'opacity{whitespace}1s{whitespace}2s'"
+                )
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(unread, 0)
+        for whitespace in ("\n", "\r"):
+            with self.subTest(whitespace=whitespace):
+                self.assertEqual(
+                    [
+                        part[:3]
+                        for part in motion._css_parts(
+                            f"opacity{whitespace}1s{whitespace}2s", "transition"
+                        )
+                    ],
+                    [("duration", 1.0, "s"), ("delay", 2.0, "s")],
+                )
+
+        rows, unread = motion.extract(
+            "el.style.transition = 'opacity 1s cubic-bezier(\t.2,0,.8,1)'"
+        )
+        self.assertEqual(
+            [row[:4] for row in rows],
+            [expected[0], ["unknown", "ease", [0.2, 0.0, 0.8, 1.0], "bezier"]],
+        )
+        self.assertEqual(unread, 0)
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(\u00a0.2,0,.8,1)")[0])
+        self.assertEqual(
+            motion.span_value("ease", "cubic-bezier(\t.2,0,.8,1)")[0], [0.2, 0.0, 0.8, 1.0]
+        )
+
+    def test_cubic_bezier_accepts_css_whitespace_before_commas(self):
+        kept = (
+            "opacity 1s cubic-bezier(.2 ,0 ,.8 ,1)",
+            "opacity 1s cubic-bezier(.2 , 0 , .8 , 1)",
+            "opacity 1s cubic-bezier(.2\u0009,0,.8,1)",
+        )
+        expected = [
+            ["unknown", "duration", 1.0, "s"],
+            ["unknown", "ease", [0.2, 0.0, 0.8, 1.0], "bezier"],
+        ]
+        for shorthand in kept:
+            with self.subTest(shorthand=shorthand):
+                rows, unread = motion.extract(f"el.style.transition = '{shorthand}'")
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(unread, 0)
+
+        rejected = (
+            "opacity 1s cubic-bezier(.2\u00a0,0,.8,1)",
+            "opacity 1s cubic-bezier(.2\u000b,0,.8,1)",
+            "opacity 1s cubic-bezier(.2,\u30000,.8,1)",
+        )
+        for shorthand in rejected:
+            with self.subTest(shorthand=shorthand):
+                self.assertEqual(motion.extract(f"el.style.transition = '{shorthand}'"), ([], 1))
+
+        self.assertEqual(
+            motion.span_value("ease", "cubic-bezier(.2 , 0 , .8 , 1)")[0],
+            [0.2, 0.0, 0.8, 1.0],
+        )
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(.2\u00a0, 0 , .8 , 1)")[0])
 
     def test_shorthands_are_atomic(self):
         for shorthand in (
