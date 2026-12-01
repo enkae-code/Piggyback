@@ -85,6 +85,11 @@ class ScreenSharedLinesTests(unittest.TestCase):
                                 )
                                 self.assertAlmostEqual(shared[0], delta[0], delta=1)
                                 self.assertAlmostEqual(shared[1], delta[1], delta=1)
+                                # A short line spans both only on paper; the rule above it shows it.
+                                rule = page.locator(
+                                    ".delta > p.value", has_text="easing: ease"
+                                ).evaluate("e => getComputedStyle(e).borderTopStyle")
+                                self.assertEqual(rule, "solid")
                                 lines = page.locator("p.value", has_text="animation: spin")
                                 self.assertRegex(
                                     lines.inner_text(), r"animation: spin[^\n]*\nanimation: pulse"

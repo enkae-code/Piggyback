@@ -252,7 +252,7 @@ input::placeholder { color: var(--fg-3); opacity: 1; }
 /* Differences: what the build has (muted), then what the reference has (bright).
    The build column is fixed, so every reference value starts on one edge (the second screenshot's edge at full width). */
 .delta { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 8px 16px; align-items: end; width: 100%; }
-.delta > .shared { grid-column: 1 / -1; }
+.delta > .shared { grid-column: 1 / -1; padding-top: 8px; border-top: 1px solid var(--line); } /* under both values, so it reads as neither side's */
 .side { display: grid; gap: 4px; min-width: 0; }
 .side-label { color: var(--fg-3); font-size: 12px; }
 .side-value { font: 500 16px/1.35 var(--mono); color: var(--fg-max); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
