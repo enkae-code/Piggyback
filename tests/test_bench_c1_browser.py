@@ -155,15 +155,21 @@ class EvidenceHook(unittest.TestCase):
         for route in ("nel", "nel-control"):
             with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "evidence.json"
-                measure(self.url + route, allow_loopback=True, evidence=path)
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
                 data = json.loads(path.read_text(encoding="utf-8"))
                 nodes = data["documents"][0]["nodes"]
                 div_idx = next(
                     i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "DIV"
                 )
                 backend = str(nodes["backendNodeId"][div_idx])
-                self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
+                oracle = lock_targets(data)["body"]
+                self.assertEqual(oracle["dom_index"], div_idx)
                 self.assertEqual(data["own_text_length"][backend], 40)
+                # measure.js picked the same div. Its text is blank once sanitized; its box isn't.
+                body = measured["anchors"]["body"]
+                self.assertEqual(
+                    oracle["box"], [body["box"][k] for k in ("x", "y", "width", "height")]
+                )
 
     def test_raw_class_card_group_matches_fingerprint_measure(self):
         for route, absent in (
