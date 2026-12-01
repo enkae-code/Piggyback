@@ -806,6 +806,9 @@ class KitCheckTests(unittest.TestCase):
             ("rgba(255, 255, 255, 0)", False),
             ("#ffffff80", False),
             ("Overused font: arial", False),
+            ("color: #rgb(255, 255, 255)", False),
+            ("--\\!rgb(255, 255, 255)", False),
+            ("color: \\rgb(255, 255, 255)", False),
         )
         for value, marked in cases:
             with self.subTest(value=value):
@@ -935,7 +938,8 @@ class KitCheckTests(unittest.TestCase):
         for snippet, marked in (
             ("x" * 113 + "#ffffff", True),
             ("#ffffff80", False),
-            ("x" * 113 + "rgb(255, 255, 255)", False),
+            ("x" * 101 + " rgb(255, 255, 255)", True),
+            ("x" * 102 + " rgb(255, 255, 255)", False),
         ):
             with self.subTest(snippet=snippet):
                 output = kit._finding(
