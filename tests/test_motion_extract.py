@@ -79,6 +79,36 @@ class MotionExtractTests(unittest.TestCase):
         )
         self.assertEqual(missed, 4)
 
+    def test_css_numbers_require_digits_after_decimal_points(self):
+        cases = {
+            "el.style.transition = 'opacity 1.s'": ([], 1),
+            "el.style.transition = 'opacity 1.ms'": ([], 1),
+            "el.style.animation = 'pulse 1s cubic-bezier(1.,0,.5,1)'": ([], 1),
+            "el.style.transition = 'opacity 1.5s cubic-bezier(.2,0,.5,1)'": (
+                [
+                    ["unknown", "duration", 1.5, "s"],
+                    ["unknown", "ease", [0.2, 0.0, 0.5, 1.0], "bezier"],
+                ],
+                0,
+            ),
+            "el.style.transition = 'opacity .5s 1e1ms'": (
+                [["unknown", "duration", 0.5, "s"], ["unknown", "delay", 0.01, "s"]],
+                0,
+            ),
+            "gsap.to('.box', {duration: 1., x: 1})": ([[".box", "duration", 1.0, "s"]], 0),
+            "gsap.to('.box', {x: 1, ease: [1., 0, .5, 1]})": (
+                [[".box", "ease", [1.0, 0.0, 0.5, 1.0], "bezier"]],
+                0,
+            ),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(missed, unread)
+        self.assertEqual(motion.span_value("duration", "1.s"), (None, None))
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(1.,0,.5,1)")[0])
+
     def test_shorthands_are_atomic(self):
         for shorthand in (
             "opacity 1s, transform 2s",

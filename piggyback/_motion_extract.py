@@ -45,6 +45,7 @@ _ELASTIC_CONFIG = {name for name in _REGISTERED_EASE if name.lower().startswith(
 SELECTOR_MAX = 60  # equals fingerprint.MAX_TEXT, the cap publish_rea and MOTION.md apply
 _SELECTOR = re.compile(r"[.#]?[a-zA-Z_][a-zA-Z_0-9-]{0,63}")
 _NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_CSS_NUM = r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _JS_DIGITS = r"[0-9](?:_?[0-9])*"
 _JS_NUM_LITERAL = re.compile(
     rf"(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|"
@@ -54,8 +55,9 @@ _JS_NUM_LITERAL = re.compile(
 # Signs and parentheses around a literal still give a number, and GSAP picks its overload by
 # the runtime type; `1.` is a number too.
 _JS_NUM = re.compile(rf"[\s(+-]*{_JS_NUM_LITERAL.pattern}[\s)]*")
-_TIME_TOKEN = re.compile(f"({_NUM})(ms|s)")
+_TIME_TOKEN = re.compile(f"({_CSS_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
+_CSS_VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_CSS_NUM})"] * 4) + r"\s*")
 _ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
 _WORD = rf"(?:[\w$]|{_ESCAPE}|[^\x00-\x7f\s\ufeff])++"
 _TOKEN = re.compile(
@@ -435,7 +437,12 @@ def _keyword_group(key, word):
 
 
 def _css_ease(word):
-    v, u = _ease('"' + word + '"')
+    if word.startswith("cubic-bezier(") and word.endswith(")"):
+        match = _CSS_VECTOR.fullmatch(word[13:-1])
+        v = list(map(float, match.groups())) if match else None
+        u = "bezier"
+    else:
+        v, u = _ease('"' + word + '"')
     if u == "bezier" and not (v and 0 <= v[0] <= 1 and 0 <= v[2] <= 1):
         return None, u
     return v, u
