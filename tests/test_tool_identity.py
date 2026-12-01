@@ -107,6 +107,28 @@ class ToolIdentityTests(unittest.TestCase):
             )
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
+    def test_mismatch_digests_reports_expected_and_observed(self):
+        expected = tools.PINS["impeccable"]["hashes"][impeccable_engine_key()]
+        self.engine.write_bytes(b"not the pin")
+        actual = hashlib.sha256(b"not the pin").hexdigest()
+        self.assertEqual(
+            tools.mismatch_digests("impeccable", str(self.executable)),
+            {"expected_sha256": expected, "sha256": actual},
+        )
+        self.engine.write_bytes(b"pinned fake engine")
+        self.assertIsNone(tools.mismatch_digests("impeccable", str(self.executable)))
+
+        craft = self.root / "craft"
+        craft.write_bytes(b"craft bytes")
+        expected = "0" * 64
+        actual = hashlib.sha256(b"craft bytes").hexdigest()
+        with mock.patch.dict(tools.PINS["craft-anything-cli"]["hashes"], {craft_key(): expected}):
+            self.assertEqual(
+                tools.mismatch_digests("craft-anything-cli", str(craft)),
+                {"expected_sha256": expected, "sha256": actual},
+            )
+
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_non_executable_engine_is_unverified(self):
         self.engine.chmod(0o644)
         self.assertEqual(
@@ -336,6 +358,24 @@ class ToolIdentityTests(unittest.TestCase):
             stage = kit._impeccable_stage()
         self.assertEqual(stage["state"], "skipped")
         self.assertTrue(stage["reason"].startswith("unverified:"))
+        spawn.assert_not_called()
+
+    @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
+    def test_craft_stage_mismatch_keeps_both_digests_and_never_runs(self):
+        binary = self.root / "craft"
+        binary.write_text('#!/bin/sh\necho ran > "$MARKER"\n', encoding="utf-8")
+        binary.chmod(0o755)
+        actual = hashlib.sha256(binary.read_bytes()).hexdigest()
+        with (
+            mock.patch.dict(tools.PINS["craft-anything-cli"]["hashes"], {craft_key(): "0" * 64}),
+            mock.patch("piggyback.kit.tools.find", return_value=str(binary)),
+            mock.patch.object(tools, "_spawn") as spawn,
+        ):
+            stage = kit._craft_stage(self.root / "kit", "example.com", [])
+        self.assertEqual(stage["state"], "skipped")
+        self.assertEqual(stage["reason"], "unverified: SHA-256 does not match the pin")
+        self.assertEqual(stage["expected_sha256"], "0" * 64)
+        self.assertEqual(stage["sha256"], actual)
         spawn.assert_not_called()
 
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")

@@ -149,7 +149,17 @@ def _craft_stage(folder, host, samples):
         return {"state": "missing"}
     identity, reason, launch = tools.tool_identity("craft-anything-cli", binary)
     if identity is None:
-        return {"tool": "craft-anything-cli", "state": "skipped", "reason": f"unverified: {reason}"}
+        digests = (
+            tools.mismatch_digests("craft-anything-cli", binary)
+            if reason == "SHA-256 does not match the pin"
+            else None
+        )
+        return {
+            "tool": "craft-anything-cli",
+            "state": "skipped",
+            "reason": f"unverified: {reason}",
+            **(digests or {}),
+        }
     stops = [
         (
             step["step"],
@@ -191,7 +201,17 @@ def _impeccable_stage():
         identity, reason, _ = tools.tool_identity("impeccable", binary)
         if identity is not None:
             return {"state": "done", "version": identity["version"], "identity": identity}
-        return {"tool": "impeccable", "state": "skipped", "reason": f"unverified: {reason}"}
+        digests = (
+            tools.mismatch_digests("impeccable", binary)
+            if reason == "SHA-256 does not match the pin"
+            else None
+        )
+        return {
+            "tool": "impeccable",
+            "state": "skipped",
+            "reason": f"unverified: {reason}",
+            **(digests or {}),
+        }
     return {"state": "missing"}
 
 
@@ -208,7 +228,17 @@ def _rea_reference(url, folder, allow_loopback, rea_binary):
     )
     fp = fingerprints.load(folder / "fingerprint.json")
     if rea_binary and not rea_identity:
-        fp["rea"] = {"tool": "rea", "state": "skipped", "reason": f"unverified: {rea_reason}"}
+        digests = (
+            tools.mismatch_digests("rea", rea_binary)
+            if rea_reason == "SHA-256 does not match the pin"
+            else None
+        )
+        fp["rea"] = {
+            "tool": "rea",
+            "state": "skipped",
+            "reason": f"unverified: {rea_reason}",
+            **(digests or {}),
+        }
         publish_json(folder / "fingerprint.json", fp)
     return fp, rea_identity
 
