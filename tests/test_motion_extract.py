@@ -11,6 +11,33 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_scrolltrigger_create_reads_first_argument_with_animation(self):
+        cases = {
+            "ScrollTrigger.create({trigger: '.first', end: 800}, animation)": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger: '.first', start: 'top center', scrub: true}, tl)": (
+                [
+                    [".first", "start", "top center", "position"],
+                    [".first", "scrub", True, "boolean"],
+                ],
+                0,
+            ),
+            "ScrollTrigger.create('.first', animation)": ([], 0),
+            "Mt.ScrollTrigger.create(t,e)": ([], 0),
+            "ScrollTrigger.create(config)": ([], 1),
+            "ScrollTrigger.create({trigger: '.first', end: 800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+        }
+        for source, (expected_rows, expected_unread) in cases.items():
+            with self.subTest(source=source):
+                rows, unread = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(unread, expected_unread)
+
     def test_selector_limit_matches_published_text_and_rejects_longer_targets(self):
         self.assertEqual(motion.SELECTOR_MAX, fingerprint.MAX_TEXT)
         accepted = "." + "x" * 59

@@ -666,7 +666,7 @@ class _Scan:
             receiver = self.w[i - 2] if i >= 2 else ""
             self.gsap(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
-            self.scroll(args[-1][0])
+            self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
             self.props(args[2][0], self.target(*args[0]), _MOTION, "motion")
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
@@ -686,6 +686,13 @@ class _Scan:
             return True
         return False
 
+    def call_has_options(self, name, args):
+        return bool(args) and (
+            name in ("to", "from", "fromTo")
+            or (name == "create" and self.object(*args[0]))
+            or (name != "create" and self.object(*args[-1]))
+        )
+
     def call(self, i, name, group):
         args = list(self.fields(group))
         if name == "useScroll":
@@ -693,7 +700,7 @@ class _Scan:
                 self.props(args[0][0], "unknown", {"offset"})
         elif self.unread_known_options(i, name, args):
             return
-        elif args and (name in ("to", "from", "fromTo") or self.object(*args[-1])):
+        elif self.call_has_options(name, args):
             self.call_method(i, name, args)
 
     def css(self, i, key):
