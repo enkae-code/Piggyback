@@ -738,7 +738,7 @@ class ReceiptScopeMotionTests(unittest.TestCase):
         self.assertEqual(
             pins[0].detail,
             "motion count differs in whole document: animation, opacity, 300ms duration, "
-            "0ms delay, ease, 6 → 5 elements",
+            "0ms delay, 6 → 5 elements\neasing: ease",
         )
 
     def test_reduced_motion_pins_only_when_the_build_keeps_more_running(self):

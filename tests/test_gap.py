@@ -191,7 +191,7 @@ class CappedMotionTests(unittest.TestCase):
             [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
         )
 
-        self.assertIn("123456789.5ms duration, -123456789.5ms delay", rendered)
+        self.assertIn("1.23457e+08ms duration, -1.23457e+08ms delay", rendered)
         self.assertIn("easing: " + "e" * 200, rendered)
         self.assertIn("9.87654e+08 → 1.23457e+08 elements", rendered)
         self.assertIn("k" * 30, rendered)
@@ -212,7 +212,7 @@ class CappedMotionTests(unittest.TestCase):
             [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
         )
 
-        self.assertIn("123456789.5ms duration, -123456789.5ms delay", rendered)
+        self.assertIn("1.23457e+08ms duration, -1.23457e+08ms delay", rendered)
         self.assertIn("easing: " + "e" * 200, rendered)
         self.assertIn("9.87654e+08 elements", rendered)
 
@@ -235,6 +235,24 @@ class CappedMotionTests(unittest.TestCase):
         self.assertEqual(rendered.count("easing: " + easing_b), 1)
         self.assertIn("3 elements", rendered)
         self.assertIn("4 elements", rendered)
+
+    def test_unmeasured_count_keeps_long_easing_on_its_own_line(self):
+        props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]
+        easing = "linear(" + ", ".join(f"{i / 40:.4f}" for i in range(30)) + ")"
+        identity = ("k" * 30, tuple(props), 100, 0, easing)
+        rows = gap_mod._absent_rows({identity: None}, {}, "present in reference, absent in build")
+        rendered = gap_mod.render(
+            [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
+        )
+
+        self.assertIn("count not measured", rendered)
+        self.assertIn("easing: " + easing, rendered)
+
+    def test_signature_timing_uses_fp_fmt_for_floating_point_values(self):
+        self.assertEqual(
+            gap_mod._signature_timing(1100.0000000000002, 0),
+            "1100ms duration, 0ms delay",
+        )
 
     def test_long_signature_properties_have_a_separate_budget(self):
         props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]

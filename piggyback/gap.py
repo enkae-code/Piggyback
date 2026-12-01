@@ -4,7 +4,6 @@ Page-level comparison only. Pins never claim that one element matches another; e
 compared with itself, and a missing anchor is reported as not found, never guessed.
 """
 
-import re
 from dataclasses import dataclass
 
 from . import fingerprint as fp
@@ -172,24 +171,25 @@ def _signature_props(props):
 def _signature_timing(duration, delay):
     if duration is None or delay is None:
         return "timing not measured"
-    duration_text = str(int(duration)) if duration == int(duration) else str(duration)
-    delay_text = str(int(delay)) if delay == int(delay) else str(delay)
-    return f"{duration_text}ms duration, {delay_text}ms delay"
+    return f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay"
 
 
 def _signature_base(identity):
     """A motion signature's first line without its count or separate easing line."""
-    kind, props, duration, delay, easing = identity
+    kind, props, duration, delay, _ = identity
     return (
-        f"{fp.page_text(kind, 30)}, {_signature_props(props)}, "
-        f"{_signature_timing(duration, delay)}, "
-        f"{fp.page_text(easing, 256) if easing is not None else 'easing not measured'}"
+        f"{fp.page_text(kind, 30)}, {_signature_props(props)}, {_signature_timing(duration, delay)}"
     )
+
+
+def _signature_easing(identity):
+    easing = identity[4]
+    return f"easing: {fp.page_text(easing, 256)}" if easing is not None else "easing not measured"
 
 
 def _signature_text(identity, count):
     count_text = "count not measured" if count is None else f"{fp.fmt(count)} elements"
-    return f"{_signature_base(identity)}, {count_text}"
+    return f"{_signature_base(identity)}, {count_text}\n{_signature_easing(identity)}"
 
 
 def _valid_motion(page):
@@ -223,7 +223,8 @@ def _count_rows(build_counts, ref_counts):
                 (
                     "motion_reach",
                     f"motion count differs in whole document: {_signature_base(identity)}, "
-                    f"{fp.fmt(build_n)} → {fp.fmt(ref_n)} elements",
+                    f"{fp.fmt(build_n)} → {fp.fmt(ref_n)} elements\n"
+                    f"{_signature_easing(identity)}",
                 )
             )
     return rows
@@ -476,21 +477,8 @@ def render(pins):
             continue
         detail = pin.detail
         if pin.concept in ("motion_only_one_page", "motion_reach"):
-            detail = "\n" + fp.page_data(_motion_signature_lines(detail), 512)
+            detail = "\n" + fp.page_data(detail.split("\n"), 512)
         lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
     body = "\n".join(lines) or "No differences above the thresholds."
     return f"## Differences (build → reference)\n\n{body}\n"
-
-
-def _motion_signature_lines(detail):
-    match = re.match(
-        r"^(.*), ((?:[^,]+ms duration, [^,]+ms delay)|timing not measured), "
-        r"(.*), ((?:[^,]+ → )?[^,]+ elements)$",
-        detail,
-    )
-    if not match:
-        return [detail]
-    prefix, timing, easing, count = match.groups()
-    easing_line = easing if easing == "easing not measured" else f"easing: {easing}"
-    return [f"{prefix}, {timing}, {count}", easing_line]
