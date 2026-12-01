@@ -919,6 +919,20 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("heading_type", result["uncomparable"])
         self.assertNotIn("32 levels deep", result["diffs"])
 
+    def test_unnamed_step_anchor_path_is_uncomparable(self):
+        path = "html:1>body:1>*:1>h1:1"
+        for prior in (True, False):
+            with self.subTest(prior=prior):
+                result = self._deep_anchor_attempt(path, prior=prior)
+                self.assertNotIn("heading_type", result["fixed"])
+                self.assertIn("heading_type", result["uncomparable"])
+                self.assertIn("too long or unusual to record", result["diffs"])
+
+    def test_shadow_step_anchor_path_stays_comparable(self):
+        path = "html:1>body:1>my-card:1>#shadow>h1:1"
+        result = self._deep_anchor_attempt(path)
+        self.assertIn("heading_type", result["fixed"])
+
     def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
         reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
         for n in range(111, 118):

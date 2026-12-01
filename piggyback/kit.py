@@ -931,6 +931,17 @@ def _cut_anchor_concepts(build):
     }
 
 
+def _unnamed_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in gap_mod.ANCHORS.items()
+        if (anchor := fingerprints.anchor(build, name)) is not None
+        and (path := anchor.get("path")) is not None
+        and path.startswith("html:1>")
+        and any(step.startswith("*:") for step in path.split(">"))
+    }
+
+
 def _anchor_notes(build, fixed, prior_anchors, digests):
     moved = {
         concept
@@ -941,6 +952,7 @@ def _anchor_notes(build, fixed, prior_anchors, digests):
         and prior_anchors[concept] != digests[concept]
     }
     cut = _cut_anchor_concepts(build) & fixed
+    unnamed = _unnamed_anchor_concepts(build) & fixed
     labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
     notes = "".join(
         f"- {labels[concept]}: can't compare this round. "
@@ -953,7 +965,12 @@ def _anchor_notes(build, fixed, prior_anchors, digests):
         "32 levels deep, so the check can't tell it is the same element.\n"
         for concept in sorted(cut)
     )
-    return moved, cut, notes
+    notes += "".join(
+        f"- {labels[concept]}: can't compare. A tag name on the matched build element's path was "
+        "too long or unusual to record, so the check can't tell it is the same element.\n"
+        for concept in sorted(unnamed)
+    )
+    return moved, cut | unnamed, notes
 
 
 def compare(ref, build, before, prior_anchors=None):
