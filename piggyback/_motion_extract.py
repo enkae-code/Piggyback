@@ -551,6 +551,32 @@ class _Scan:
         v, u = _literal(p, raw, library)
         self.emit(t, p, v, u, start, end)
 
+    def motion_allowed(self, motion_type, has_type, physics):
+        if motion_type == "spring":
+            return {"delay", *_SPRING} | ({"duration"} if not physics else set())
+        if motion_type in {"inertia", "decay"} or has_type and motion_type is None:
+            return {"delay"}
+        return {"duration", "delay", "ease"}
+
+    def motion_props(self, g, t):
+        items = list(self.items(g))
+        options = {key: (a, b) for key, a, b in items}
+        type_option = options.get("type")
+        motion_type = (
+            _string(self.w[type_option[0]])
+            if type_option and type_option[1] == type_option[0] + 1
+            else None
+        )
+        allowed = self.motion_allowed(
+            motion_type, type_option is not None, any(key in options for key in _SPRING)
+        )
+        for p, a, b in items:
+            if p in _MOTION:
+                if p in allowed:
+                    self.prop(t, p, a, b, "motion" if p == "ease" else None)
+                else:
+                    self.missed += 1
+
     def props(self, g, t, allowed, library=None):
         for p, a, b in self.items(g):
             if p in allowed:
@@ -673,7 +699,7 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            self.props(args[2][0], self.target(*args[0]), _MOTION, "motion")
+            self.motion_props(args[2][0], self.target(*args[0]))
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
@@ -734,7 +760,7 @@ class _Scan:
         value = i + 2
         if self.w[value] == "{" and key == "transition":
             if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"]):
-                self.props(value, "unknown", _MOTION, "motion")
+                self.motion_props(value, "unknown")
         elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"]):
             self.css(value, key)
         else:

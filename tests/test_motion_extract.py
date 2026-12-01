@@ -11,6 +11,66 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_motion_options_follow_the_selected_generator(self):
+        cases = {
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spring', stiffness: 120, duration: 1.5, ease: 'linear'})"
+            ): (
+                ["stiffness"],
+                2,
+            ),
+            (
+                "m.div({transition: "
+                "{type: 'spring', stiffness: 120, duration: 1.5, ease: 'linear'}})"
+            ): (
+                ["stiffness"],
+                2,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spring', duration: 0.8, delay: 0.2, ease: 'linear'})"
+            ): (
+                ["duration", "delay"],
+                1,
+            ),
+            "animate('.box', {x: 100}, {type: 'spring', damping: 15, duration: 2})": (
+                ["damping"],
+                1,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'inertia', duration: 1, ease: 'linear', delay: 0.1})"
+            ): (
+                ["delay"],
+                2,
+            ),
+            "animate('.box', {x: 100}, {type: 'decay', duration: 1, ease: 'linear', delay: 0.1})": (
+                ["delay"],
+                2,
+            ),
+            "animate('.box', {x: 100}, {type: spring, stiffness: 120, ease: 'linear'})": ([], 2),
+            "animate('.box', {x: 100}, {stiffness: 120, duration: 1.5})": (["duration"], 1),
+            "animate('.box', {x: 100}, {duration: 1.5, ease: 'linear'})": (["duration", "ease"], 0),
+            "animate('.box', {x: 100}, {type: 'tween', duration: 1.5, ease: 'linear'})": (
+                ["duration", "ease"],
+                0,
+            ),
+            "animate('.box', {x: 100}, {type: 'keyframes', duration: 1.5, ease: 'linear'})": (
+                ["duration", "ease"],
+                0,
+            ),
+            "animate('.box', {x: 100}, {type: 'Spring', duration: 1.5, ease: 'linear'})": (
+                ["duration", "ease"],
+                0,
+            ),
+        }
+        for source, (expected, missed) in cases.items():
+            with self.subTest(source=source):
+                rows, unread = motion.extract(source)
+                self.assertEqual([row[1] for row in rows], expected)
+                self.assertEqual(unread, missed)
+
     def test_scrolltrigger_create_reads_first_argument_with_animation(self):
         cases = {
             "ScrollTrigger.create({trigger: '.first', end: 800}, animation)": (
