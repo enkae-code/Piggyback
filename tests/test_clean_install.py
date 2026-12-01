@@ -630,13 +630,20 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_main_does_not_archive_cold_artifact_when_step_or_stage_fails(self):
         import hashlib
         import json
-        import os
         import sys
         import tempfile
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        for failed_step in ("kit-stage", "check"):
+        # Valid for the platform the script checks, so each scenario changes one condition.
+        windows = clean_install.os.name == "nt"
+        unverified = "unverified: add-on tools aren't verified on Windows yet"
+        plug_stages = (
+            {name: {"state": "skipped", "reason": unverified} for name in ("rea", "impeccable")}
+            if windows
+            else {"rea": {"state": "captured"}, "impeccable": {"state": "done"}}
+        )
+        for failed_step in ("kit", "kit-stage", "check"):
             with self.subTest(failed_step=failed_step), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 wheel_dir = root / "wheels"
@@ -679,9 +686,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                             ],
                         }
                         impeccable = (
-                            "Impeccable: skipped: unverified: add-on tools aren't verified on "
-                            "Windows yet"
-                            if os.name == "nt"
+                            f"Impeccable: skipped: {unverified}"
+                            if windows
                             else "Impeccable's own findings: 0"
                         )
                         (kit / "CHECK.md").write_text(
@@ -697,17 +703,15 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif argv[0].endswith("uvx") and "--out" in argv:
                         kit = Path(argv[argv.index("--out") + 1])
                         kit.mkdir()
-                        stages = {
-                            "rea": {
-                                "state": "failed" if _failed_step == "kit-stage" else "captured"
-                            },
-                            "impeccable": {"state": "done"},
-                            "craft": {"state": "missing"},
-                        }
+                        stages = {**plug_stages, "craft": {"state": "missing"}}
+                        if _failed_step == "kit-stage":
+                            stages["rea"] = {"state": "failed"}
                         (kit / "kit.json").write_text(
                             json.dumps({"piggyback": __version__, "stages": stages}),
                             encoding="utf-8",
                         )
+                        if _failed_step == "kit" and kit.name == "kit-1":
+                            return SimpleNamespace(returncode=1, stdout=output)
                     return SimpleNamespace(returncode=0, stdout=output)
 
                 with (
@@ -736,15 +740,22 @@ class CleanInstallParsingTests(unittest.TestCase):
                     status = clean_install.main()
                 failures = json.loads((out / "clean-install.json").read_text())["failures"]
                 self.assertEqual(status, 1)
-                self.assertTrue((out / "clean-install.json").exists())
-                if failed_step == "kit-stage":
-                    self.assertIn("kit-cold-stages", failures)
-                    self.assertFalse((out / "kit.json").exists())
-                else:
-                    self.assertIn("check-cold", failures)
-                    # The check is valid, so only its failed step keeps it out.
-                    self.assertNotIn("check-cold-validation", failures)
-                    self.assertFalse((out / "CHECK.md").exists())
+                failure, kept_out, archived = {
+                    "kit": ("kit-cold", "kit.json", "CHECK.md"),
+                    "kit-stage": ("kit-cold-stages", "kit.json", "CHECK.md"),
+                    "check": ("check-cold", "CHECK.md", "kit.json"),
+                }[failed_step]
+                cold = {
+                    "kit-cold",
+                    "kit-cold-stages",
+                    "kit-cold-validation",
+                    "check-cold",
+                    "check-cold-validation",
+                }
+                # Only the injected failure: every other cold artifact is valid.
+                self.assertEqual(cold.intersection(failures), {failure})
+                self.assertFalse((out / kept_out).exists())
+                self.assertTrue((out / archived).exists())
 
     def test_main_nested_manifest_records_validation_failure_and_summary(self):
         import json
