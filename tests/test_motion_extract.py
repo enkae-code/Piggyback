@@ -187,6 +187,54 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertTrue(any(row[1] == "ease" for row in rows))
                 self.assertEqual(missed, 0)
 
+    def test_css_whitespace_matches_css_tokens(self):
+        rejected = (
+            "opacity 1s\u00a02s",
+            "opacity 1s\u00a0cubic-bezier(.2,0,.8,1)",
+            "opacity 1s cubic-bezier(\u00a0.2,0,.8,1)",
+            "opacity\u000b1s\u000b2s",
+            "opacity 1s cubic-bezier(\u000b.2,0,.8,1)",
+        )
+        for shorthand in rejected:
+            with self.subTest(shorthand=shorthand):
+                self.assertEqual(motion.extract(f"el.style.transition = '{shorthand}'"), ([], 1))
+
+        expected = [
+            ["unknown", "duration", 1.0, "s"],
+            ["unknown", "delay", 2.0, "s"],
+        ]
+        for whitespace in ("\t", "\f"):
+            with self.subTest(whitespace=whitespace):
+                rows, unread = motion.extract(
+                    f"el.style.transition = 'opacity{whitespace}1s{whitespace}2s'"
+                )
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(unread, 0)
+        for whitespace in ("\n", "\r"):
+            with self.subTest(whitespace=whitespace):
+                self.assertEqual(
+                    [
+                        part[:3]
+                        for part in motion._css_parts(
+                            f"opacity{whitespace}1s{whitespace}2s", "transition"
+                        )
+                    ],
+                    [("duration", 1.0, "s"), ("delay", 2.0, "s")],
+                )
+
+        rows, unread = motion.extract(
+            "el.style.transition = 'opacity 1s cubic-bezier(\t.2,0,.8,1)'"
+        )
+        self.assertEqual(
+            [row[:4] for row in rows],
+            [expected[0], ["unknown", "ease", [0.2, 0.0, 0.8, 1.0], "bezier"]],
+        )
+        self.assertEqual(unread, 0)
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(\u00a0.2,0,.8,1)")[0])
+        self.assertEqual(
+            motion.span_value("ease", "cubic-bezier(\t.2,0,.8,1)")[0], [0.2, 0.0, 0.8, 1.0]
+        )
+
     def test_shorthands_are_atomic(self):
         for shorthand in (
             "opacity 1s, transform 2s",

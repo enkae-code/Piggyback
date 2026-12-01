@@ -55,7 +55,12 @@ _JS_NUM_LITERAL = re.compile(
 )
 _TIME_TOKEN = re.compile(f"({_CSS_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
-_CSS_VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_CSS_NUM})"] * 4) + r"\s*")
+_CSS_SPACE = r" \t\n\r\f"
+_CSS_VECTOR = re.compile(
+    rf"[{_CSS_SPACE}]*"
+    + ("," + rf"[{_CSS_SPACE}]*").join([f"({_CSS_NUM})"] * 4)
+    + rf"[{_CSS_SPACE}]*"
+)
 _ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
 _WORD = rf"(?:[\w$]|{_ESCAPE}|[^\x00-\x7f\s\ufeff])++"
 _TOKEN = re.compile(
@@ -434,7 +439,7 @@ _ANIM_FLAGS = {
     )
     for word in group.split()
 }
-_CSS_WORD = re.compile(r"cubic-bezier\([^()]*\)(?=\s|$)|\S+")
+_CSS_WORD = re.compile(rf"cubic-bezier\([^()]*\)(?=[{_CSS_SPACE}]|$)|[^{_CSS_SPACE}]+")
 
 
 def _keyword_group(key, word):
