@@ -776,6 +776,16 @@ class KitCheckTests(unittest.TestCase):
             "palette": {"text": [{"value": "#ffffff", "share": 1}]},
         }
         cases = (
+            ("selector: #fff-panel", False),
+            ("id: #fffffficon", False),
+            ("selector: #fff_x", False),
+            ("id: #ffffff\u00e9", False),
+            ("color: RGB(255, 255, 255)", True),
+            ("color: Rgba(255, 255, 255, 1)", True),
+            ("color: rgb(255, 255, 255)", True),
+            ("color: #ffffff;", True),
+            ("color: #fff;", True),
+            ("color: #FFF)", True),
             ("#FFF", True),
             ("#ffffff", True),
             ("rgb(255, 255, 255)", True),
