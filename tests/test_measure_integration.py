@@ -271,6 +271,21 @@ class MeasureIntegration(unittest.TestCase):
             _anchor_digests({"anchors": second})["heading_type"],
         )
 
+    def test_anchor_paths_count_unrecorded_tags_among_their_own_kind_and_cut_at_32(self):
+        # Round 11 (Sol S1-R11-02): a tag name too long to record is written "*", and its ordinal
+        # counts only "*" siblings, so an earlier sibling of another long tag makes it *:2.
+        alone, after, deep = (
+            measure(f"{self.base}/anchor-path-{name}.html", allow_loopback=True)["anchors"]
+            for name in ("unnamed", "unnamed-sibling", "deep")
+        )
+        self.assertEqual(alone["heading"]["path"], "html:1>body:1>*:1>h1:1")
+        self.assertEqual(after["heading"]["path"], "html:1>body:1>*:2>h1:1")
+        # 40 divs under header: only the last 32 steps are kept, so the path can't start at html.
+        steps = deep["heading"]["path"].split(">")
+        self.assertEqual(len(steps), 32)
+        self.assertEqual(steps[-1], "h1:1")
+        self.assertNotEqual(steps[0], "html:1")
+
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
