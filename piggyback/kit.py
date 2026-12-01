@@ -652,12 +652,6 @@ def _complete_family(text, family, cut):
     return False
 
 
-def _shown(value):
-    """The bounded page text and whether the original value exceeded that bound."""
-    shown = fingerprints.page_text(value, TEXT_MAX)
-    return shown, len(fingerprints.page_text(value, TEXT_MAX + 1)) > len(shown)
-
-
 def _font_marks(fonts, font_text):
     return [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
@@ -667,20 +661,12 @@ def _font_marks(fonts, font_text):
     ]
 
 
-def _colour_marks(item, colours):
+def _colour_marks(colour_text, colours):
     """Mark complete reference colours that survive each field's display cut."""
-    lookahead = 32  # Covers supported colour tokens that can cross the 120-character cut.
     pattern = r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)"
     marked = dict.fromkeys(
         colour
-        for key in ("name", "snippet")
-        if isinstance(item.get(key), str)
-        for shown, candidate in (
-            (
-                fingerprints.page_text(item[key], TEXT_MAX),
-                fingerprints.page_text(item[key], TEXT_MAX + lookahead),
-            ),
-        )
+        for shown, candidate in colour_text
         for match in re.finditer(pattern, candidate)
         if match.end() <= len(shown)
         if (colour := _colour(match.group())) in colours
@@ -704,11 +690,28 @@ def _finding(item, stage, reference=None):
     finding = f"{name} ({severity}) at {where}: {snippet}"
     fonts, colours = _reference_values(reference or {})
 
+    fields = {
+        key: _page_text(item[key], TEXT_MAX, roots=roots)
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+    }
     font_text = tuple(
-        _shown(item[key]) for key in ("name", "snippet") if isinstance(item.get(key), str)
+        (
+            shown,
+            len(_page_text(item[key], TEXT_MAX + 1, roots=roots)) > len(shown),
+        )
+        for key, shown in fields.items()
+    )
+    lookahead = 32
+    colour_text = tuple(
+        (
+            shown,
+            _page_text(item[key], TEXT_MAX + lookahead, roots=roots),
+        )
+        for key, shown in fields.items()
     )
     marks = _font_marks(fonts, font_text)
-    marks.extend(_colour_marks(item, colours))
+    marks.extend(_colour_marks(colour_text, colours))
     return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 
