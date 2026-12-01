@@ -52,9 +52,6 @@ _JS_NUM_LITERAL = re.compile(
     rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.(?:{_JS_DIGITS})?)?|\.{_JS_DIGITS})"
     rf"(?:[eE][+-]?{_JS_DIGITS})?)"
 )
-# Signs and parentheses around a literal still give a number, and GSAP picks its overload by
-# the runtime type; `1.` is a number too.
-_JS_NUM = re.compile(rf"[\s(+-]*{_JS_NUM_LITERAL.pattern}[\s)]*")
 _TIME_TOKEN = re.compile(f"({_CSS_NUM})(ms|s)")
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
 _CSS_VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_CSS_NUM})"] * 4) + r"\s*")
@@ -568,6 +565,8 @@ class _Scan:
                 self.prop(self.scroll_end_target(g, t, a, b) if p == "end" else t, p, a, b)
 
     def numeric_argument(self, arg):
+        # Signs and parentheses around a literal still give a number, and GSAP picks its
+        # overload by the runtime type; `1.` is a number too. Tokens, so comments don't count.
         a, b = arg
         while a < b and self.w[a] in {"(", "+", "-"}:
             a += 1
