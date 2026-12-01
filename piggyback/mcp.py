@@ -153,6 +153,7 @@ class Session:
             build = self.measure_page(self.build, viewport=viewport, allow_loopback=allow)
         except Exception as exc:  # the error's text may hold a path: a fixed sentence instead
             raise ValueError(kit_mod.measure_message(exc)) from None
+        kit_mod.refuse_viewport(kit_mod.viewport_record(build["capture"]))
         self.kit_attempts += 1
         found = kit_mod.compare(ref, build, self.differing, self.anchor_digests)
         attempt = {
