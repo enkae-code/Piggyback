@@ -271,6 +271,9 @@ class BodyText(unittest.TestCase):
                 # 45 units qualify only if the invalid length is ignored (S3-R7-04).
                 ev["inner_text"] = {backend: "x" * 45}
                 ev["inner_text_length"] = {backend: length}
+                snap = Snapshot(ev)
+                idx = next(e.idx for e in snap.elements() if e.tag == "p")
+                self.assertEqual(snap.paragraph_length(idx), 45)
                 self.assertEqual(targets.lock_targets(ev)["body"].get("tag"), "p")
 
     def test_paragraph_evidence_records_sanitized_text_and_valid_length_only(self):
