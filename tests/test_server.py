@@ -19,6 +19,7 @@ from urllib.request import url2pathname
 from piggyback import brief as brief_mod
 from piggyback import defaults as defaults_mod
 from piggyback import fingerprint as fp
+from piggyback import gap as gap_mod
 from piggyback import server
 from piggyback.measure import MeasureError
 
@@ -611,6 +612,23 @@ class ScreenTests(unittest.TestCase):
         self.assertNotIn(
             "efaults detected", self.screen.last_text or ""
         )  # also catches "No generic defaults detected."
+
+    def test_build_match_stays_in_markdown_not_screen_values(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        pins = gap_mod.gap(ref, build)
+        views = server._pin_views(pins, set())
+
+        for view in views:
+            for key in ("detail", "before", "after"):
+                self.assertNotIn("matched in the build", view.get(key, ""))
+                self.assertNotIn("`", view.get(key, ""))
+        heading = next(view for view in views if view["concept"] == "heading_type")
+        self.assertEqual(heading["before"], "Heading at heading anchor: 36/44")
+
+        markdown = gap_mod.render(gap_mod.gap(ref, build))
+        self.assertIn("matched in the build:", markdown)
+        self.assertIn('h1 "Build faster"', markdown)
 
     def test_build_only_payload_and_text_are_unchanged(self):
         build = {**fp.load(FIXTURES / "build.json"), "url": "http://127.0.0.1:9/", "shot": "a" * 32}

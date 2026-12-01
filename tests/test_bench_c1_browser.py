@@ -38,7 +38,27 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             + b"x" * 45
             + b"</p></body>"
             if self.path == "/whitespace"
-            else PAGE
+            else (
+                b"<!doctype html><body><h1>T</h1><div>"
+                + b"a" * 19
+                + b" <b>x</b>"
+                + b"b" * 20
+                + b"</div><div>"
+                + b"c" * 45
+                + b"</div></body>"
+                if self.path == "/fallback-split"
+                else (
+                    b"<!doctype html><body><h1>T</h1><div>"
+                    + b"a" * 19
+                    + b" "
+                    + b"b" * 20
+                    + b"</div><div>"
+                    + b"c" * 45
+                    + b"</div></body>"
+                    if self.path == "/fallback-control"
+                    else PAGE
+                )
+            )
         )
         self.wfile.write(page)
 
@@ -88,6 +108,21 @@ class EvidenceHook(unittest.TestCase):
                 lock_targets(data)["body"]["dom_index"],
                 next(i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "P"),
             )
+
+    def test_fallback_own_text_length_matches_browser_across_text_nodes(self):
+        for route in ("fallback-split", "fallback-control"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                nodes = data["documents"][0]["nodes"]
+                div_idx = next(
+                    i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "DIV"
+                )
+                backend = str(nodes["backendNodeId"][div_idx])
+                self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
+                if route == "fallback-split":
+                    self.assertEqual(data["own_text_length"][backend], 40)
 
 
 if __name__ == "__main__":
