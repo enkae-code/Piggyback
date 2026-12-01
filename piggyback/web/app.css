@@ -170,6 +170,7 @@ input::placeholder { color: var(--fg-3); opacity: 1; }
 .spec.lit, .spec[data-pin]:focus-visible { background: var(--bg-1); box-shadow: -12px 0 var(--bg-1), 12px 0 var(--bg-1); }
 .spec.done h3, .spec.done .side-value { color: var(--fg-3); font-weight: 500; }
 .value { font-size: 16px; overflow-wrap: anywhere; }
+.shared { white-space: pre-line; }
 .modes dt { font-size: 14px; }
 .modes dd { color: var(--fg-2); max-width: 64ch; }
 .modes > div { padding: 16px 0; }
@@ -251,6 +252,7 @@ input::placeholder { color: var(--fg-3); opacity: 1; }
 /* Differences: what the build has (muted), then what the reference has (bright).
    The build column is fixed, so every reference value starts on one edge (the second screenshot's edge at full width). */
 .delta { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 8px 16px; align-items: end; width: 100%; }
+.delta > .shared { grid-column: 1 / -1; }
 .side { display: grid; gap: 4px; min-width: 0; }
 .side-label { color: var(--fg-3); font-size: 12px; }
 .side-value { font: 500 16px/1.35 var(--mono); color: var(--fg-max); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

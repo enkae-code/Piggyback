@@ -367,13 +367,13 @@ function specRow(line, body, mark, pinned) {
 
 function delta(line) {
   if (!line.before) return el("div", {}, el("p", { class: "value", text: line.detail }),
-    line.shared ? el("p", { class: "value", text: line.shared }) : null);
+    line.shared ? el("p", { class: "value shared", text: line.shared }) : null);
   const side = (kind, label, value) => el("p", { class: `side ${kind}` },
     el("span", { class: "side-label", text: label }), el("span", { class: "side-value", text: value }));
   return el("div", { class: "delta" }, side("before", "Your build", line.before),
     el("div", { class: "to" }, el("span", { class: "arrow", "aria-hidden": "true", text: "→" }),
       side("after", "Reference", line.after)),
-    line.shared ? el("p", { class: "value", text: line.shared }) : null);
+    line.shared ? el("p", { class: "value shared", text: line.shared }) : null);
 }
 
 // A Borrow or Avoid note hangs off one measured row of one reference. Pressing the pressed verdict again clears it.
