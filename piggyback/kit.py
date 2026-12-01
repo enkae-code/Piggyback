@@ -663,7 +663,10 @@ def _font_marks(fonts, font_text):
 
 def _colour_marks(colour_text, colours):
     """Mark complete reference colours that survive each field's display cut."""
-    pattern = r"#[0-9a-fA-F]{3,6}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|rgba?\([^)]*\)"
+    pattern = (
+        r"#[0-9a-fA-F]{3,6}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|"
+        r"(?<![0-9A-Za-z_\-\x80-\U0010ffff])rgba?\([^)]*\)"
+    )
     marked = dict.fromkeys(
         colour
         for shown, candidate in colour_text
