@@ -667,6 +667,31 @@ def _font_marks(fonts, font_text):
     ]
 
 
+def _colour_marks(item, colours):
+    """Mark complete reference colours that survive each field's display cut."""
+    lookahead = 32  # Covers supported colour tokens that can cross the 120-character cut.
+    pattern = r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)"
+    marked = dict.fromkeys(
+        colour
+        for key in ("name", "snippet")
+        if isinstance(item.get(key), str)
+        for shown, candidate in (
+            (
+                fingerprints.page_text(item[key], TEXT_MAX),
+                fingerprints.page_text(item[key], TEXT_MAX + lookahead),
+            ),
+        )
+        for match in re.finditer(pattern, candidate)
+        if match.end() <= len(shown)
+        if (colour := _colour(match.group())) in colours
+    )
+    return [
+        "Possible borrow conflict: the reference's frozen fingerprint.json "
+        f"uses this colour:\n{fingerprints.page_data(colour)}"
+        for colour in marked
+    ]
+
+
 def _finding(item, stage, reference=None):
     """One finding's page-data block plus any borrow-conflict marks."""
     if not isinstance(item, dict):
@@ -677,31 +702,13 @@ def _finding(item, stage, reference=None):
     severity = _page_text(item.get("severity"), 20)
     snippet = _page_text(item.get("snippet"), roots=roots)
     finding = f"{name} ({severity}) at {where}: {snippet}"
-    text = " ".join(
-        fingerprints.page_text(item.get(key), TEXT_MAX)
-        for key in ("name", "snippet")
-        if isinstance(item.get(key), str)
-    )
     fonts, colours = _reference_values(reference or {})
 
     font_text = tuple(
         _shown(item[key]) for key in ("name", "snippet") if isinstance(item.get(key), str)
     )
     marks = _font_marks(fonts, font_text)
-    matched_colours = dict.fromkeys(
-        filter(
-            colours.__contains__,
-            map(
-                _colour,
-                re.findall(r"#[0-9a-fA-F]{3,6}(?![0-9a-fA-F])|rgba?\([^)]*\)", text),
-            ),
-        )
-    )
-    marks.extend(
-        "Possible borrow conflict: the reference's frozen fingerprint.json "
-        f"uses this colour:\n{fingerprints.page_data(colour)}"
-        for colour in matched_colours
-    )
+    marks.extend(_colour_marks(item, colours))
     return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
 
 

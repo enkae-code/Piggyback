@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from piggyback import __version__, mcp
+from piggyback import fingerprint as fp
 from piggyback import kit as kit_mod
 from piggyback.measure import MeasureError
 from tests.test_mcp import BUILD_URL, REF_URL, FakeMeasure, call, cli, exchange, load
@@ -335,6 +336,30 @@ class KitMode(unittest.TestCase):
         second = self.text(self.replies(call("check", rid=2))[0])
         self.assertIn("Still open: none", second)
         self.assertNotIn("Fixed: none", second)
+
+    def test_check_keeps_moved_anchor_uncomparable_but_fixes_unchanged_text(self):
+        for moved in (True, False):
+            with self.subTest(moved=moved):
+                first_build = copy.deepcopy(self.fake.ref)
+                fp.anchor(first_build, "body")["font_size"] = "12px"
+                second_build = copy.deepcopy(self.fake.ref)
+                if moved:
+                    fp.anchor(second_build, "body")["text"] = "A different paragraph entirely"
+                builds = iter((first_build, second_build))
+                session = kit_session(
+                    self.kit, BUILD_URL, lambda *_, builds=builds, **__: next(builds)
+                )
+
+                first = self.text(exchange(session, call("check"))[0])
+                self.assertIn("Body text", first)
+                self.assertIn("body_type", first)
+                second = self.text(exchange(session, call("check", rid=2))[0])
+                if moved:
+                    self.assertNotIn("Fixed: body_type", second)
+                    self.assertNotIn("Stop: no actionable gaps remain.", second)
+                    self.assertIn("- Body text: can't compare this round.", second)
+                else:
+                    self.assertIn("Fixed: body_type", second)
 
     def test_get_kit_reports_readiness_names_and_summaries_without_paths(self):
         (self.kit / "screenshot.png").write_bytes(b"\x89PNG")

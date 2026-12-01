@@ -168,25 +168,28 @@ def _signature_props(props):
     return _property_preview(names, custom_text) or "properties not measured"
 
 
-def _signature_timing(duration, delay, easing):
+def _signature_timing(duration, delay):
     if duration is None or delay is None:
         return "timing not measured"
-    ease = fp.page_text(easing, 160) if easing is not None else "easing not measured"
-    return f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, {ease}"
+    return f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay"
 
 
 def _signature_base(identity):
-    """A motion signature as plain text without its count: kind, properties, timing, easing."""
-    kind, props, duration, delay, easing = identity
+    """A motion signature's first line without its count or separate easing line."""
+    kind, props, duration, delay, _ = identity
     return (
-        f"{fp.page_text(kind, 30)}, {_signature_props(props)}, "
-        f"{_signature_timing(duration, delay, easing)}"
+        f"{fp.page_text(kind, 30)}, {_signature_props(props)}, {_signature_timing(duration, delay)}"
     )
+
+
+def _signature_easing(identity):
+    easing = identity[4]
+    return f"easing: {fp.page_text(easing, 256)}" if easing is not None else "easing not measured"
 
 
 def _signature_text(identity, count):
     count_text = "count not measured" if count is None else f"{fp.fmt(count)} elements"
-    return f"{_signature_base(identity)}, {count_text}"
+    return f"{_signature_base(identity)}, {count_text}\n{_signature_easing(identity)}"
 
 
 def _valid_motion(page):
@@ -220,7 +223,8 @@ def _count_rows(build_counts, ref_counts):
                 (
                     "motion_reach",
                     f"motion count differs in whole document: {_signature_base(identity)}, "
-                    f"{fp.fmt(build_n)} → {fp.fmt(ref_n)} elements",
+                    f"{fp.fmt(build_n)} → {fp.fmt(ref_n)} elements\n"
+                    f"{_signature_easing(identity)}",
                 )
             )
     return rows
@@ -473,7 +477,7 @@ def render(pins):
             continue
         detail = pin.detail
         if pin.concept in ("motion_only_one_page", "motion_reach"):
-            detail = "\n" + fp.page_data(detail, 512)
+            detail = "\n" + fp.page_data(detail.split("\n"), 512)
         lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
     body = "\n".join(lines) or "No differences above the thresholds."
