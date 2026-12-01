@@ -56,8 +56,39 @@ class VersionPinTests(unittest.TestCase):
 
         def drift(text):
             """Check each documented install command at its own target boundary."""
-            # sh deletes a backslash-newline, even inside a word, so the lines join with nothing.
-            text = re.sub(r"\\\r?\n", "", text)
+            # A backslash inside a shell comment does not continue the command.
+            joined, quote, escaped, comment = [], None, False, False
+            index = 0
+            while index < len(text):
+                char = text[index]
+                if char == "\\" and index + 1 < len(text) and text[index + 1] in "\r\n":
+                    if not comment:
+                        index += 1
+                        if (
+                            text[index] == "\r"
+                            and index + 1 < len(text)
+                            and text[index + 1] == "\n"
+                        ):
+                            index += 1
+                        index += 1
+                        continue
+                joined.append(char)
+                if comment:
+                    if char == "\n":
+                        comment = False
+                elif escaped:
+                    escaped = False
+                elif char == "\\" and quote != "'":
+                    escaped = True
+                elif quote:
+                    if char == quote:
+                        quote = None
+                elif char in "'\"`":
+                    quote = char
+                elif char == "#" and (index == 0 or text[index - 1].isspace()):
+                    comment = True
+                index += 1
+            text = "".join(joined)
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
@@ -184,6 +215,7 @@ class VersionPinTests(unittest.TestCase):
             "npx skills@1.9.0 i enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 \\\nadd enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 ad\\\nd enkae-code/piggyback --skill piggyback",
+            "# install the skill \\\nnpx skills@1.9.0 add enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
@@ -196,6 +228,8 @@ class VersionPinTests(unittest.TestCase):
             f'npx skills@1.9.0 add "enkae-code/piggyback@v{__version__}" --skill piggyback',
             f"npx skills@1.9.0 \\\nadd enkae-code/piggyback@v{__version__} --skill piggyback",
             f"npx skills@1.9.0 ad\\\nd enkae-code/piggyback@v{__version__} --skill piggyback",
+            f"# install the skill \\\n"
+            f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
         ):
             with self.subTest(accepts=text):
                 self.assertEqual(drift(text), [])
