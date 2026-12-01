@@ -53,7 +53,14 @@ _JS_NUM_LITERAL = re.compile(
     rf"0[bB][01](?:_?[01])*|(?:{_JS_DIGITS}(?:\.(?:{_JS_DIGITS})?)?|\.{_JS_DIGITS})"
     rf"(?:[eE][+-]?{_JS_DIGITS})?)"
 )
-_TIME_TOKEN = re.compile(f"({_CSS_NUM})(ms|s)")
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(text):
+    return text.translate(_ASCII_LOWER)
+
+
+_TIME_TOKEN = re.compile(f"({_CSS_NUM})(ms|s)", re.I | re.A)
 _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
 _CSS_SPACE = r" \t\n\r\f"
 _CSS_VECTOR = re.compile(
@@ -422,9 +429,9 @@ def span_value(prop, text):
     if text.startswith(('"', "'")) and not text.endswith(text[0]):
         return None, None
     if m := _TIME_TOKEN.fullmatch(text):
-        return float(m[1]) / (1000 if m[2] == "ms" else 1), "s"
+        return float(m[1]) / (1000 if _ascii_lower(m[2]) == "ms" else 1), "s"
     if prop == "ease" and not text.startswith(('"', "'", "[")):
-        return _css_ease(text)
+        return _css_ease(_ascii_lower(text))
     return _literal(prop, text)
 
 
@@ -439,13 +446,14 @@ _ANIM_FLAGS = {
     )
     for word in group.split()
 }
-_CSS_WORD = re.compile(rf"cubic-bezier\([^()]*\)(?=[{_CSS_SPACE}]|$)|[^{_CSS_SPACE}]+")
+_CSS_WORD = re.compile(rf"cubic-bezier\([^()]*\)(?=[{_CSS_SPACE}]|$)|[^{_CSS_SPACE}]+", re.I | re.A)
 
 
 def _keyword_group(key, word):
-    if key == "animation" and word in _ANIM_FLAGS:
-        return _ANIM_FLAGS[word]
-    if word in ("inherit", "unset", "initial", "revert", "revert-layer", "default"):
+    folded = _ascii_lower(word)
+    if key == "animation" and folded in _ANIM_FLAGS:
+        return _ANIM_FLAGS[folded]
+    if folded in ("inherit", "unset", "initial", "revert", "revert-layer", "default"):
         return None
     return "name" if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]*", word) else None
 
@@ -463,7 +471,7 @@ def _css_ease(word):
 
 
 def _css_time(m, index):
-    value = float(m[1]) / (1000 if m[2] == "ms" else 1)
+    value = float(m[1]) / (1000 if _ascii_lower(m[2]) == "ms" else 1)
     return value if index or value >= 0 else None
 
 
@@ -480,12 +488,12 @@ def _css_parts(raw, key):
             p = ("duration", "delay")[times]
             v, u = _css_time(time, times), "s"
             times += 1
-        elif word in _CSS_EASE or word.startswith("cubic-bezier("):
+        elif _ascii_lower(word) in _CSS_EASE or _ascii_lower(word).startswith("cubic-bezier("):
             if ease:
                 return []
             ease = True
             p = "ease"
-            v, u = _css_ease(word)
+            v, u = _css_ease(_ascii_lower(word))
         else:
             group = _keyword_group(key, word)
             if not group or group in keywords:
@@ -550,6 +558,32 @@ class _Scan:
         raw = self.text[start:end] if end - start <= 256 else ""
         v, u = _literal(p, raw, library)
         self.emit(t, p, v, u, start, end)
+
+    def motion_allowed(self, motion_type, has_type, physics):
+        if motion_type == "spring":
+            return {"delay", *_SPRING} | ({"duration"} if not physics else set())
+        if motion_type in {"inertia", "decay"} or has_type and motion_type is None:
+            return {"delay"}
+        return {"duration", "delay", "ease"}
+
+    def motion_props(self, g, t):
+        items = list(self.items(g))
+        options = {key: (a, b) for key, a, b in items}
+        type_option = options.get("type")
+        motion_type = (
+            _string(self.w[type_option[0]])
+            if type_option and type_option[1] == type_option[0] + 1
+            else None
+        )
+        allowed = self.motion_allowed(
+            motion_type, type_option is not None, any(key in options for key in _SPRING)
+        )
+        for p, a, b in items:
+            if p in _MOTION:
+                if p in allowed:
+                    self.prop(t, p, a, b, "motion" if p == "ease" else None)
+                else:
+                    self.missed += 1
 
     def props(self, g, t, allowed, library=None):
         for p, a, b in self.items(g):
@@ -673,7 +707,7 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            self.props(args[2][0], self.target(*args[0]), _MOTION, "motion")
+            self.motion_props(args[2][0], self.target(*args[0]))
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
@@ -734,7 +768,7 @@ class _Scan:
         value = i + 2
         if self.w[value] == "{" and key == "transition":
             if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"]):
-                self.props(value, "unknown", _MOTION, "motion")
+                self.motion_props(value, "unknown")
         elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"]):
             self.css(value, key)
         else:

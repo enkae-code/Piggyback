@@ -376,6 +376,23 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_only_publishes_motion_options_used_by_generator(self):
+        source = (
+            "animate('.box', {x: 100}, "
+            "{type: 'spring', stiffness: 120, duration: 1.5, ease: 'linear'})"
+        )
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(v["target"], v["property"], v["value"], v["unit"]) for v in result["values"]],
+            [(".box", "stiffness", 120.0, "number")],
+        )
+        self.assertEqual(result["unvalidated"], 2)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
