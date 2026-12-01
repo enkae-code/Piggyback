@@ -80,6 +80,21 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             )
             self.wfile.write(f"<!doctype html><body>{cards}</body>".encode())
             return
+        if self.path in ("/heading-nel", "/heading-pua", "/cards-nel", "/cards-pua"):
+            # Text made only of a character page_text removes and JavaScript's trim keeps.
+            char = "\u0085" if self.path.endswith("nel") else "\ue000"
+            lead = "This paragraph has more than forty characters of plain body text."
+            card = (
+                '<div class="card" style="display:inline-block;width:200px;height:100px">{}</div>'
+            )
+            body = (
+                f'<h1 style="font-size:64px;margin:0">{char}</h1>'
+                f'<h2 style="font-size:32px;margin:0">Second heading</h2><p>{lead}</p>'
+                if self.path.startswith("/heading")
+                else f"<h1>Cards</h1><p>{lead}</p><section>{card.format(char) * 3}</section>"
+            )
+            self.wfile.write(f"<!doctype html><meta charset=utf-8><body>{body}</body>".encode())
+            return
         if self.path in ("/nel", "/nel-control"):
             own_text = "\u0085" * 40 if self.path == "/nel" else "y" * 40
             self.wfile.write(
@@ -215,6 +230,23 @@ class EvidenceHook(unittest.TestCase):
                 self.assertEqual(
                     oracle["box"], [body["box"][k] for k in ("x", "y", "width", "height")]
                 )
+
+    def test_text_only_the_serializer_blanks_still_counts_for_heading_and_cards(self):
+        for route in ("heading-nel", "heading-pua", "cards-nel", "cards-pua"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
+                slot = route.split("-")[0].rstrip("s")  # heading or card
+                oracle = lock_targets(json.loads(path.read_text(encoding="utf-8")))[slot]
+                anchor = measured["anchors"][slot]
+                self.assertNotIn("absent", oracle)
+                self.assertEqual(
+                    oracle["box"], [anchor["box"][k] for k in ("x", "y", "width", "height")]
+                )
+                if slot == "heading":
+                    self.assertEqual((oracle["tag"], anchor["tag"]), ("h1", "h1"))
+                else:
+                    self.assertEqual((oracle["count"], anchor["count"]), (3, 3))
 
     def test_raw_class_card_group_matches_fingerprint_measure(self):
         for route, absent in (

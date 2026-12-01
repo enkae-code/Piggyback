@@ -18,7 +18,7 @@ if importlib.util.find_spec("playwright") is None:
 
 from piggyback.browser import ARGS  # noqa: E402
 from piggyback.cli import main  # noqa: E402
-from piggyback.kit import ref_viewport  # noqa: E402
+from piggyback.kit import _anchor_digests, ref_viewport  # noqa: E402
 from piggyback.measure import BYPASS_ENV, MeasureError, measure  # noqa: E402
 from piggyback.proxy import EgressProxy  # noqa: E402
 
@@ -246,6 +246,29 @@ class MeasureIntegration(unittest.TestCase):
         self.assertEqual(
             result["capture"]["effective_viewport"]["window"][0],
             result["capture"]["viewport"]["width"],
+        )
+
+    def test_quirks_root_past_the_window_limit_is_captured_and_recorded(self):
+        # The 3,840 px limit is for the window Piggyback asks for, not the page's own layout.
+        result = measure(f"{self.base}/quirks-root-4096.html", allow_loopback=True)
+        self.assertEqual(result["capture"]["effective_viewport"]["layout_width"], 4096)
+        self.assertEqual(
+            result["capture"]["effective_viewport"]["window"][0],
+            result["capture"]["viewport"]["width"],
+        )
+
+    def test_anchor_paths_tell_the_same_text_in_another_place_apart(self):
+        first, second = (
+            measure(f"{self.base}/anchor-path-{name}.html", allow_loopback=True)["anchors"]
+            for name in ("header", "main")
+        )
+        self.assertEqual(first["heading"]["path"], "html:1>body:1>header:1>h1:1")
+        self.assertEqual(second["heading"]["path"], "html:1>body:1>main:1>section:1>h1:1")
+        same = ("tag", "text")
+        self.assertEqual([first["heading"][k] for k in same], [second["heading"][k] for k in same])
+        self.assertNotEqual(
+            _anchor_digests({"anchors": first})["heading_type"],
+            _anchor_digests({"anchors": second})["heading_type"],
         )
 
     def test_index_fingerprint_and_policy(self):
