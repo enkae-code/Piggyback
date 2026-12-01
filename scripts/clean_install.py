@@ -452,23 +452,24 @@ def main():
         )
         step(f"kit-{label}", cmd, timeout=600) if cmd else None
         manifest_snapshot = None
-        manifest_valid = False
+        stages_passed = False
         try:
             raw_manifest = kit_mod.read_plain(kit / "kit.json", kit_mod.KIT_JSON_MAX)
             if raw_manifest is None:
                 raise ValueError("kit.json is not a plain file")
-            data = json.loads(raw_manifest.decode("utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("kit.json must contain an object")
+            data = kit_mod._kit_json(raw_manifest)
             if data.get("piggyback") != version:
                 raise ValueError("kit version mismatch")
-            manifest_snapshot = raw_manifest
-            manifest_valid = True
             records[-1]["stages"] = data.get("stages", {})
+            stages_passed = True
             if args.plugs:
-                if kit_stage_findings(data.get("stages", {}), windows=os.name == "nt"):
+                stages_passed = not kit_stage_findings(
+                    data.get("stages", {}), windows=os.name == "nt"
+                )
+                if not stages_passed:
                     failures.append(f"kit-{label}-stages")
-        except (OSError, ValueError, json.JSONDecodeError):
+            manifest_snapshot = raw_manifest
+        except (OSError, ValueError):
             failures.append(f"kit-{label}-validation")
             if records and records[-1]["name"] == f"kit-{label}":
                 records[-1]["stage_state"] = "failed"
@@ -504,9 +505,16 @@ def main():
         )
         if not check_valid:
             failures.append(f"check-{label}-validation")
+        check_step_passed = f"check-{label}" not in failures
         if label == "cold":
-            cold_manifest_snapshot = manifest_snapshot if manifest_valid else None
-            cold_check_snapshot = check_snapshot if check_valid else None
+            cold_manifest_snapshot = (
+                manifest_snapshot
+                if manifest_snapshot is not None
+                and f"kit-{label}" not in failures
+                and stages_passed
+                else None
+            )
+            cold_check_snapshot = check_snapshot if check_valid and check_step_passed else None
             sizes = {
                 item.name: (
                     sum(path.stat().st_size for path in item.rglob("*") if path.is_file())

@@ -600,6 +600,185 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertTrue((out / "clean-install.json").exists())
             self.assertFalse((out / "kit.json").exists())
 
+    def test_main_does_not_archive_cold_artifact_when_step_or_stage_fails(self):
+        import hashlib
+        import json
+        import sys
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        for failed_step in ("kit-stage", "check"):
+            with self.subTest(failed_step=failed_step), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                wheel_dir = root / "wheels"
+                wheel_dir.mkdir()
+                (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+                out = root / "out"
+                doctor_calls = 0
+
+                def run(argv, _failed_step=failed_step, **kwargs):
+                    nonlocal doctor_calls
+                    output = "stubbed subprocess ran"
+                    if argv[0].endswith("npx"):
+                        installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                        installed.parent.mkdir(parents=True)
+                        installed.write_bytes(
+                            (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                        )
+                    elif "doctor" in argv:
+                        doctor_calls += 1
+                        output = (
+                            'Install the browser with: uvx --from "piggyback-design[measure]=='
+                            f'{__version__}" playwright install chromium'
+                            if doctor_calls == 1
+                            else "browser: starts with sandbox (chromium)"
+                        )
+                    elif "kit" in argv and "check" in argv:
+                        kit = Path(argv[argv.index("--kit") + 1])
+                        url = argv[argv.index("--build") + 1]
+                        state = {
+                            "build": hashlib.sha256(url.encode()).hexdigest(),
+                            "attempts": [
+                                {
+                                    "n": 1,
+                                    "open": [],
+                                    "fixed": [],
+                                    "uncomparable": [],
+                                    "warnings": 0,
+                                    "anchors": {},
+                                }
+                            ],
+                        }
+                        (kit / "CHECK.md").write_text(
+                            "# Check\\n\\n## Attempt 1\\n<!-- piggyback-check "
+                            + json.dumps(state)
+                            + " -->\\n",
+                            encoding="utf-8",
+                        )
+                        return SimpleNamespace(
+                            returncode=1 if _failed_step == "check" and kit.name == "kit-1" else 0,
+                            stdout=output,
+                        )
+                    elif argv[0].endswith("uvx") and "--out" in argv:
+                        kit = Path(argv[argv.index("--out") + 1])
+                        kit.mkdir()
+                        stages = {
+                            "rea": {
+                                "state": "failed" if _failed_step == "kit-stage" else "captured"
+                            },
+                            "impeccable": {"state": "done"},
+                            "craft": {"state": "missing"},
+                        }
+                        (kit / "kit.json").write_text(
+                            json.dumps({"piggyback": __version__, "stages": stages}),
+                            encoding="utf-8",
+                        )
+                    return SimpleNamespace(returncode=0, stdout=output)
+
+                with (
+                    patch.object(
+                        clean_install.shutil,
+                        "which",
+                        side_effect=lambda name, **_kw: f"/stub/{name}",
+                    ),
+                    patch.object(clean_install.subprocess, "run", side_effect=run),
+                    patch.object(clean_install.platform, "platform", return_value="stub"),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            str(SCRIPT),
+                            "--repo",
+                            str(SCRIPT.parents[1]),
+                            "--wheel-dir",
+                            str(wheel_dir),
+                            "--out",
+                            str(out),
+                            "--plugs",
+                        ],
+                    ),
+                ):
+                    status = clean_install.main()
+                failures = json.loads((out / "clean-install.json").read_text())["failures"]
+                self.assertEqual(status, 1)
+                self.assertTrue((out / "clean-install.json").exists())
+                if failed_step == "kit-stage":
+                    self.assertIn("kit-cold-stages", failures)
+                    self.assertFalse((out / "kit.json").exists())
+                else:
+                    self.assertIn("check-cold", failures)
+                    self.assertFalse((out / "CHECK.md").exists())
+
+    def test_main_nested_manifest_records_validation_failure_and_summary(self):
+        import json
+        import sys
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            doctor_calls = 0
+
+            def run(argv, **kwargs):
+                nonlocal doctor_calls
+                output = "stubbed subprocess ran"
+                if argv[0].endswith("npx"):
+                    installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                    installed.parent.mkdir(parents=True)
+                    installed.write_bytes(
+                        (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                    )
+                elif "doctor" in argv:
+                    doctor_calls += 1
+                    output = (
+                        "Install the browser with: uvx --from "
+                        f'"piggyback-design[measure]=={__version__}" '
+                        "playwright install chromium"
+                        if doctor_calls == 1
+                        else "browser: starts with sandbox (chromium)"
+                    )
+                elif argv[0].endswith("uvx") and "--out" in argv:
+                    kit = Path(argv[argv.index("--out") + 1])
+                    kit.mkdir()
+                    (kit / "kit.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+                elif "kit" in argv and "check" in argv:
+                    kit = Path(argv[argv.index("--kit") + 1])
+                    (kit / "CHECK.md").write_text("# Check\\n\\n## Attempt 1\\n", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout=output)
+
+            with (
+                patch.object(
+                    clean_install.shutil, "which", side_effect=lambda name, **_kw: f"/stub/{name}"
+                ),
+                patch.object(clean_install.subprocess, "run", side_effect=run),
+                patch.object(clean_install.platform, "platform", return_value="stub"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(SCRIPT),
+                        "--repo",
+                        str(SCRIPT.parents[1]),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+            ):
+                status = clean_install.main()
+            summary = json.loads((out / "clean-install.json").read_text())
+            self.assertEqual(status, 1)
+            self.assertIn("kit-cold-validation", summary["failures"])
+            self.assertTrue((out / "clean-install.json").exists())
+            self.assertTrue((out / "clean-install.md").exists())
+
     def test_main_does_not_archive_invalid_plain_cold_artifacts(self):
         import json
         import sys
@@ -879,6 +1058,10 @@ class CleanInstallParsingTests(unittest.TestCase):
                         (kit / "CHECK.md").write_text(text, encoding="utf-8")
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["CHECK.md"] = (kit / "CHECK.md").read_bytes()
+                        elif kit.name == "kit-2" and _record_kind == "valid":
+                            (kit.parent / "kit-1/CHECK.md").write_text(
+                                "# Warm replacement\n", encoding="utf-8"
+                            )
                     elif argv[0].endswith("uvx") and "--out" in argv:
                         kit = Path(argv[argv.index("--out") + 1])
                         kit.mkdir()
@@ -887,6 +1070,10 @@ class CleanInstallParsingTests(unittest.TestCase):
                         )
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["kit.json"] = (kit / "kit.json").read_bytes()
+                        elif kit.name == "kit-2" and _record_kind == "valid":
+                            (kit.parent / "kit-1/kit.json").write_text(
+                                json.dumps({"piggyback": __version__, "stages": {}, "warm": True})
+                            )
                     from types import SimpleNamespace
 
                     return SimpleNamespace(returncode=0, stdout=output)
