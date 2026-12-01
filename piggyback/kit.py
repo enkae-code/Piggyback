@@ -910,7 +910,10 @@ def _check_text(digest, earlier, current, note, host):
 def _anchor_digests(build):
     return {
         concept: hashlib.sha256(
-            f"{anchor.get('tag', '')}\0{anchor.get('text', '')}".encode("utf-8")
+            (
+                f"{anchor.get('tag', '')}\0{anchor.get('text', '')}"
+                + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
+            ).encode("utf-8")
         ).hexdigest()[:16]
         for name, (_, concept) in gap_mod.ANCHORS.items()
         if (anchor := fingerprints.anchor(build, name)) is not None

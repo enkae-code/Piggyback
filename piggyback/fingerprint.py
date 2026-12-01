@@ -58,6 +58,9 @@ def page_text(value, limit=MAX_TEXT):
 # Positive integer leaves cap free text; 0 means a finite number. Tuples are nullable.
 _CSS_NUMBER = r"-?[0-9]{1,8}(?:\.[0-9]{1,8})?"
 _LENGTH = rf"{_CSS_NUMBER}px"
+_ANCHOR_PATH = re.compile(
+    r"(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,31}"
+)
 _BYTE = r"(?:[0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
 _CHANNELS = rf"{_BYTE}, {_BYTE}, {_BYTE}"
 _COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]+)?|1)\))"
@@ -74,6 +77,7 @@ _CSS = {
     "shadow": rf"{_SHADOW}(?:, {_SHADOW})*",
     "kind": r"animation|transition|waapi",
     "tag": r"[a-z][a-z0-9-]{0,59}",
+    "path": _ANCHOR_PATH,
     "easing": (
         r"ease(?:-in|-out|-in-out)?|linear|step-start|step-end"
         rf"|cubic-bezier\({_CSS_NUMBER}(?:, {_CSS_NUMBER}){{3}}\)"
@@ -93,6 +97,7 @@ _TYPE = {k: k for k in ("font_size", "line_height", "letter_spacing", "font_weig
 ANCHOR_FIELDS = {
     **_TYPE,
     "tag": "tag",
+    "path": "path",
     "text": 80,
     "font_family": "families",
     "color": "color",
@@ -161,9 +166,11 @@ def _page_scalar(value, spec):
         return page_text(value, spec)
     if spec == "families":
         return ", ".join(font_names(value)) or None
-    if len(value) > 256 or not re.fullmatch(_CSS[spec], value):
-        return None
-    return value
+    return value if _valid_css(value, spec) else None
+
+
+def _valid_css(value, spec):
+    return (spec == "path" or len(value) <= 256) and re.fullmatch(_CSS[spec], value)
 
 
 def _motion_scalar(value, spec):

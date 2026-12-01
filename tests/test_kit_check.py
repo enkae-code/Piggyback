@@ -820,6 +820,34 @@ class KitCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(marks, int(marked))
 
+    def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
+        shared = (
+            "Ship faster with one design kit for every page you build, "
+            "measured against the reference page"
+        )[:80]
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = json.loads(json.dumps(build))
+        first["anchors"]["heading"].update(
+            text=shared,
+            path="html:1>body:1>header:1>h1:1",
+            box={"x": 80, "y": 80, "width": 520, "height": 44},
+        )
+        second = json.loads(json.dumps(first))
+        second["anchors"]["heading"] = {
+            **json.loads(json.dumps(ref["anchors"]["heading"])),
+            "text": shared,
+            "path": "html:1>body:1>main:1>h1:1",
+        }
+        one = kit.compare(ref, first, set())
+        moved = kit.compare(ref, second, set(one["open"]), one["anchors"])
+        self.assertIn("heading_type", moved["uncomparable"])
+        self.assertNotIn("heading_type", moved["fixed"])
+        same_build = json.loads(json.dumps(second))
+        same_build["anchors"]["heading"]["path"] = first["anchors"]["heading"]["path"]
+        same = kit.compare(ref, same_build, set(one["open"]), one["anchors"])
+        self.assertIn("heading_type", same["fixed"])
+
     def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
         reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
         for n in range(111, 118):

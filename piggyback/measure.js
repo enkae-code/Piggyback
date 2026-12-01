@@ -268,9 +268,25 @@
     const height = Math.min(r.bottom, b.r.bottom) - top;
     return width > 0 && height > 0 ? { left, top, width, height } : b.r;
   };
+  // Where an element sits: tag:nth-of-type steps from the root down; "#shadow" where a shadow
+  // root's host takes over; the 32 nearest steps. A tag outside [a-z][a-z0-9-]* is written "*".
+  const pathOf = (el) => {
+    const steps = [];
+    for (let node = el; node; ) {
+      const parent = node.parentNode;
+      const same = parent ? [...parent.children].filter((c) => c.tagName === node.tagName) : [node];
+      const tag = node.tagName.toLowerCase();
+      steps.unshift(`${/^[a-z][a-z0-9-]{0,59}$/.test(tag) ? tag : "*"}:${same.indexOf(node) + 1}`);
+      if (node.parentElement) node = node.parentElement;
+      else if (parent instanceof ShadowRoot) { steps.unshift("#shadow"); node = parent.host; }
+      else node = null;
+    }
+    return steps.slice(-32).join(">");
+  };
   const describe = (b, ink = false) =>
     b && {
       tag: b.tag.toLowerCase(),
+      path: pathOf(b.el),
       text: seenText(b.el).replace(/\s+/g, " ").trim().slice(0, 80),
       font_size: b.cs.fontSize,
       line_height: b.cs.lineHeight,

@@ -194,5 +194,23 @@ class FontTests(unittest.TestCase):
                 self.assertEqual(fp.font_names(name), [])
 
 
+class AnchorPathTests(unittest.TestCase):
+    def anchor(self, path):
+        return {"tag": "h1", "text": "heading", "path": path}
+
+    def test_valid_path_survives_schema(self):
+        path = "html:1>body:1>#shadow>my-card:2>*:1"
+        self.assertEqual(fp.page_fields(self.anchor(path), fp.ANCHOR_FIELDS)["path"], path)
+
+    def test_malformed_path_is_dropped_like_malformed_tag(self):
+        projected = fp.page_fields(self.anchor("html:1>body"), fp.ANCHOR_FIELDS)
+        self.assertIsNone(projected["path"])
+        self.assertEqual(projected["tag"], "h1")
+
+    def test_more_than_32_steps_is_dropped(self):
+        path = ">".join(["div:1"] * 33)
+        self.assertIsNone(fp.page_fields(self.anchor(path), fp.ANCHOR_FIELDS)["path"])
+
+
 if __name__ == "__main__":
     unittest.main()
