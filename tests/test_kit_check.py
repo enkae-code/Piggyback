@@ -788,6 +788,40 @@ class KitCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(marks, int(marked))
 
+    def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
+        reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
+        for n in range(111, 118):
+            with self.subTest(n=n):
+                output = kit._finding(
+                    {
+                        "name": "Low contrast",
+                        "severity": "low",
+                        "file": "a.css",
+                        "snippet": "x" * n + "#ffffff80",
+                    },
+                    self.root,
+                    reference,
+                )
+                self.assertNotIn("Possible borrow conflict:", output)
+
+        for snippet, marked in (
+            ("x" * 113 + "#ffffff", True),
+            ("#ffffff80", False),
+            ("x" * 113 + "rgb(255, 255, 255)", False),
+        ):
+            with self.subTest(snippet=snippet):
+                output = kit._finding(
+                    {
+                        "name": "Low contrast",
+                        "severity": "low",
+                        "file": "a.css",
+                        "snippet": snippet,
+                    },
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Possible borrow conflict:" in output, marked)
+
     def test_font_marks_match_complete_case_insensitive_family_names(self):
         reference = {"type": {"families": [{"value": "serif", "share": 1}]}}
         for name, marked in (("sans-serif", False), ("inter display", False)):
