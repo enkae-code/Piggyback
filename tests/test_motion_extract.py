@@ -255,6 +255,53 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertTrue(any(row[1] == "ease" for row in rows))
                 self.assertEqual(missed, 0)
 
+    def test_css_keywords_and_units_match_ascii_case_insensitively(self):
+        pairs = (
+            ("transition", "1s INHERIT", "1s inherit", ([], 1)),
+            ("animation", "1s INHERIT", "1s inherit", ([], 1)),
+            ("transition", "1s EASE-IN", "1s ease-in", None),
+            ("transition", "opacity 1s Linear", "opacity 1s linear", None),
+            ("animation", "1s INFINITE spin", "1s infinite spin", None),
+            ("transition", "opacity 1S", "opacity 1s", None),
+            ("transition", "opacity 100MS", "opacity 100ms", None),
+            (
+                "transition",
+                "opacity 1s CUBIC-BEZIER(.2,0,.8,1)",
+                "opacity 1s cubic-bezier(.2,0,.8,1)",
+                None,
+            ),
+            (
+                "transition",
+                "opacity 1s Cubic-Bezier(.2, 0, .8, 1)",
+                "opacity 1s cubic-bezier(.2, 0, .8, 1)",
+                None,
+            ),
+        )
+        for prop, mixed, lowercase, expected in pairs:
+            with self.subTest(prop=prop, mixed=mixed):
+                actual = motion.extract(f"el.style.{prop} = '{mixed}'")
+                control = motion.extract(f"el.style.{prop} = '{lowercase}'")
+                self.assertEqual(actual, control)
+                if expected is not None:
+                    self.assertEqual(actual, expected)
+        self.assertEqual(
+            motion.extract("el.style.animation = '1s MySpin'"),
+            ([["unknown", "duration", 1.0, "s", 22, 24]], 0),
+        )
+        self.assertEqual(motion.extract("el.style.animation = '1s bac\u212awards'"), ([], 1))
+
+    def test_css_receipt_values_match_ascii_case_insensitively(self):
+        for prop, mixed, lowercase in (
+            ("duration", "1S", "1s"),
+            ("duration", "100MS", "100ms"),
+            ("ease", "EASE-IN", "ease-in"),
+            ("ease", "CUBIC-BEZIER(.2, 0, .8, 1)", "cubic-bezier(.2, 0, .8, 1)"),
+        ):
+            with self.subTest(prop=prop, mixed=mixed):
+                expected = motion.span_value(prop, lowercase)
+                self.assertIsNotNone(expected[0])
+                self.assertEqual(motion.span_value(prop, mixed), expected)
+
     def test_css_whitespace_matches_css_tokens(self):
         rejected = (
             "opacity 1s\u00a02s",
