@@ -393,6 +393,29 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_motion_spring_false_receipts(self):
+        for source, expected_unread in (
+            (
+                "animate('.box', {x: 100}, {type: 'spring', visualDuration: 0.5, duration: 1.5})",
+                1,
+            ),
+            (
+                "animate('.box', {x: 100}, "
+                "{type: 'spr\\u0069ng', stiffness: 120, duration: 1.5, ease: 'linear'})",
+                3,
+            ),
+        ):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], expected_unread)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
