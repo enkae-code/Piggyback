@@ -460,8 +460,17 @@ class KitCheckTests(unittest.TestCase):
         ]
         build["motion_types"] = 1
         text, _ = self.make_build(build)
-        self.assertIn("motion_only_one_page", text)
-        self.assertNotIn("Uncomparable: motion_reach", text)
+        fields = {
+            name: value.split(", ")
+            for name, _, value in (line.partition(": ") for line in text.splitlines())
+            if name in ("Still open", "Uncomparable")
+        }
+        self.assertIn("motion_only_one_page", fields["Still open"])
+        self.assertNotIn("motion_only_one_page", fields["Uncomparable"])
+        self.assertNotIn("motion_reach", fields["Uncomparable"])
+        self.assertIn(
+            "present in build, absent in reference: fade_in, opacity, 100ms duration", text
+        )
 
     def test_a_new_build_url_starts_a_new_history(self):
         self.check()
