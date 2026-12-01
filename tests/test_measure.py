@@ -170,7 +170,7 @@ class MeasureRefusalTests(unittest.TestCase):
         )
 
     def test_page_viewport_checks_layout_width_on_its_own(self):
-        for width in (0, measure_mod.MAX_WIDTH + 1):
+        for width in (0, -1):
             with (
                 self.subTest(width=width),
                 self.assertRaisesRegex(MeasureError, "invalid viewport"),
@@ -190,6 +190,15 @@ class MeasureRefusalTests(unittest.TestCase):
         self.assertEqual(
             measure_mod._page_viewport(page),
             {"window": [320, 700], "layout_width": 321, "dpr": 1},
+        )
+
+    def test_page_viewport_accepts_layout_width_above_window_limit(self):
+        page = types.SimpleNamespace(
+            evaluate=lambda _: {"window": [1440, 900], "layout_width": 4096, "dpr": 1}
+        )
+        self.assertEqual(
+            measure_mod._page_viewport(page),
+            {"window": [1440, 900], "layout_width": 4096, "dpr": 1},
         )
 
     def test_capture_records_viewport_before_reduced_motion_emulation(self):

@@ -81,7 +81,18 @@ class Snapshot:
             {
                 key: value
                 for key, value in raw_selection.items()
-                if isinstance(key, str) and isinstance(value, dict)
+                if isinstance(key, str)
+                and isinstance(value, dict)
+                and all(
+                    (
+                        name == "role"
+                        and isinstance(fact, str)
+                        and fact in {"button", "navigation", "contentinfo", "dialog", "alertdialog"}
+                    )
+                    or (name == "type" and isinstance(fact, str) and fact in {"button", "submit"})
+                    or (isinstance(name, str) and name in {"cookie", "btn"} and fact is True)
+                    for name, fact in value.items()
+                )
             }
             if isinstance(raw_selection, dict)
             else None
@@ -91,7 +102,18 @@ class Snapshot:
             if parent >= 0:
                 self.children[parent].append(idx)
         values = nodes.get("nodeValue", [-1] * count)
+        self.node_value = values
         self.text_value = {i: self._text(values[i]) for i in range(count) if self.kind[i] == 3}
+        raw_text_kept = evidence.get("raw_text_kept")
+        self.raw_text_kept = (
+            {
+                idx
+                for idx in raw_text_kept
+                if isinstance(idx, int) and not isinstance(idx, bool) and idx >= 0
+            }
+            if isinstance(raw_text_kept, list)
+            else set()
+        )
         self.els = self._elements(evidence, doc, count)
         self._attach_text_boxes(doc)
 
@@ -208,6 +230,19 @@ class Snapshot:
             elif child in self.els and self._rendered(child):
                 parts.append(f" {self.inner_text(child)} ")
         return js_collapse("".join(parts))
+
+    def has_text(self, idx):
+        """Whether rendered descendant text survives sanitizing or is marked as raw nonblank."""
+        for child in self.light_children(idx):
+            if self.kind[child] == 3:
+                if (
+                    js_collapse(self.text_value[child])
+                    or self.node_value[child] in self.raw_text_kept
+                ):
+                    return True
+            elif child in self.els and self._rendered(child) and self.has_text(child):
+                return True
+        return False
 
     def _rendered(self, idx):
         el = self.els[idx]

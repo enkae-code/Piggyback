@@ -11,6 +11,7 @@ from unittest import mock
 from bench.c1 import capture, manifest, score, targets
 from bench.c1.snapshot import Snapshot
 from piggyback import fingerprint as fp
+from piggyback import measure as measure_module
 from piggyback.measure import _paragraph_texts, _raw_selection_attrs
 from tests.test_bench_c1 import el, evidence, target_of
 
@@ -252,6 +253,72 @@ class RawSelectionAttributes(unittest.TestCase):
         ev["selection_attrs"] = {str(idx): {"type": "button"}, "wrong": "bad"}
         self.assertEqual(targets.lock_targets(ev)["cta"]["tag"], "input")
         self.assertNotIn("wrong", Snapshot(ev).selection_attrs)
+
+
+class SanitizedText(unittest.TestCase):
+    def test_recorder_marks_only_text_changed_from_nonblank_to_blank(self):
+        ev = evidence(
+            [
+                el("div", box=(0, 0, 100, 20), text="\u0085", attrs={"title": "\u0085"}),
+                el("div", box=(0, 30, 100, 20), text="\ue000"),
+                el("div", box=(0, 60, 100, 20), text=" \t"),
+                el("div", box=(0, 90, 100, 20), text="A"),
+            ]
+        )
+        raw = ev["strings"]
+        ev["strings"] = [fp.page_text(value, 4000) for value in raw]
+        self.assertEqual(
+            measure_module._raw_text_kept({"strings": raw, "documents": ev["documents"]}),
+            [raw.index("\u0085"), raw.index("\ue000")],
+        )
+
+    def test_raw_text_kept_changes_heading_pool_only_when_present(self):
+        ev = evidence(
+            [
+                el("h1", box=(0, 0, 300, 80), text="\u0085", font_size="64px"),
+                el("h2", box=(0, 90, 300, 40), text="Second heading", font_size="32px"),
+            ]
+        )
+        text_idx = next(
+            i for i, kind in enumerate(ev["documents"][0]["nodes"]["nodeType"]) if kind == 3
+        )
+        ev["strings"] = [fp.page_text(value, 4000) for value in ev["strings"]]
+        ev["raw_text_kept"] = [ev["documents"][0]["nodes"]["nodeValue"][text_idx]]
+        self.assertEqual(targets.lock_targets(ev)["heading"]["tag"], "h1")
+        del ev["raw_text_kept"]
+        self.assertEqual(targets.lock_targets(ev)["heading"]["tag"], "h2")
+
+    def test_raw_text_kept_counts_empty_text_cards_only_when_present(self):
+        cards = [
+            el("div", parent=0, box=(x, 0, 200, 100), text="\ue000", attrs={"class": "card"})
+            for x in (0, 220, 440)
+        ]
+        ev = evidence([el("section", box=(0, 0, 1440, 400)), *cards])
+        nodes = ev["documents"][0]["nodes"]
+        ev["strings"] = [fp.page_text(value, 4000) for value in ev["strings"]]
+        ev["raw_text_kept"] = [
+            nodes["nodeValue"][i] for i, kind in enumerate(nodes["nodeType"]) if kind == 3
+        ]
+        self.assertEqual(targets.lock_targets(ev)["card"]["count"], 3)
+        del ev["raw_text_kept"]
+        self.assertEqual(targets.lock_targets(ev)["card"], {"absent": True})
+
+    def test_malformed_selection_facts_are_dropped_whole(self):
+        for facts in ({"role": ["dialog"]}, {"cookie": "no"}):
+            with self.subTest(facts=facts):
+                ev = evidence([el("p", box=(0, 0, 400, 80), text="x" * 45)])
+                backend = str(ev["documents"][0]["nodes"]["backendNodeId"][0])
+                ev["selection_attrs"] = {backend: facts}
+                self.assertEqual(targets.lock_targets(ev)["body"]["tag"], "p")
+        ev = evidence(
+            [
+                el("div", box=(0, 0, 400, 80), attrs={"class": "clean"}),
+                el("p", parent=0, box=(0, 0, 400, 80), text="x" * 45),
+            ]
+        )
+        backend = str(ev["documents"][0]["nodes"]["backendNodeId"][0])
+        ev["selection_attrs"] = {backend: {"cookie": True}}
+        self.assertEqual(targets.lock_targets(ev)["body"], {"absent": True})
 
 
 class ShownPinWithAbsentTarget(unittest.TestCase):
