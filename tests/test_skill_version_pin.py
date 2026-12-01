@@ -54,8 +54,26 @@ class VersionPinTests(unittest.TestCase):
         clean_install = (ROOT / "scripts/clean_install.py").read_text(encoding="utf-8")
         cli_version = re.search(r"skills@(\d+\.\d+\.\d+)", clean_install).group(1)
 
-        def drift(text):
-            """Check each documented install command at its own target boundary."""
+        def segments(text):
+            """Markdown pieces that share no shell state: each fenced block's body, and outside
+            fences each line with the lines its trailing backslash continues. A quote or comment
+            in prose can't change how a later command is read (S4-R8-02). They rejoin to text."""
+            pieces, fenced, joins = [], False, False
+            for line in re.findall(r"[^\n]*\n?", text):
+                if line.lstrip().startswith("```"):
+                    fenced = not fenced
+                    pieces += [line, ""]
+                    joins = fenced
+                    continue
+                if joins:
+                    pieces[-1] += line
+                else:
+                    pieces.append(line)
+                body = line.rstrip("\r\n")
+                joins = fenced or (len(body) - len(body.rstrip("\\"))) % 2 == 1
+            return pieces
+
+        def join_continuations(text):
             # sh deletes a backslash-newline, even inside a word, so the lines join with nothing;
             # not inside a comment, and not when the backslash is itself escaped.
             joined, quote, escaped, comment = [], None, False, False
@@ -87,7 +105,11 @@ class VersionPinTests(unittest.TestCase):
                 elif char == "#" and (len(joined) == 1 or joined[-2] in " \t\r\n;&|()<>"):
                     comment = True
                 index += 1
-            text = "".join(joined)
+            return "".join(joined)
+
+        def drift(text):
+            """Check each documented install command at its own target boundary."""
+            text = "".join(join_continuations(piece) for piece in segments(text))
             bad = []
             for line in text.splitlines():
                 for invocation in shell_invocations(line):
@@ -242,6 +264,13 @@ class VersionPinTests(unittest.TestCase):
         self.assertEqual(drift(skill), [])
         for mutated in (
             readme.replace("@v0.2.1 --skill piggyback", " --skill piggyback", 1),
+            # sh runs this untagged install; prose quotes before the fence mustn't hide it.
+            readme.replace(
+                f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
+                "# install the skill \\\n"
+                "npx skills@1.9.0 add enkae-code/piggyback --skill piggyback",
+                1,
+            ),
             readme.replace(
                 "npm install --global --ignore-scripts impeccable@4.11.1",
                 "npm install --global --ignore-scripts impeccable",
