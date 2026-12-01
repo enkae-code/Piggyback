@@ -806,6 +806,9 @@ class KitCheckTests(unittest.TestCase):
             ("rgba(255, 255, 255, 0)", False),
             ("#ffffff80", False),
             ("Overused font: arial", False),
+            ("color: #rgb(255, 255, 255)", False),
+            ("--\\!rgb(255, 255, 255)", False),
+            ("color: \\rgb(255, 255, 255)", False),
         )
         for value, marked in cases:
             with self.subTest(value=value):
@@ -848,6 +851,88 @@ class KitCheckTests(unittest.TestCase):
         same = kit.compare(ref, same_build, set(one["open"]), one["anchors"])
         self.assertIn("heading_type", same["fixed"])
 
+    def _deep_anchor_attempt(self, path, prior=True):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        build["anchors"]["heading"].update(
+            text="Ship faster with one design kit for every page you build, "
+            "measured against the reference page"[:80],
+            path=path,
+        )
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"].update(text=build["anchors"]["heading"]["text"], path=path)
+        history = first["anchors"] if prior else None
+        return kit.compare(ref, current, set(first["open"]), history)
+
+    def test_cut_anchor_path_is_uncomparable_with_prior_digest(self):
+        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        result = self._deep_anchor_attempt(path)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn(
+            "- Heading: can't compare. The matched build element sits more than 32 levels deep, "
+            "so the check can't tell it is the same element.\n",
+            result["diffs"],
+        )
+
+    def test_cut_anchor_path_is_uncomparable_without_prior_digest(self):
+        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        result = self._deep_anchor_attempt(path, prior=False)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn(
+            "can't compare. The matched build element sits more than 32 levels deep",
+            result["diffs"],
+        )
+
+    def test_full_rooted_anchor_path_is_comparable(self):
+        for path in ("html:1>body:1>main:1>h1:1", "html:1"):
+            with self.subTest(path=path):
+                result = self._deep_anchor_attempt(path)
+                self.assertIn("heading_type", result["fixed"])
+
+    def test_pathless_anchor_remains_comparable(self):
+        result = self._deep_anchor_attempt(None)
+        self.assertIn("heading_type", result["fixed"])
+
+    def test_cut_anchor_path_on_an_open_pin_stays_open_only(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+
+        result = kit.compare(ref, build, set())
+
+        self.assertIn("heading_type", result["open"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+        self.assertNotIn("32 levels deep", result["diffs"])
+
+    def test_cut_anchor_path_on_a_never_open_pin_adds_no_note(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = json.loads(json.dumps(ref))
+        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+
+        result = kit.compare(ref, build, set())
+
+        self.assertNotIn("heading_type", result["open"])
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+        self.assertNotIn("32 levels deep", result["diffs"])
+
+    def test_unnamed_step_anchor_path_is_uncomparable(self):
+        path = "html:1>body:1>*:1>h1:1"
+        for prior in (True, False):
+            with self.subTest(prior=prior):
+                result = self._deep_anchor_attempt(path, prior=prior)
+                self.assertNotIn("heading_type", result["fixed"])
+                self.assertIn("heading_type", result["uncomparable"])
+                self.assertIn("too long or unusual to record", result["diffs"])
+
+    def test_shadow_step_anchor_path_stays_comparable(self):
+        path = "html:1>body:1>my-card:1>#shadow>h1:1"
+        result = self._deep_anchor_attempt(path)
+        self.assertIn("heading_type", result["fixed"])
+
     def test_colour_marks_require_a_complete_token_inside_the_snippet_cut(self):
         reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
         for n in range(111, 118):
@@ -867,7 +952,8 @@ class KitCheckTests(unittest.TestCase):
         for snippet, marked in (
             ("x" * 113 + "#ffffff", True),
             ("#ffffff80", False),
-            ("x" * 113 + "rgb(255, 255, 255)", False),
+            ("x" * 101 + " rgb(255, 255, 255)", True),
+            ("x" * 102 + " rgb(255, 255, 255)", False),
         ):
             with self.subTest(snippet=snippet):
                 output = kit._finding(
