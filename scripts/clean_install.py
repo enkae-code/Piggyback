@@ -122,6 +122,14 @@ def browser_cold(output, install_succeeded):
     return "Install the browser with: " in output and install_succeeded
 
 
+def browser_report(browser_is_cold, browser_present, browser_label):
+    if browser_is_cold:
+        return "installed cold"
+    if browser_present:
+        return f"preinstalled ({browser_label}), not a cold install"
+    return "missing, and the browser install failed"
+
+
 def doctor_plug_findings(output, root, pins, windows):
     failed = []
     for name, version in sorted(pins.items()):
@@ -195,7 +203,35 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+_run_state = {}
+
+
 def main():
+    _run_state.clear()
+    try:
+        return _main()
+    except Exception as exc:
+        out = _run_state.get("out")
+        if out is not None:
+            records = _run_state.get("records", [])
+            failures = sorted(
+                set(
+                    _run_state.get("failures", []) + [f"harness-error: {type(exc).__name__}: {exc}"]
+                )
+            )
+            summary = _run_state.get("summary", {})
+            summary.update(steps=records, failures=failures)
+            (out / "clean-install.json").write_text(
+                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+            )
+        return 1
+    finally:
+        root = _run_state.get("root")
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--wheel-dir", required=True, type=Path)
@@ -215,6 +251,7 @@ def main():
     version = match.group(1)
     out.mkdir(parents=True)
     root = Path(tempfile.mkdtemp(prefix="pb-clean-"))
+    _run_state.update(root=root, out=out)
     for name in ("home", "tmp", "project", "site"):
         (root / name).mkdir()
     home = root / "home"
@@ -252,6 +289,27 @@ def main():
         path.mkdir(parents=True, exist_ok=True)
 
     records, failures = [], []
+    _run_state.update(
+        records=records,
+        failures=failures,
+        summary={
+            "version": version,
+            "environment_keys": sorted(env),
+            "environment_values": {k: v for k, v in env.items() if k not in inherited},
+            "findings": [],
+            "node": "unavailable",
+            "uv": "unavailable",
+            "platform": platform.platform(),
+            "browser_cold": False,
+            "home_sizes_bytes": {
+                "label": "on disk after the cold pass, not network bytes",
+                "entries": {},
+                "total": 0,
+            },
+            "component_footprints_bytes": {},
+            "spans_seconds": {},
+        },
+    )
 
     def step(
         name, argv=None, *, cwd=root / "project", timeout=300, input_text=None, acceptable=(0,)
@@ -594,6 +652,7 @@ def main():
         "steps": records,
         "failures": sorted(set(failures)),
     }
+    _run_state["summary"] = summary
     if cold_check_snapshot is not None:
         (out / "CHECK.md").write_bytes(cold_check_snapshot)
     if cold_manifest_snapshot is not None:
@@ -621,11 +680,7 @@ def main():
     ]
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
-        + (
-            "installed cold"
-            if browser_is_cold
-            else f"preinstalled ({browser_label}), not a cold install"
-        )
+        + browser_report(browser_is_cold, browser_present, browser_label)
         + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
         "the cold pass, not network bytes. HOME total: "
         + str(summary["home_sizes_bytes"]["total"])
@@ -635,7 +690,6 @@ def main():
         "|---|---:|---:|---|\n" + "\n".join(rows) + "\n",
         encoding="utf-8",
     )
-    shutil.rmtree(root, ignore_errors=True)
     return 1 if failures else 0
 
 
