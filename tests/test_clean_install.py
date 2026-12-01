@@ -435,6 +435,7 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     @unittest.skipIf(__import__("os").name == "nt", "symlinks require Windows privileges")
     def test_main_rejects_linked_artifacts_without_archiving_them(self):
+        import hashlib
         import json
         import sys
         import tempfile
@@ -453,8 +454,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             kit_json_sentinel.write_text(
                 json.dumps({"piggyback": __version__, "stages": {}, "marker": kit_json_marker})
             )
-            check_sentinel = root / "check-sentinel"
-            check_sentinel.write_text(check_marker)
+            check_urls = {}
             doctor_calls = 0
 
             def run(argv, **kwargs):
@@ -476,9 +476,29 @@ class CleanInstallParsingTests(unittest.TestCase):
                     )
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
-                    (kit / "CHECK.md").write_text("# Check\n\n## Attempt 1\n", encoding="utf-8")
-                    (kit / "CHECK.md").unlink()
-                    (kit / "CHECK.md").symlink_to(check_sentinel)
+                    url = argv[argv.index("--build") + 1]
+                    check_urls[kit.name] = url
+                    state = {
+                        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                        "attempts": [
+                            {
+                                "n": 1,
+                                "open": [],
+                                "fixed": [],
+                                "uncomparable": [],
+                                "warnings": 0,
+                                "anchors": {},
+                            }
+                        ],
+                    }
+                    # A valid record for this build, so only the link can keep it out.
+                    target = root / f"check-sentinel-{kit.name}"
+                    target.write_text(
+                        f"# Check\n\n## Attempt 1\n{check_marker}\n"
+                        f"<!-- piggyback-check {json.dumps(state)} -->\n",
+                        encoding="utf-8",
+                    )
+                    (kit / "CHECK.md").symlink_to(target)
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
                     kit.mkdir()
@@ -512,6 +532,13 @@ class CleanInstallParsingTests(unittest.TestCase):
                 status = clean_install.main()
 
             failures = json.loads((out / "clean-install.json").read_text())["failures"]
+            linked = (root / "check-sentinel-kit-1").read_bytes()
+            self.assertEqual(
+                clean_install.check_validation_findings(
+                    linked, check_urls["kit-1"], windows=False, plugs=False
+                ),
+                [],
+            )
             self.assertIn("kit-cold-validation", failures)
             self.assertIn("check-cold-validation", failures)
             self.assertEqual(status, 1)
