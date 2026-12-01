@@ -21,6 +21,7 @@ CONCEPT_ANCHORS = frozenset(concept for _, concept in ANCHORS.values())
 PX_TOLERANCE = 1.0  # the plan's pin gate: a value within 1px is right
 SHARE_TOLERANCE = 0.02  # ... and a share within 2% is right
 TRACKING_TOLERANCE = 0.01  # em
+MATCHED_IN_BUILD = "\nmatched in the build:\n"  # the screen cuts a pin's detail here
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ def _anchor_rows(ref, build):
             continue
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
-            detail += "\nmatched in the build:\n" + fp.page_data(
+            detail += MATCHED_IN_BUILD + fp.page_data(
                 [f'{build_anchor.get("tag", "unknown tag")} "{build_anchor.get("text", "")}"']
             )
             boxes = (fp.box(ref_anchor.get("box")), fp.box(build_anchor.get("box")))
