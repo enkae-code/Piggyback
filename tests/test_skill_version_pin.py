@@ -56,22 +56,20 @@ class VersionPinTests(unittest.TestCase):
 
         def drift(text):
             """Check each documented install command at its own target boundary."""
-            # A backslash inside a shell comment does not continue the command.
+            # sh deletes a backslash-newline, even inside a word, so the lines join with nothing;
+            # not inside a comment, and not when the backslash is itself escaped.
             joined, quote, escaped, comment = [], None, False, False
             index = 0
             while index < len(text):
                 char = text[index]
-                if char == "\\" and index + 1 < len(text) and text[index + 1] in "\r\n":
-                    if not comment:
-                        index += 1
-                        if (
-                            text[index] == "\r"
-                            and index + 1 < len(text)
-                            and text[index + 1] == "\n"
-                        ):
-                            index += 1
-                        index += 1
-                        continue
+                if (
+                    char == "\\"
+                    and not (comment or escaped)
+                    and index + 1 < len(text)
+                    and text[index + 1] in "\r\n"
+                ):
+                    index += 2 if text[index + 1 : index + 3] != "\r\n" else 3
+                    continue
                 joined.append(char)
                 if comment:
                     if char == "\n":
@@ -85,7 +83,8 @@ class VersionPinTests(unittest.TestCase):
                         quote = None
                 elif char in "'\"`":
                     quote = char
-                elif char == "#" and (index == 0 or text[index - 1].isspace()):
+                # A comment starts a word, and an operator ends the word before it.
+                elif char == "#" and (len(joined) == 1 or joined[-2] in " \t\r\n;&|()<>"):
                     comment = True
                 index += 1
             text = "".join(joined)
@@ -216,6 +215,8 @@ class VersionPinTests(unittest.TestCase):
             "npx skills@1.9.0 \\\nadd enkae-code/piggyback --skill piggyback",
             "npx skills@1.9.0 ad\\\nd enkae-code/piggyback --skill piggyback",
             "# install the skill \\\nnpx skills@1.9.0 add enkae-code/piggyback --skill piggyback",
+            "cd site;# install the skill \\\n"
+            "npx skills@1.9.0 add enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(rejects=text):
                 self.assertNotEqual(drift(text), [])
@@ -230,6 +231,8 @@ class VersionPinTests(unittest.TestCase):
             f"npx skills@1.9.0 ad\\\nd enkae-code/piggyback@v{__version__} --skill piggyback",
             f"# install the skill \\\n"
             f"npx skills@1.9.0 add enkae-code/piggyback@v{__version__} --skill piggyback",
+            # An escaped backslash doesn't continue the line: sh runs no install here.
+            "npx skills@1.9.0 \\\\\nadd enkae-code/piggyback --skill piggyback",
         ):
             with self.subTest(accepts=text):
                 self.assertEqual(drift(text), [])
