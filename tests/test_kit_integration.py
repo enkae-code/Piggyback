@@ -116,6 +116,47 @@ def check_kit_file(test, path):
         test.assertNotIn(PAGE_MARK, text)
 
 
+def without_detector_page_data(data):
+    """CHECK.md minus the page-data fences inside its real `## Impeccable detect` section.
+
+    One pass over the lines: a `## ` line inside any fence is fence content, never a heading, so
+    a quoted heading can't open the exemption (Sol S2-R11-04)."""
+    kept, fence, section, dropping = [], None, None, False
+    for line in data.splitlines(keepends=True):
+        bare = line.rstrip(b"\r\n")
+        if fence is None:
+            opener = re.match(rb"(`{3,}|~{3,})(.*)", bare)
+            if opener:
+                fence = opener.group(1)
+                dropping = section == b"## Impeccable detect" and opener.group(2) == b"page-data"
+            elif re.match(rb"#{1,2} ", bare):
+                section = bare
+        elif re.fullmatch(re.escape(fence[:1]) + b"{%d,}[ \t]*" % len(fence), bare):
+            fence = None
+            if dropping:
+                dropping = False
+                continue
+        if not dropping:
+            kept.append(line)
+    return b"".join(kept)
+
+
+class DetectorPageDataScan(unittest.TestCase):
+    def test_only_real_detector_section_page_data_is_exempt(self):
+        canary = b"PIGGYBACK_SCRIPT_CANARY"
+        real = b"## Impeccable detect\n```page-data\n" + canary + b"\n```\n## Notes\nkept\n"
+        self.assertNotIn(canary, without_detector_page_data(real))
+        self.assertIn(b"## Notes\nkept\n", without_detector_page_data(real))
+        # A quoted heading in an ordinary fence is not the section; the canary below stays.
+        quoted = (
+            b"## Notes\n```text\n## Impeccable detect\n```\n```page-data\n" + canary + b"\n```\n"
+        )
+        self.assertIn(canary, without_detector_page_data(quoted))
+        # A longer fence holds a shorter one: the inner ``` doesn't close it.
+        nested = b"## Impeccable detect\n````page-data\n```\n" + canary + b"\n````\n"
+        self.assertNotIn(canary, without_detector_page_data(nested))
+
+
 class KitScrollIntegration(unittest.TestCase):
     def require_plug(self, env, binary):
         found = tools.find(env, binary)
@@ -419,13 +460,11 @@ class KitScrollIntegration(unittest.TestCase):
             # Impeccable's own findings quote page text as Impeccable read it, script text included,
             # inside page-data fences in the kit's own CHECK.md, in its Impeccable sections only.
             # Piggyback's own text, there and in every other file, must never hold the canaries.
-            fenced = re.compile(rb"(?ms)^(`{3,})page-data\n.*?^\1$")
-            impeccable = re.compile(rb"(?ms)^## Impeccable detect\n.*?(?=^## |\Z)")
             kit_bytes = b""
             for path in out.rglob("*"):
                 data = path.read_bytes() if path.is_file() else b""
                 if path == out / "CHECK.md":
-                    data = impeccable.sub(lambda section: fenced.sub(b"", section[0]), data)
+                    data = without_detector_page_data(data)
                 kit_bytes += data
             self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
