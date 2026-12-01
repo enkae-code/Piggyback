@@ -784,7 +784,7 @@ def _page_viewport(page):
         bounds = (
             (MIN_WIDTH, MAX_WIDTH),
             (MIN_HEIGHT, MAX_HEIGHT),
-            (0, MAX_WIDTH),
+            (0, math.inf),
             (0.1, 10),
         )
         if (
