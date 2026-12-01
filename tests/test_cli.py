@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -54,16 +55,20 @@ class StderrErrorTests(unittest.TestCase):
 
 class SkillOptionTests(unittest.TestCase):
     # PowerShell's tokenizer treats all of these as single quotes (CharTraits.IsSingleQuote).
-    POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
+    POWERSHELL_QUOTES = "'\u2019\u2018\u201a\u201b"
 
-    def test_skill_doubles_every_powershell_single_quote(self):
+    @classmethod
+    def skill_quote_pairs(cls):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         rule = next(
             line for line in skill.read_text(encoding="utf-8").splitlines() if "PowerShell" in line
         )
-        for mark in self.POWERSHELL_QUOTES:
-            with self.subTest(mark=mark):
-                self.assertIn(f"`{mark * 2}`" if mark in "'\u2019" else f"`{mark}`", rule)
+        return re.findall(r"`(.)` as `(.*?)`", rule)
+
+    def test_skill_doubles_every_powershell_single_quote(self):
+        self.assertEqual(
+            self.skill_quote_pairs(), [(quote, quote * 2) for quote in self.POWERSHELL_QUOTES]
+        )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
     def test_skill_powershell_rule_round_trips_every_single_quote(self):
@@ -88,7 +93,8 @@ class SkillOptionTests(unittest.TestCase):
             return run.stdout.strip()
 
         expected = json.dumps([f"--request={values[0]}", f"--workspace={values[1]}"])
-        self.assertEqual(argv_through_powershell(self.POWERSHELL_QUOTES), expected)
+        marks = "".join(before for before, _ in self.skill_quote_pairs())
+        self.assertEqual(argv_through_powershell(marks), expected)
         # Doubling only the ASCII quote, the old rule, does not survive PowerShell.
         self.assertNotEqual(argv_through_powershell("'"), expected)
 
