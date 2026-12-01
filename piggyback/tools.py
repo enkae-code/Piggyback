@@ -124,6 +124,8 @@ def _impeccable_identity(path, pin, key, arch):
     )
     if engine is None:
         raise _Unverified("pinned engine package is missing")
+    if not os.access(engine, os.X_OK):
+        raise _Unverified("pinned engine is not executable")
     return pin["hashes"].get(f"{key}-{arch}"), engine
 
 
@@ -143,6 +145,15 @@ def _craft_identity(path, pin, key, arch):
     return expected, path
 
 
+def _pinned_file(name, path, pin, key, arch):
+    expected, file_to_hash = {
+        "impeccable": lambda: _impeccable_identity(path, pin, key, arch),
+        "rea": lambda: _rea_identity(path, pin),
+        "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
+    }[name]()
+    return expected, file_to_hash.resolve()
+
+
 def tool_identity(name, executable):
     """Return (identity, reason, launch); never invoke the executable to discover its identity."""
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
@@ -154,12 +165,7 @@ def tool_identity(name, executable):
         return None, "platform isn't verified", None
     path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
-        expected, file_to_hash = {
-            "impeccable": lambda: _impeccable_identity(path, pin, key, arch),
-            "rea": lambda: _rea_identity(path, pin),
-            "craft-anything-cli": lambda: _craft_identity(path, pin, key, arch),
-        }[name]()
-        file_to_hash = file_to_hash.resolve()
+        expected, file_to_hash = _pinned_file(name, path, pin, key, arch)
         if name == "rea" and path != file_to_hash:
             return None, "launcher is not the pinned entry point", None
         actual = _file_hash(file_to_hash)
@@ -172,6 +178,27 @@ def tool_identity(name, executable):
         return None, str(exc), None
     except (OSError, ValueError, json.JSONDecodeError):
         return None, "installation identity could not be read", None
+
+
+def mismatch_digests(name, executable):
+    """Digests for a pin mismatch only; never invoke the executable."""
+    key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
+    machine = platform.machine().lower()
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
+    if sys.platform == "win32" or key is None or arch is None:
+        return None
+    path, pin = Path(os.path.realpath(executable)), PINS[name]
+    try:
+        expected, file_to_hash = _pinned_file(name, path, pin, key, arch)
+        if name == "rea" and path != file_to_hash:
+            return None
+        actual = _file_hash(file_to_hash)
+        if expected is not None and actual != expected:
+            # ponytail: hashes again on the mismatch path only; a skipped stage is rare
+            return {"expected_sha256": expected, "sha256": actual}
+    except (_Unverified, OSError, ValueError, json.JSONDecodeError):
+        return None
+    return None
 
 
 ENV_KEYS = ("PATH", "HOME")

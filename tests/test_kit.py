@@ -463,6 +463,7 @@ class KitMotionSkillTests(KitCase):
         engine = impeccable_engine(package)
         engine.parent.mkdir(parents=True)
         engine.write_bytes(b"fake engine")
+        engine.chmod(0o755)
         identity_patch = verify_fake("impeccable", binary, engine=engine)
         env = {**os.environ, "PIGGYBACK_IMPECCABLE": str(binary)}
         env.pop("PIGGYBACK_IMPECCABLE_SKILL", None)  # the operator's own setting must not leak in
