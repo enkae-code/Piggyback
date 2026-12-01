@@ -31,6 +31,33 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path in ("/classes", "/classes-control", "/classes-blank"):
+            classes = (
+                ("card grid", "card  grid", "card\tgrid")
+                if self.path == "/classes"
+                else (" ",) * 3
+                if self.path == "/classes-blank"
+                else ("card grid",) * 3
+            )
+            cards = "".join(
+                f'<div class="{cls}" style="width:300px;height:120px">card {i}</div>'
+                for i, cls in enumerate(classes)
+            )
+            self.wfile.write(f"<!doctype html><body>{cards}</body>".encode())
+            return
+        if self.path in ("/nel", "/nel-control"):
+            own_text = "\u0085" * 40 if self.path == "/nel" else "y" * 40
+            self.wfile.write(
+                (
+                    # U+0085 is two bytes in UTF-8; undeclared, Chrome reads them as windows-1252
+                    "<!doctype html><meta charset=utf-8><body><div>"
+                    + own_text
+                    + "</div><div>"
+                    + "x" * 45
+                    + "</div></body>"
+                ).encode("utf-8")
+            )
+            return
         page = (
             b"<!doctype html><body><p style='white-space:pre'>a"
             + b" " * 38
@@ -123,6 +150,45 @@ class EvidenceHook(unittest.TestCase):
                 self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
                 if route == "fallback-split":
                     self.assertEqual(data["own_text_length"][backend], 40)
+
+    def test_nel_own_text_fallback_matches_browser_and_control(self):
+        for route in ("nel", "nel-control"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                nodes = data["documents"][0]["nodes"]
+                div_idx = next(
+                    i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "DIV"
+                )
+                backend = str(nodes["backendNodeId"][div_idx])
+                self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
+                self.assertEqual(data["own_text_length"][backend], 40)
+
+    def test_raw_class_card_group_matches_fingerprint_measure(self):
+        for route, absent in (
+            ("classes", True),
+            ("classes-control", False),
+            ("classes-blank", False),
+        ):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                oracle = lock_targets(data)["card"]
+                card = measured["anchors"]["card"]  # measure.js: null when no card group
+                self.assertEqual("absent" in oracle, absent)
+                self.assertEqual(card is None, absent)
+                if not absent:
+                    self.assertEqual(
+                        (oracle["count"], oracle["tag"], oracle["text"], oracle["box"]),
+                        (
+                            card["count"],
+                            card["tag"],
+                            card["text"],
+                            [card["box"][k] for k in ("x", "y", "width", "height")],
+                        ),
+                    )
 
 
 if __name__ == "__main__":

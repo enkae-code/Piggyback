@@ -108,6 +108,24 @@ def run_capture(shot, on_shot, page=None):
         return measure_mod._capture(req)
 
 
+class OwnTextCandidateTests(unittest.TestCase):
+    def test_prefilter_uses_ecmascript_whitespace(self):
+        snapshot = {
+            "strings": ["DIV", "", "\u0085" * 40, "#text", "\u001f", "\u00a0 \t\ufeff"],
+            "documents": [
+                {
+                    "nodes": {
+                        "nodeType": [1, 3, 1, 3, 1, 3],
+                        "nodeName": [0, 3, 0, 3, 0, 3],
+                        "nodeValue": [1, 2, 1, 4, 1, 5],
+                        "parentIndex": [-1, 0, -1, 2, -1, 4],
+                    }
+                }
+            ],
+        }
+        self.assertEqual(measure_mod._own_text_candidates(snapshot), [0, 2])
+
+
 class MeasureRefusalTests(unittest.TestCase):
     def test_capture_receipt_keeps_requested_viewport(self):
         with tempfile.TemporaryDirectory() as tmp:

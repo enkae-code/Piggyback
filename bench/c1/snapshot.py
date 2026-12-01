@@ -7,13 +7,9 @@ recorded at capture). Text boxes come from the DOM snapshot's text layout, not f
 import re
 from dataclasses import dataclass, field
 
+from piggyback.measure import ES_CHARS
+
 PX = re.compile(r"(-?\d+(?:\.\d+)?)px")
-# ECMAScript WhiteSpace and LineTerminator: what JS \s and trim() match (not Python's str.split).
-ES_CHARS = (
-    "\t\n\x0b\x0c\r \u00a0\u1680"
-    + "".join(chr(c) for c in range(0x2000, 0x200B))
-    + "\u2028\u2029\u202f\u205f\u3000\ufeff"
-)
 ES_RUN = re.compile(f"[{ES_CHARS}]+")
 
 
@@ -69,6 +65,16 @@ class Snapshot:
         self.paragraph_text = evidence.get("inner_text", {})  # opt-in hook: innerText by backend id
         self.paragraph_length_record = evidence.get("inner_text_length", {})
         self.own_text_length_record = evidence.get("own_text_length", {})
+        raw_class_keys = evidence.get("class_key")
+        self.class_key_record = (
+            {
+                key: value
+                for key, value in raw_class_keys.items()
+                if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
+            }
+            if isinstance(raw_class_keys, dict)
+            else None
+        )
         self.children = [[] for _ in range(count)]
         for idx, parent in enumerate(self.parents):
             if parent >= 0:

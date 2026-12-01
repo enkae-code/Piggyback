@@ -255,9 +255,14 @@ def _sibling_groups(snap, els):
     for el in els:
         cls = el.attrs.get("class")
         parent = snap.light_parent(el.idx)
-        if not cls or parent < 0:  # an empty class is no class, as in measure.js
+        has_key_evidence = snap.class_key_record is not None
+        if has_key_evidence:
+            key = snap.class_key_record.get(str(snap.backend[el.idx]))
+        else:
+            key = cls
+        if (key is None if has_key_evidence else not cls) or parent < 0:
             continue
-        by_parent.setdefault(parent, {}).setdefault((el.tag, cls), []).append(el)
+        by_parent.setdefault(parent, {}).setdefault((el.tag, key), []).append(el)
     return [group for sigs in by_parent.values() for group in sigs.values()]
 
 
