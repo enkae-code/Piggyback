@@ -416,6 +416,31 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_transition_overrides_and_lenis_lerp(self):
+        for source, unread in (
+            (
+                "animate('.box', {x: 100}, {default: {type: 'spring'}, duration: 1.5, delay: 0.3})",
+                2,
+            ),
+            ("new Lenis({lerp: .12, duration: 1.6})", 1),
+        ):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                expected = (
+                    [("unknown", "duration", 1.6, "s")] if source.startswith("new Lenis") else []
+                )
+                self.assertEqual(
+                    [(v["target"], v["property"], v["value"], v["unit"]) for v in result["values"]],
+                    expected,
+                )
+                self.assertEqual(result["unvalidated"], unread)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'

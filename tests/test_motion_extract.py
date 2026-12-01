@@ -129,6 +129,60 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([(row[1], row[2], row[3]) for row in rows], expected)
                 self.assertEqual(unread, missed)
 
+    def test_motion_transition_overrides_withhold_outer_options(self):
+        cases = {
+            "animate('.box', {x: 100}, {default: {type: 'spring'}, duration: 1.5, delay: 0.3})": (
+                [],
+                2,
+            ),
+            (
+                "animate('.box', {x: 100, opacity: 1}, "
+                "{opacity: {duration: 2}, duration: 1.5, ease: 'linear'})"
+            ): (
+                [],
+                2,
+            ),
+            "animate(0, 100, {default: {duration: 2}, duration: 1.5})": ([], 1),
+            "m.div({transition: {default: {duration: 2}, delay: 0.3}})": ([], 1),
+            "m.div({transition: {x: {type: 'spring'}, duration: 1.5}})": ([], 1),
+            "animate('.box', {x: 100}, {duration: 1.5, delay: 0.3})": (
+                [("duration", 1.5, "s"), ("delay", 0.3, "s")],
+                0,
+            ),
+            "animate('.box', {x: 100}, {type: 'spring', stiffness: 120})": (
+                [("stiffness", 120.0, "number")],
+                0,
+            ),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, actual_unread = motion.extract(source)
+                self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
+                self.assertEqual(actual_unread, unread)
+
+    def test_lenis_duration_or_easing_takes_precedence_over_lerp(self):
+        cases = {
+            "new Lenis({lerp: .12, duration: 1.6})": ([("duration", 1.6, "s")], 1),
+            "new Lenis({lerp: .12, easing: t => t})": ([], 1),
+            "new Lenis({lerp: .12})": ([("lerp", 0.12, "number")], 0),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, actual_unread = motion.extract(source)
+                self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
+                self.assertEqual(actual_unread, unread)
+
+    def test_bundler_alias_lenis_duration_or_easing_takes_precedence(self):
+        cases = {
+            "new f({lerp: .12, duration: 1.6, smoothWheel: true})": ([("duration", 1.6, "s")], 1),
+            "new f({lerp: .12, easing: t => t, smoothWheel: true})": ([], 1),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, actual_unread = motion.extract(source)
+                self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
+                self.assertEqual(actual_unread, unread)
+
     def test_r10_css_step_keywords_reject_the_whole_shorthand(self):
         cases = {
             "el.style.transition = '1s step-start'": ([], 1),
@@ -197,7 +251,7 @@ class MotionExtractTests(unittest.TestCase):
                     if lib:
                         found[lib] += len(rows)
                         expected[lib] += len(key)
-                    self.assertEqual(missed, 0)
+                    self.assertEqual(missed, int(lib == "lenis"))
                     for target, prop, value, unit, *_ in rows:
                         self.assertTrue(motion.valid_target(target))
                         self.assertTrue(motion.valid_value(prop, value, unit))

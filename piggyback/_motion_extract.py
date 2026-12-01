@@ -570,8 +570,22 @@ class _Scan:
             return {"delay"}
         return {"duration", "delay", "ease"}
 
+    def motion_override(self, items):
+        return any(key == "default" or self.object(a, b) for key, a, b in items)
+
+    def withhold_motion_overrides(self, items):
+        if not self.motion_override(items):
+            return False
+        self.missed += sum(key in _MOTION for key, _, _ in items)
+        return True
+
     def motion_props(self, g, t):
         items = list(self.items(g))
+        if self.withhold_motion_overrides(items):
+            return
+        self.motion_values(items, t)
+
+    def motion_values(self, items, t):
         options = {key: (a, b) for key, a, b in items}
         type_option = options.get("type")
         motion_type = (
@@ -701,11 +715,23 @@ class _Scan:
             elif key == "defaults":
                 self.props(x, t, _GSAP, "gsap")
 
+    def lenis_props(self, g):
+        items = list(self.items(g))
+        options = {key: (a, b) for key, a, b in items}
+        if "duration" in options or "easing" in options:
+            if "lerp" in options:
+                self.missed += 1
+            if "duration" in options:
+                a, b = options["duration"]
+                self.prop("unknown", "duration", a, b)
+        else:
+            self.props(g, "unknown", {"lerp", "duration"})
+
     def lenis_call(self, args, name):
         g = args[0][0]
         keys = {self.w[a] for a, b in self.fields(g) if a + 1 < b and self.w[a + 1] == ":"}
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
-            self.props(g, "unknown", {"lerp", "duration"})
+            self.lenis_props(g)
 
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
