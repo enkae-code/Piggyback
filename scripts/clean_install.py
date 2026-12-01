@@ -212,7 +212,9 @@ def main():
         return _main()
     except Exception as exc:
         out = _run_state.get("out")
-        if out is not None:
+        if out is None:
+            print(f"harness error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        else:
             records = _run_state.get("records", [])
             failures = sorted(
                 set(
@@ -221,9 +223,12 @@ def main():
             )
             summary = _run_state.get("summary", {})
             summary.update(steps=records, failures=failures)
-            (out / "clean-install.json").write_text(
-                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-            )
+            try:
+                (out / "clean-install.json").write_text(
+                    json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+                )
+            except OSError:
+                print(f"harness error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     finally:
         root = _run_state.get("root")
@@ -250,8 +255,9 @@ def _main():
         parser.error("invalid wheel filename")
     version = match.group(1)
     out.mkdir(parents=True)
+    _run_state["out"] = out
     root = Path(tempfile.mkdtemp(prefix="pb-clean-"))
-    _run_state.update(root=root, out=out)
+    _run_state["root"] = root
     for name in ("home", "tmp", "project", "site"):
         (root / name).mkdir()
     home = root / "home"

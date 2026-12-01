@@ -262,6 +262,93 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertIn("browser: FAILED chrome: missing", doctor["output"])
             self.assertEqual(list(tmp.glob("pb-clean-*")), [])
 
+    def test_main_keeps_summary_when_scratch_allocation_fails(self):
+        import json
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "clean_install.py",
+                        "--repo",
+                        str(repo),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+                patch.object(
+                    clean_install.tempfile, "mkdtemp", side_effect=PermissionError("refused")
+                ),
+            ):
+                self.assertEqual(clean_install.main(), 1)
+
+            summary_path = out / "clean-install.json"
+            self.assertTrue(summary_path.is_file(), "harness error summary was not written")
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(summary["failures"]), 1)
+            self.assertTrue(summary["failures"][0].startswith("harness-error: PermissionError"))
+
+    def test_main_prints_error_when_no_summary_can_be_written(self):
+        import contextlib
+        import io
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            original_mkdir = Path.mkdir
+
+            def refuse_output(path, *args, **kwargs):
+                if path == out:
+                    raise PermissionError("refused")
+                return original_mkdir(path, *args, **kwargs)
+
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "clean_install.py",
+                        "--repo",
+                        str(repo),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+                patch.object(
+                    clean_install.tempfile, "mkdtemp", side_effect=PermissionError("refused")
+                ),
+                patch.object(Path, "mkdir", refuse_output),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(clean_install.main(), 1)
+
+            self.assertIn("harness error: PermissionError: refused", stderr.getvalue())
+
     def test_browser_report_distinguishes_failed_install_from_preinstalled(self):
         self.assertEqual(
             clean_install.browser_report(False, False, "missing"),
