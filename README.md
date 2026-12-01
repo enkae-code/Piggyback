@@ -76,7 +76,7 @@ Install the skill into the agents you choose:
 npx skills@1.9.0 add enkae-code/piggyback@v0.2.1 --skill piggyback
 ```
 
-This installs the skill files, not the engine. You need Node and npm for `npx`, and uv for `uvx`; uv can fetch Python 3.11 or newer. You also need an installed Google Chrome or Playwright's Chromium. Piggyback tries Chrome first, then Playwright's Chromium. Linux needs the OS browser libraries. On Ubuntu 23.10 or newer, Chromium's sandbox may also need an AppArmor profile that allows unprivileged user namespaces; install Google Chrome, whose package ships a profile, or configure that permission. Piggyback never downloads or installs anything itself.
+This installs the skill files, not the engine. You need Node.js 22.20 or newer and npm for `npx`, and uv for `uvx`; uv can fetch Python 3.11 or newer. You also need an installed Google Chrome or Playwright's Chromium. Piggyback tries Chrome first, then Playwright's Chromium. Linux needs the OS browser libraries. On Ubuntu 23.10 or newer, Chromium's sandbox may also need an AppArmor profile that allows unprivileged user namespaces; install Google Chrome, whose package ships a profile, or configure that permission. Piggyback never downloads or installs anything itself.
 
 Before its first `uvx` run, the agent asks in chat because that run downloads the engine. It must also ask before any install. This is an instruction to the agent, not a guarantee: Amp, Goose, OpenCode and Cline's standalone CLI run commands without asking by default.
 
@@ -92,6 +92,8 @@ uvx --from "piggyback-design[measure]==0.2.1" piggyback doctor
 npm install --global --ignore-scripts impeccable@4.11.1
 npm install --global --ignore-scripts rea-agents@6.10.1
 ```
+
+rea-agents@6.10.1 needs a newer Node.js: 22.23.4 or newer on 22, 24.22.1 or newer on 24, or 26.12.1 or newer.
 
 Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full, except the Craft plug, which is verified only on Linux x64 and macOS: on Linux arm64 its stage is `skipped`.
 
