@@ -59,6 +59,7 @@ WORKER_OUTPUT_MAX = 16 * 1024 * 1024  # the most worker stdout the parent reads
 BROWSER_FAILED = (
     "the browser failed while measuring the page; run piggyback doctor to check the browser"
 )
+OUTPUT_UNWRITABLE = "could not write to the output folder; check that it exists and is writable"
 BROWSER_TIMED_OUT = "the browser timed out while loading or measuring the page"
 NAV_MS = 30_000
 SETTLE_MS = 5_000  # a page that never goes idle is still measured
@@ -208,7 +209,10 @@ def _temp_fd(path, mode):
     mode is applied at creation (the umask narrows it), so no byte lands in a looser file."""
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    except OSError:
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
     return fd, str(tmp)
 
 

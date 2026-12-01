@@ -1060,6 +1060,50 @@ class ReaBudgetTests(unittest.TestCase):
         publish.assert_not_called()
 
 
+class UnwritableOutputTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "directory mode is not enforced")
+    def test_temp_file_in_unwritable_folder_raises_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            folder.chmod(0o500)
+            try:
+                with self.assertRaises(MeasureError) as caught:
+                    measure_mod._temp_beside(folder / "screenshot.png")
+                self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            finally:
+                folder.chmod(0o700)
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "directory mode is not enforced")
+    def test_worker_reports_unwritable_output_without_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            folder.chmod(0o500)
+            try:
+                request = {
+                    "url": URL,
+                    "viewport": [1280, 800],
+                    "loopback": None,
+                    "screenshot": str(folder / "screenshot.png"),
+                    "evidence": None,
+                    "failure_screenshot": False,
+                    "scroll_dir": None,
+                    "rea": None,
+                }
+                stdout = io.StringIO()
+                with (
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))),
+                    mock.patch.object(measure_mod, "_capture_page") as capture_page,
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    measure_mod._worker()
+                capture_page.assert_not_called()
+                self.assertEqual(
+                    json.loads(stdout.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE
+                )
+            finally:
+                folder.chmod(0o700)
+
+
 class WorkerSignalTests(unittest.TestCase):
     def test_the_worker_installs_a_sigterm_handler_before_it_captures(self):
         with (
