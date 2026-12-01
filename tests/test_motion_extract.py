@@ -235,6 +235,37 @@ class MotionExtractTests(unittest.TestCase):
             motion.span_value("ease", "cubic-bezier(\t.2,0,.8,1)")[0], [0.2, 0.0, 0.8, 1.0]
         )
 
+    def test_cubic_bezier_accepts_css_whitespace_before_commas(self):
+        kept = (
+            "opacity 1s cubic-bezier(.2 ,0 ,.8 ,1)",
+            "opacity 1s cubic-bezier(.2 , 0 , .8 , 1)",
+            "opacity 1s cubic-bezier(.2\u0009,0,.8,1)",
+        )
+        expected = [
+            ["unknown", "duration", 1.0, "s"],
+            ["unknown", "ease", [0.2, 0.0, 0.8, 1.0], "bezier"],
+        ]
+        for shorthand in kept:
+            with self.subTest(shorthand=shorthand):
+                rows, unread = motion.extract(f"el.style.transition = '{shorthand}'")
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(unread, 0)
+
+        rejected = (
+            "opacity 1s cubic-bezier(.2\u00a0,0,.8,1)",
+            "opacity 1s cubic-bezier(.2\u000b,0,.8,1)",
+            "opacity 1s cubic-bezier(.2,\u30000,.8,1)",
+        )
+        for shorthand in rejected:
+            with self.subTest(shorthand=shorthand):
+                self.assertEqual(motion.extract(f"el.style.transition = '{shorthand}'"), ([], 1))
+
+        self.assertEqual(
+            motion.span_value("ease", "cubic-bezier(.2 , 0 , .8 , 1)")[0],
+            [0.2, 0.0, 0.8, 1.0],
+        )
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(.2\u00a0, 0 , .8 , 1)")[0])
+
     def test_shorthands_are_atomic(self):
         for shorthand in (
             "opacity 1s, transform 2s",

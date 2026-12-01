@@ -58,7 +58,7 @@ _VECTOR = re.compile(r"\s*" + r"\s*,\s*".join([f"({_NUM})"] * 4) + r"\s*")
 _CSS_SPACE = r" \t\n\r\f"
 _CSS_VECTOR = re.compile(
     rf"[{_CSS_SPACE}]*"
-    + ("," + rf"[{_CSS_SPACE}]*").join([f"({_CSS_NUM})"] * 4)
+    + (rf"[{_CSS_SPACE}]*,[{_CSS_SPACE}]*").join([f"({_CSS_NUM})"] * 4)
     + rf"[{_CSS_SPACE}]*"
 )
 _ESCAPE = r"\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})"
