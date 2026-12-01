@@ -417,13 +417,16 @@ class KitScrollIntegration(unittest.TestCase):
             self.assertGreater(len(heading), 80)
             self.assertEqual(fingerprint["anchors"]["heading"]["text"], heading[:80])
             # Impeccable's own findings quote page text as Impeccable read it, script text included,
-            # inside page-data fences. Piggyback's own text must never hold the canaries.
+            # inside page-data fences in CHECK.md's Impeccable section. Piggyback's own text, there
+            # and in every other file, must never hold the canaries.
             fenced = re.compile(rb"(?ms)^(`{3,})page-data\n.*?^\1$")
             kit_bytes = b""
             for path in out.rglob("*"):
                 data = path.read_bytes() if path.is_file() else b""
-                head, mark, impeccable = data.partition(b"## Impeccable detect")
-                kit_bytes += head + mark + fenced.sub(b"", impeccable)
+                if path.name == "CHECK.md":
+                    head, mark, impeccable = data.partition(b"## Impeccable detect")
+                    data = head + mark + fenced.sub(b"", impeccable)
+                kit_bytes += data
             self.assertNotIn(b"PIGGYBACK_SCRIPT_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_STYLE_CANARY", kit_bytes)
             self.assertNotIn(b"PIGGYBACK_NAV_SCRIPT_CANARY", kit_bytes)
