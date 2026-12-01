@@ -69,6 +69,16 @@ class Snapshot:
         self.paragraph_text = evidence.get("inner_text", {})  # opt-in hook: innerText by backend id
         self.paragraph_length_record = evidence.get("inner_text_length", {})
         self.own_text_length_record = evidence.get("own_text_length", {})
+        raw_class_keys = evidence.get("class_key")
+        self.class_key_record = (
+            {
+                key: value
+                for key, value in raw_class_keys.items()
+                if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
+            }
+            if isinstance(raw_class_keys, dict)
+            else None
+        )
         self.children = [[] for _ in range(count)]
         for idx, parent in enumerate(self.parents):
             if parent >= 0:

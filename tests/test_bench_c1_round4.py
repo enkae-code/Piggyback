@@ -145,6 +145,24 @@ class CardPool(unittest.TestCase):
         t = target_of([el("div", box=(0, 0, 1440, 900))] + cards, "card")
         self.assertEqual(t, {"absent": True})
 
+    def test_class_key_keeps_raw_classes_separate_but_legacy_evidence_still_groups(self):
+        cards = [
+            el("div", parent=0, box=(x, 0, 200, 120), text=f"c{x}", attrs={"class": cls})
+            for x, cls in zip((0, 220, 440), ("card grid", "card  grid", "card grid"), strict=True)
+        ]
+        ev = evidence([el("div", box=(0, 0, 1440, 900))] + cards)
+        nodes = ev["documents"][0]["nodes"]
+        card_ids = [
+            str(nodes["backendNodeId"][i])
+            for i, name in enumerate(nodes["nodeName"])
+            if ev["strings"][name] == "DIV" and i != 0
+        ]
+        ev["strings"] = [value.replace("  ", " ").replace("\t", " ") for value in ev["strings"]]
+        ev["class_key"] = {card_ids[0]: 0, card_ids[1]: 1, card_ids[2]: 0}
+        self.assertEqual(targets.lock_targets(ev)["card"], {"absent": True})
+        del ev["class_key"]
+        self.assertEqual(targets.lock_targets(ev)["card"]["count"], 3)
+
 
 class ShownPinWithAbsentTarget(unittest.TestCase):
     def setUp(self):

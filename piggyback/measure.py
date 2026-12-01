@@ -575,6 +575,29 @@ def _own_text_lengths(session, snapshot):
     return lengths
 
 
+def _raw_class_keys(snapshot):
+    """Opaque equality ids for non-empty raw class attributes in the first document."""
+    strings = snapshot["strings"]
+    nodes = snapshot["documents"][0]["nodes"]
+    attributes = nodes.get("attributes", [[]] * len(nodes["nodeType"]))
+    ids, result = {}, {}
+    for idx, kind in enumerate(nodes["nodeType"]):
+        if kind != 1:
+            continue
+        attrs = attributes[idx]
+        raw_class = next(
+            (
+                strings[attrs[i + 1]]
+                for i in range(0, len(attrs) - 1, 2)
+                if strings[attrs[i]] == "class"
+            ),
+            "",
+        )
+        if raw_class:
+            result[str(nodes["backendNodeId"][idx])] = ids.setdefault(raw_class, len(ids))
+    return result
+
+
 def _save_evidence(page, path):
     """DOM snapshot with computed styles and rects, from the same session, to a JSON file."""
     refuse_links(path)
@@ -592,6 +615,7 @@ def _save_evidence(page, path):
         own_text_length = _own_text_lengths(session, snapshot)
     finally:
         session.detach()
+    class_key = _raw_class_keys(snapshot)
     publish_json(
         path,
         {
@@ -603,6 +627,7 @@ def _save_evidence(page, path):
             "inner_text": inner_text,
             "inner_text_length": inner_text_length,
             "own_text_length": own_text_length,
+            "class_key": class_key,
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },

@@ -31,6 +31,18 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path in ("/classes", "/classes-control"):
+            classes = (
+                ("card grid", "card  grid", "card\tgrid")
+                if self.path == "/classes"
+                else ("card grid",) * 3
+            )
+            cards = "".join(
+                f'<div class="{cls}" style="width:300px;height:120px">card {i}</div>'
+                for i, cls in enumerate(classes)
+            )
+            self.wfile.write(f"<!doctype html><body>{cards}</body>".encode())
+            return
         page = (
             b"<!doctype html><body><p style='white-space:pre'>a"
             + b" " * 38
@@ -123,6 +135,18 @@ class EvidenceHook(unittest.TestCase):
                 self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
                 if route == "fallback-split":
                     self.assertEqual(data["own_text_length"][backend], 40)
+
+    def test_raw_class_card_group_matches_fingerprint_measure(self):
+        for route, absent in (("classes", True), ("classes-control", False)):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                oracle = lock_targets(data)["card"]
+                self.assertEqual("absent" in oracle, absent)
+                self.assertEqual("card" in measured, not absent)
+                if not absent:
+                    self.assertEqual(oracle["dom_index"], measured["card"]["dom_index"])
 
 
 if __name__ == "__main__":
