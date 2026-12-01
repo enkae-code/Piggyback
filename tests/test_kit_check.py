@@ -855,6 +855,32 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("Borrow conflict:", output)
 
+    def test_borrow_marks_use_redacted_finding_text(self):
+        reference = {
+            "type": {"families": [{"value": "Inter", "share": 1}]},
+            "palette": {"text": [{"value": "#ffffff", "share": 1}]},
+        }
+        cases = (
+            ("see /srv/theme/#ffffff/x.css", False, False),
+            ("see /srv/Inter/x.css", False, False),
+            ("/srv/" + "a" * 118 + " #ffffff", True, False),
+        )
+        for snippet, colour, font in cases:
+            with self.subTest(snippet=snippet):
+                output = kit._finding(
+                    {
+                        "name": "Finding",
+                        "severity": "warning",
+                        "file": "index.html",
+                        "snippet": snippet,
+                    },
+                    self.root,
+                    reference,
+                )
+                self.assertEqual("Possible borrow conflict:" in output, colour)
+                self.assertEqual("Borrow conflict:" in output, font)
+                self.assertIn("[path]", output)
+
     def test_font_marks_require_a_complete_name_before_dots_and_cuts(self):
         reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
         cases = (

@@ -293,7 +293,16 @@ class KitMode(unittest.TestCase):
 
         def measure(url, *, allow_loopback=False, viewport=None, **_):
             seen.append((url, allow_loopback, viewport))
-            return copy.deepcopy(load("build.json"))
+            data = copy.deepcopy(load("build.json"))
+            data["capture"] = {
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+                "effective_viewport": {
+                    "window": list(viewport),
+                    "layout_width": viewport[0],
+                    "dpr": 1,
+                },
+            }
+            return data
 
         exchange(kit_session(self.kit, BUILD, measure), call("check"))
         exchange(kit_session(self.kit, BUILD_URL, measure), call("check"))
@@ -301,6 +310,55 @@ class KitMode(unittest.TestCase):
             seen,
             [(BUILD, False, (1440, 900)), (BUILD_URL, True, (1440, 900))],
         )
+
+    def test_check_refuses_a_wrong_window_width_without_using_an_attempt(self):
+        builds = iter((1280, 1440))
+
+        def measure(url, *, viewport=None, **_):
+            window = next(builds)
+            data = copy.deepcopy(load("build.json"))
+            data["capture"] = {
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+                "effective_viewport": {
+                    "window": [window, viewport[1]],
+                    "layout_width": window,
+                    "dpr": 1,
+                },
+            }
+            return data
+
+        session = kit_session(self.kit, BUILD_URL, measure)
+        session.differing = {"prior"}
+        session.anchor_digests = {"prior": "digest"}
+        refused = exchange(session, call("check"))[0]
+        self.assertTrue(refused["result"]["isError"])
+        self.assertIn("window width of 1280 px", self.text(refused))
+        self.assertIn("Nothing was saved.", self.text(refused))
+        self.assertEqual(session.kit_attempts, 0)
+        self.assertEqual(session.differing, {"prior"})
+        self.assertEqual(session.anchor_digests, {"prior": "digest"})
+        accepted = exchange(session, call("check", rid=2))[0]
+        self.assertEqual(session.kit_attempts, 1)
+        self.assertIn("Attempt 1", self.text(accepted))
+
+    def test_check_accepts_layout_width_below_the_requested_window(self):
+        def measure(url, *, viewport=None, **_):
+            data = copy.deepcopy(load("build.json"))
+            data["capture"] = {
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+                "effective_viewport": {
+                    "window": list(viewport),
+                    "layout_width": viewport[0] - 15,
+                    "dpr": 1,
+                },
+            }
+            return data
+
+        session = kit_session(self.kit, BUILD_URL, measure)
+        reply = exchange(session, call("check"))[0]
+        self.assertFalse(reply["result"]["isError"])
+        self.assertIn("Attempt 1", self.text(reply))
+        self.assertEqual(session.kit_attempts, 1)
 
     def test_check_refuses_an_out_of_range_viewport_without_measuring(self):
         with_fingerprint(self.kit, lambda d: d["capture"]["viewport"].update(height=10**6))

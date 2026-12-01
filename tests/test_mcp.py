@@ -33,9 +33,19 @@ class FakeMeasure:
     def __init__(self, ref, build):
         self.ref, self.build, self.calls = ref, build, []
 
-    def __call__(self, url, *, allow_loopback=False, **_):
+    def __call__(self, url, *, allow_loopback=False, viewport=None, **_):
         self.calls.append((url, allow_loopback))
-        return copy.deepcopy(self.build if allow_loopback else self.ref)
+        data = copy.deepcopy(self.build if allow_loopback else self.ref)
+        if viewport is not None:
+            data["capture"] = {
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+                "effective_viewport": {
+                    "window": list(viewport),
+                    "layout_width": viewport[0],
+                    "dpr": 1,
+                },
+            }
+        return data
 
 
 def _strict(token):
