@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -164,8 +165,12 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertFalse(clean_install.browser_cold(missing, False))
 
     def test_ci_clean_install_never_allows_preinstalled_browser(self):
-        workflow = SCRIPT.parents[1] / ".github/workflows/ci.yml"
-        self.assertNotIn("--allow-preinstalled-browser", workflow.read_text())
+        workflow = (SCRIPT.parents[1] / ".github/workflows/ci.yml").read_text()
+        # The clean-install job's own lines, up to the next job: it must run the script.
+        job = workflow.partition("\n  clean-install:\n")[2]
+        job = re.split(r"(?m)^  \S", job, maxsplit=1)[0]
+        self.assertIn("scripts/clean_install.py", job)
+        self.assertNotIn("--allow-preinstalled-browser", workflow)
 
     def test_doctor_plugs_require_platform_specific_identity(self):
         root = Path("/clean")
