@@ -256,34 +256,51 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual(missed, 0)
 
     def test_css_keywords_and_units_match_ascii_case_insensitively(self):
+        duration = ["unknown", "duration", 1.0, "s"]
+        bezier = ["unknown", "ease", [0.2, 0.0, 0.8, 1.0], "bezier"]
+        # Each case and its lowercase control give the same exact rows: equal output alone would
+        # pass if a keyword were dropped from both.
         pairs = (
             ("transition", "1s INHERIT", "1s inherit", ([], 1)),
             ("animation", "1s INHERIT", "1s inherit", ([], 1)),
-            ("transition", "1s EASE-IN", "1s ease-in", None),
-            ("transition", "opacity 1s Linear", "opacity 1s linear", None),
-            ("animation", "1s INFINITE spin", "1s infinite spin", None),
-            ("transition", "opacity 1S", "opacity 1s", None),
-            ("transition", "opacity 100MS", "opacity 100ms", None),
+            (
+                "transition",
+                "1s EASE-IN",
+                "1s ease-in",
+                ([[*duration, 23, 25], ["unknown", "ease", "ease-in", "name", 26, 33]], 0),
+            ),
+            (
+                "transition",
+                "opacity 1s Linear",
+                "opacity 1s linear",
+                ([[*duration, 31, 33], ["unknown", "ease", "linear", "name", 34, 40]], 0),
+            ),
+            # INFINITE is the iteration count, a known flag: the duration is still published.
+            ("animation", "1s INFINITE spin", "1s infinite spin", ([[*duration, 22, 24]], 0)),
+            ("transition", "opacity 1S", "opacity 1s", ([[*duration, 31, 33]], 0)),
+            (
+                "transition",
+                "opacity 100MS",
+                "opacity 100ms",
+                ([["unknown", "duration", 0.1, "s", 31, 36]], 0),
+            ),
             (
                 "transition",
                 "opacity 1s CUBIC-BEZIER(.2,0,.8,1)",
                 "opacity 1s cubic-bezier(.2,0,.8,1)",
-                None,
+                ([[*duration, 31, 33], [*bezier, 34, 57]], 0),
             ),
             (
                 "transition",
                 "opacity 1s Cubic-Bezier(.2, 0, .8, 1)",
                 "opacity 1s cubic-bezier(.2, 0, .8, 1)",
-                None,
+                ([[*duration, 31, 33], [*bezier, 34, 60]], 0),
             ),
         )
         for prop, mixed, lowercase, expected in pairs:
             with self.subTest(prop=prop, mixed=mixed):
-                actual = motion.extract(f"el.style.{prop} = '{mixed}'")
-                control = motion.extract(f"el.style.{prop} = '{lowercase}'")
-                self.assertEqual(actual, control)
-                if expected is not None:
-                    self.assertEqual(actual, expected)
+                self.assertEqual(motion.extract(f"el.style.{prop} = '{mixed}'"), expected)
+                self.assertEqual(motion.extract(f"el.style.{prop} = '{lowercase}'"), expected)
         self.assertEqual(
             motion.extract("el.style.animation = '1s MySpin'"),
             ([["unknown", "duration", 1.0, "s", 22, 24]], 0),

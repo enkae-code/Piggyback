@@ -169,7 +169,20 @@ class CleanInstallParsingTests(unittest.TestCase):
         # The clean-install job's own lines, up to the next job: it must run the script.
         job = workflow.partition("\n  clean-install:\n")[2]
         job = re.split(r"(?m)^  \S", job, maxsplit=1)[0]
-        self.assertIn("scripts/clean_install.py", job)
+        # The step runs the script exactly as written here: not commented out, not behind a
+        # condition, and its failure fails the job.
+        step = job.partition("\n      - name: clean install\n")[2]
+        step = re.split(r"(?m)^      - ", step, maxsplit=1)[0]
+        self.assertEqual(
+            step.splitlines(),
+            [
+                "        run: |",
+                '          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi',
+                '          "$py" -I scripts/clean_install.py --repo .'
+                ' --wheel-dir "$RUNNER_TEMP/wheel" --out "$RUNNER_TEMP/clean-install" --plugs',
+            ],
+        )
+        self.assertNotRegex(job, r"(?m)^    if:|^ +continue-on-error:")
         self.assertNotIn("--allow-preinstalled-browser", workflow)
 
     def test_doctor_plugs_require_platform_specific_identity(self):

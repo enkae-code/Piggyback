@@ -99,3 +99,4 @@ class ScreenSharedLinesTests(unittest.TestCase):
                         browser.close()
             finally:
                 screen.shutdown()
+                screen.server_close()

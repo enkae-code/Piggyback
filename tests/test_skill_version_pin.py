@@ -10,6 +10,11 @@ from piggyback import __version__, tools
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def names_piggyback(target):
+    """Whether an install target names piggyback-design; pip and uv fold case, "_" and "."."""
+    return re.sub(r"[-_.]+", "-", target.lower()).startswith("piggyback-design")
+
+
 def shell_invocations(text):
     """Split shell snippets at command separators while respecting quotes."""
     parts, start, quote, escaped = [], 0, None, False
@@ -151,9 +156,7 @@ class VersionPinTests(unittest.TestCase):
                                 args[source_index + 1] if source_index + 1 < len(args) else None
                             )
                         elif token == "uvx":
-                            target = next(
-                                (item for item in args if item.startswith("piggyback-design")), None
-                            )
+                            target = next((item for item in args if names_piggyback(item)), None)
                         else:
                             target = None
                         if token == "uvx" and (target or "piggyback" in args):
@@ -172,7 +175,7 @@ class VersionPinTests(unittest.TestCase):
                         if token == "pip" and tokens[index + 1 : index + 2] == ["install"]:
                             spec = f"piggyback-design[measure]=={__version__}"
                             for target in tokens[index + 2 :]:
-                                if target.startswith("piggyback-design") and target != spec:
+                                if names_piggyback(target) and target != spec:
                                     bad.append(f"pip install unpinned or wrong: {invocation}")
             for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
                 try:
@@ -290,6 +293,17 @@ class VersionPinTests(unittest.TestCase):
             readme.replace(
                 f'pip install "piggyback-design[measure]=={__version__}"',
                 f'pip install "piggyback-design=={__version__}"',
+                1,
+            ),
+            # pip folds case, "_" and "." to "-": these still name the project.
+            readme.replace(
+                f'pip install "piggyback-design[measure]=={__version__}"',
+                "pip install piggyback_design",
+                1,
+            ),
+            readme.replace(
+                f'pip install "piggyback-design[measure]=={__version__}"',
+                f'pip install "Piggyback.Design=={__version__}"',
                 1,
             ),
             skill.replace(

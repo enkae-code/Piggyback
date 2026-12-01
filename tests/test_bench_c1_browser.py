@@ -156,7 +156,7 @@ class EvidenceHook(unittest.TestCase):
     def test_whitespace_preserving_paragraph_keeps_browser_length_for_oracle(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "evidence.json"
-            measure(self.url + "whitespace", allow_loopback=True, evidence=path)
+            measured = measure(self.url + "whitespace", allow_loopback=True, evidence=path)
             data = json.loads(path.read_text(encoding="utf-8"))
             nodes = data["documents"][0]["nodes"]
             paragraphs = [
@@ -166,25 +166,35 @@ class EvidenceHook(unittest.TestCase):
             ]
             self.assertEqual(data["inner_text"][paragraphs[0]], "a b")
             self.assertEqual(data["inner_text_length"][paragraphs[0]], 40)
+            oracle = lock_targets(data)["body"]
             self.assertEqual(
-                lock_targets(data)["body"]["dom_index"],
+                oracle["dom_index"],
                 next(i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "P"),
             )
+            # measure.js picked the same paragraph.
+            body = measured["anchors"]["body"]
+            self.assertEqual(oracle["box"], [body["box"][k] for k in ("x", "y", "width", "height")])
 
     def test_fallback_own_text_length_matches_browser_across_text_nodes(self):
         for route in ("fallback-split", "fallback-control"):
             with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "evidence.json"
-                measure(self.url + route, allow_loopback=True, evidence=path)
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
                 data = json.loads(path.read_text(encoding="utf-8"))
                 nodes = data["documents"][0]["nodes"]
                 div_idx = next(
                     i for i, n in enumerate(nodes["nodeName"]) if data["strings"][n] == "DIV"
                 )
                 backend = str(nodes["backendNodeId"][div_idx])
-                self.assertEqual(lock_targets(data)["body"]["dom_index"], div_idx)
+                oracle = lock_targets(data)["body"]
+                self.assertEqual(oracle["dom_index"], div_idx)
                 if route == "fallback-split":
                     self.assertEqual(data["own_text_length"][backend], 40)
+                # measure.js picked the same div.
+                body = measured["anchors"]["body"]
+                self.assertEqual(
+                    oracle["box"], [body["box"][k] for k in ("x", "y", "width", "height")]
+                )
 
     def test_nel_own_text_fallback_matches_browser_and_control(self):
         for route in ("nel", "nel-control"):
