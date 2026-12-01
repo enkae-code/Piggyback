@@ -589,14 +589,11 @@ def _own_text_lengths(session, snapshot):
 def _raw_text_kept(snapshot):
     """String indices used by text nodes whose raw text JS keeps but page_text blanks."""
     nodes, strings = snapshot["documents"][0]["nodes"], snapshot["strings"]
+    indices = {nodes["nodeValue"][idx] for idx, kind in enumerate(nodes["nodeType"]) if kind == 3}
     return sorted(
-        {
-            nodes["nodeValue"][idx]
-            for idx, kind in enumerate(nodes["nodeType"])
-            if kind == 3
-            and strings[nodes["nodeValue"][idx]].strip(ES_CHARS)
-            and not page_text(strings[nodes["nodeValue"][idx]], 4000).strip(ES_CHARS)
-        }
+        index
+        for index in indices
+        if strings[index].strip(ES_CHARS) and not page_text(strings[index], 4000).strip(ES_CHARS)
     )
 
 

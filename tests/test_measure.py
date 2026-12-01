@@ -23,6 +23,24 @@ from piggyback.measure import MeasureError, check_url, measure, receipt_refusal
 URL = "https://93.184.216.34/"
 
 
+class RawTextKeptTests(unittest.TestCase):
+    def test_raw_text_kept_sanitizes_each_distinct_string_once(self):
+        snapshot = {
+            "documents": [
+                {
+                    "nodes": {
+                        "nodeType": [3] * 1000 + [1],
+                        "nodeValue": [0] * 1000 + [-1],
+                    }
+                }
+            ],
+            "strings": ["\u0085"],
+        }
+        with mock.patch.object(measure_mod, "page_text", wraps=measure_mod.page_text) as page_text:
+            self.assertEqual(measure_mod._raw_text_kept(snapshot), [0])
+        self.assertEqual(page_text.call_count, 1)
+
+
 class FakePage:
     def __init__(self, on_shot):
         self.url = URL
