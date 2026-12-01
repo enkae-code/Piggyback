@@ -169,6 +169,11 @@ class VersionPinTests(unittest.TestCase):
                                         bad.append(
                                             f"{name} install unpinned or wrong: {invocation}"
                                         )
+                        if token == "pip" and tokens[index + 1 : index + 2] == ["install"]:
+                            spec = f"piggyback-design[measure]=={__version__}"
+                            for target in tokens[index + 2 :]:
+                                if target.startswith("piggyback-design") and target != spec:
+                                    bad.append(f"pip install unpinned or wrong: {invocation}")
             for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
                 try:
                     config = json.loads(block)
@@ -274,6 +279,17 @@ class VersionPinTests(unittest.TestCase):
             readme.replace(
                 "npm install --global --ignore-scripts impeccable@4.11.1",
                 "npm install --global --ignore-scripts impeccable",
+                1,
+            ),
+            # pip with no pinned engine, or with the engine but no browser extra.
+            readme.replace(
+                f'pip install "piggyback-design[measure]=={__version__}"',
+                "pip install piggyback-design",
+                1,
+            ),
+            readme.replace(
+                f'pip install "piggyback-design[measure]=={__version__}"',
+                f'pip install "piggyback-design=={__version__}"',
                 1,
             ),
             skill.replace(
