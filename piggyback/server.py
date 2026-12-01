@@ -208,7 +208,9 @@ def _defaults(build_fp, seen):
 def _pin_views(pins, seen):
     return [
         {
-            **_arrow(_line(pin.concept, pin.detail, seen)),
+            **_arrow(
+                _line(pin.concept, pin.detail.partition("\nmatched in the build:\n")[0], seen)
+            ),
             "number": pin.number,
             "ref_box": pin.ref_box,
             "build_box": pin.build_box,
