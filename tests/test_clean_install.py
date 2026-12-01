@@ -172,6 +172,93 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertIn("scripts/clean_install.py", job)
         self.assertNotIn("--allow-preinstalled-browser", workflow)
 
+    def test_main_reports_harness_error_and_cleans_scratch_after_empty_repo(self):
+        import json
+        import os
+        import shlex
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tmp = root / "tmp"
+            tmp.mkdir()
+            empty = root / "empty-repo"
+            (empty / "skills/piggyback").mkdir(parents=True)
+            (empty / "skills/piggyback/SKILL.md").write_bytes(
+                (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+            )
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            uvx = bin_dir / "uvx"
+            uvx.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                "  *doctor*) echo 'browser: FAILED chrome: missing'; "
+                "echo 'Install the browser with: uvx --from \\\"piggyback-design[measure]==0.2.1"
+                "\\\" playwright install chromium'; exit 1 ;;\n"
+                "  *install*) exit 1 ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            uvx.chmod(0o755)
+            npx = bin_dir / "npx"
+            npx.write_text(
+                "#!/bin/sh\nmkdir -p .claude/skills/piggyback\ncp "
+                + shlex.quote(str(SCRIPT.parents[1] / "skills/piggyback/SKILL.md"))
+                + " .claude/skills/piggyback/SKILL.md\n",
+                encoding="utf-8",
+            )
+            npx.chmod(0o755)
+            env = {
+                **os.environ,
+                "TMPDIR": str(tmp),
+                "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--repo",
+                    str(empty),
+                    "--wheel-dir",
+                    str(wheel_dir),
+                    "--out",
+                    str(out),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            summary = json.loads((out / "clean-install.json").read_text(encoding="utf-8"))
+            failures = [item for item in summary["failures"] if item.startswith("harness-error:")]
+            self.assertEqual(len(failures), 1)
+            self.assertIn("FileNotFoundError", failures[0])
+            self.assertIn("piggyback/tools.py", failures[0])
+            doctor = next(item for item in summary["steps"] if item["name"] == "doctor-cold")
+            self.assertIn("browser: FAILED chrome: missing", doctor["output"])
+            self.assertEqual(list(tmp.glob("pb-clean-*")), [])
+
+    def test_browser_report_distinguishes_failed_install_from_preinstalled(self):
+        self.assertEqual(
+            clean_install.browser_report(False, False, "missing"),
+            "missing, and the browser install failed",
+        )
+        self.assertEqual(
+            clean_install.browser_report(False, True, "chrome"),
+            "preinstalled (chrome), not a cold install",
+        )
+        self.assertEqual(clean_install.browser_report(True, False, "missing"), "installed cold")
+
     def test_doctor_plugs_require_platform_specific_identity(self):
         root = Path("/clean")
         pins = {"impeccable": "4.11.1", "rea": "6.10.1"}
