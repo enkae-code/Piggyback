@@ -226,6 +226,23 @@ class BodyText(unittest.TestCase):
         ev["inner_text_length"] = {backend: 40}
         self.assertEqual(targets.lock_targets(ev)["body"]["tag"], "p")
 
+    def test_recorded_own_text_length_controls_fallback_body_eligibility(self):
+        ev = evidence([el("div", box=(0, 0, 400, 80), text="short")])
+        nodes = ev["documents"][0]["nodes"]
+        idx = next(i for i, n in enumerate(nodes["nodeName"]) if ev["strings"][n] == "DIV")
+        ev["own_text_length"] = {str(nodes["backendNodeId"][idx]): 40}
+        self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], idx)
+
+    def test_invalid_recorded_own_text_lengths_fall_back_to_text(self):
+        for length in (True, -1, "40"):
+            with self.subTest(length=length):
+                ev = evidence([el("div", box=(0, 0, 400, 80), text="x" * 45)])
+                nodes = ev["documents"][0]["nodes"]
+                idx = next(i for i, n in enumerate(nodes["nodeName"]) if ev["strings"][n] == "DIV")
+                ev["own_text_length"] = {str(nodes["backendNodeId"][idx]): length}
+                self.assertEqual(Snapshot(ev).own_text_length(idx), 45)
+                self.assertEqual(targets.lock_targets(ev)["body"]["dom_index"], idx)
+
     def test_whitespace_preserving_first_paragraph_remains_first_body(self):
         ev = evidence(
             [
@@ -281,6 +298,39 @@ class BodyText(unittest.TestCase):
         text, lengths = _paragraph_texts(Session(), ev)
         self.assertEqual(text, {str(backends[0]): "a b"})
         self.assertEqual(lengths, {str(backends[0]): 40})
+
+    def test_own_text_evidence_records_only_valid_lengths_for_nonblank_elements(self):
+        from piggyback.measure import _own_text_lengths
+
+        ev = evidence(
+            [
+                el("div", box=(0, 0, 400, 80), text="a"),
+                el("span", box=(0, 100, 400, 80), text="b"),
+                el("li", box=(0, 200, 400, 80), text="   "),
+            ]
+        )
+        nodes = ev["documents"][0]["nodes"]
+        backends = [
+            nodes["backendNodeId"][i]
+            for i, n in enumerate(nodes["nodeName"])
+            if ev["strings"][n] in {"DIV", "SPAN", "LI"}
+        ]
+
+        class Session:
+            def __init__(self):
+                self.resolved = []
+
+            def send(self, method, params):
+                if method == "DOM.resolveNode":
+                    self.resolved.append(params["backendNodeId"])
+                    return {"object": {"objectId": str(params["backendNodeId"])}}
+                value = 40 if params["objectId"] == str(backends[0]) else True
+                return {"result": {"value": value}}
+
+        session = Session()
+        lengths = _own_text_lengths(session, ev)
+        self.assertEqual(lengths, {str(backends[0]): 40})
+        self.assertEqual(session.resolved, backends[:2])
 
 
 class AuditAndSafety(unittest.TestCase):

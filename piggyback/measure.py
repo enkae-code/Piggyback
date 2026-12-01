@@ -528,6 +528,56 @@ def _paragraph_texts(session, snapshot):
     return texts, lengths
 
 
+def _own_text_candidates(snapshot):
+    """Indices of fallback elements with nonblank direct text nodes."""
+    nodes = snapshot["documents"][0]["nodes"]
+    pseudo = set(nodes.get("pseudoType", {}).get("index", []))
+    for idx, kind in enumerate(nodes["nodeType"]):
+        if (
+            kind != 1
+            or idx in pseudo
+            or snapshot["strings"][nodes["nodeName"][idx]]
+            not in {"DIV", "SPAN", "LI", "BLOCKQUOTE"}
+        ):
+            continue
+        children = [
+            child
+            for child, parent in enumerate(nodes["parentIndex"])
+            if parent == idx and nodes["nodeType"][child] == 3
+        ]
+        if not any(snapshot["strings"][nodes["nodeValue"][child]].strip() for child in children):
+            continue
+        yield idx
+
+
+def _own_text_lengths(session, snapshot):
+    """Browser-counted own-text lengths for qualifying fallback elements, by backend node id."""
+    nodes = snapshot["documents"][0]["nodes"]
+    lengths = {}
+    for idx in _own_text_candidates(snapshot):
+        backend = nodes["backendNodeId"][idx]
+        try:
+            node = session.send("DOM.resolveNode", {"backendNodeId": backend})["object"]
+            result = session.send(
+                "Runtime.callFunctionOn",
+                {
+                    "objectId": node["objectId"],
+                    "functionDeclaration": (
+                        "function () { return [...this.childNodes] "
+                        ".filter(n => n.nodeType === Node.TEXT_NODE) "
+                        r".map(n => n.textContent).join('').replace(/\s+/g, ' ').trim().length; }"
+                    ),
+                    "returnByValue": True,
+                },
+            )
+        except Exception:  # a detached or replaced element is absent evidence
+            continue
+        value = result["result"].get("value")
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            lengths[str(backend)] = value
+    return lengths
+
+
 def _save_evidence(page, path):
     """DOM snapshot with computed styles and rects, from the same session, to a JSON file."""
     refuse_links(path)
@@ -542,6 +592,7 @@ def _save_evidence(page, path):
             },
         )
         inner_text, inner_text_length = _paragraph_texts(session, snapshot)
+        own_text_length = _own_text_lengths(session, snapshot)
     finally:
         session.detach()
     publish_json(
@@ -554,6 +605,7 @@ def _save_evidence(page, path):
             ),
             "inner_text": inner_text,
             "inner_text_length": inner_text_length,
+            "own_text_length": own_text_length,
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },

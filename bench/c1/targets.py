@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from bench.c1.capture import SIDES, load_pairs, plan_retained
 from bench.c1.manifest import check_registered, load_manifest, run_folder, sha256_file
-from bench.c1.snapshot import Snapshot, js_length, px
+from bench.c1.snapshot import Snapshot, px
 from piggyback.measure import publish_json
 
 SLOTS = ("heading", "body", "cta", "nav", "card")
@@ -176,8 +176,7 @@ def _outside_body(snap, el):
 def _body_ok(snap, el, vw, vh):
     return (
         in_first_screen(el.box, vw, vh)
-        and (snap.paragraph_length(el.idx) if el.tag == "p" else js_length(snap.own_text(el.idx)))
-        >= 40
+        and (snap.paragraph_length(el.idx) if el.tag == "p" else snap.own_text_length(el.idx)) >= 40
         and not _outside_body(snap, el)
     )
 

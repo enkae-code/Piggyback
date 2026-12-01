@@ -68,6 +68,7 @@ class Snapshot:
         self.shadow = set(nodes.get("shadowRootType", {}).get("index", []))
         self.paragraph_text = evidence.get("inner_text", {})  # opt-in hook: innerText by backend id
         self.paragraph_length_record = evidence.get("inner_text_length", {})
+        self.own_text_length_record = evidence.get("own_text_length", {})
         self.children = [[] for _ in range(count)]
         for idx, parent in enumerate(self.parents):
             if parent >= 0:
@@ -160,6 +161,13 @@ class Snapshot:
         return js_collapse(
             "".join(self.text_value[c] for c in self.light_children(idx) if self.kind[c] == 3)
         )
+
+    def own_text_length(self, idx):
+        """Browser-counted own-text length when captured, else the current approximation."""
+        recorded = self.own_text_length_record.get(str(self.backend[idx]))
+        if isinstance(recorded, int) and not isinstance(recorded, bool) and recorded >= 0:
+            return recorded
+        return js_length(self.own_text(idx))
 
     def inner_text(self, idx):
         """Approximates innerText: rendered text under idx, whitespace collapsed and trimmed."""
