@@ -29,8 +29,43 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
+        selection_pages = {
+            "/body-padded": '<div role=" dialog "><p>{lead}</p></div><p>{next}</p>',
+            "/body-newline": '<div role="dialog&#10;"><p>{lead}</p></div><p>{next}</p>',
+            "/body-cookie-past-cap": '<div class="{cookie_past}"><p>{lead}</p></div><p>{next}</p>',
+            "/body-dialog-control": '<div role="dialog"><p>{lead}</p></div><p>{next}</p>',
+            "/body-cookie-control": (
+                '<div class="{cookie_control}"><p>{lead}</p></div><p>{next}</p>'
+            ),
+            "/nav-padded-control": (
+                '<div role=" navigation "><a href="#">Home</a></div><nav><a href="#">Real</a></nav>'
+            ),
+            "/cta-input-uppercase": '<input type="BUTTON" value="Go now">',
+            "/cta-role-control": '<a role=" button " href="#">Start</a><button>Go now</button>',
+            "/control-padded": (
+                '<div role=" button " class="card" style="width:200px;height:120px">first</div>'
+                '<div class="card" style="width:200px;height:120px">second</div>'
+                '<div class="card" style="width:200px;height:120px">third</div>'
+            ),
+            "/control-exact": (
+                '<div role="button" class="card" style="width:200px;height:120px">first</div>'
+                '<div class="card" style="width:200px;height:120px">second</div>'
+                '<div class="card" style="width:200px;height:120px">third</div>'
+            ),
+        }
+        if self.path in selection_pages:
+            lead = "This lead paragraph has more than forty characters of body copy."
+            next_text = "This second paragraph also has more than forty characters of copy."
+            body = selection_pages[self.path].format(
+                lead=lead,
+                next=next_text,
+                cookie_past="a" * 4000 + " cookie",
+                cookie_control="cookie " + "a" * 4000,
+            )
+            self.wfile.write(f"<!doctype html><html><body>{body}</body></html>".encode("utf-8"))
+            return
         if self.path in ("/classes", "/classes-control", "/classes-blank"):
             classes = (
                 ("card grid", "card  grid", "card\tgrid")
@@ -194,6 +229,35 @@ class EvidenceHook(unittest.TestCase):
                             card["text"],
                             [card["box"][k] for k in ("x", "y", "width", "height")],
                         ),
+                    )
+
+    def test_raw_selection_attributes_match_measure_js_targets(self):
+        cases = {
+            "body-padded": "body",
+            "body-newline": "body",
+            "body-cookie-past-cap": "body",
+            "body-dialog-control": "body",
+            "body-cookie-control": "body",
+            "nav-padded-control": "nav",
+            "cta-input-uppercase": "cta",
+            "cta-role-control": "cta",
+            "control-padded": "card",
+            "control-exact": "card",
+        }
+        for route, slot in cases.items():
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                measured = measure(self.url + route, allow_loopback=True, evidence=path)
+                data = json.loads(path.read_text(encoding="utf-8"))
+                oracle = lock_targets(data)[slot]
+                anchor = measured["anchors"][slot]
+                if anchor is None:
+                    self.assertEqual(oracle, {"absent": True})
+                else:
+                    self.assertNotEqual(oracle, {"absent": True})
+                    self.assertEqual(
+                        oracle["box"],
+                        [anchor["box"][key] for key in ("x", "y", "width", "height")],
                     )
 
 

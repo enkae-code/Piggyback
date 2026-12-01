@@ -100,7 +100,8 @@ def ink_box(snap, el):
 
 
 def is_control(el):
-    return el.tag in CONTROL_TAGS or el.attrs.get("role") == "button"
+    role = el.selection.get("role") if el.selection is not None else el.attrs.get("role")
+    return el.tag in CONTROL_TAGS or role == "button"
 
 
 def in_svg(snap, el):
@@ -162,12 +163,20 @@ def _outside_body(snap, el):
     The cookie match is ASCII-case-insensitive, as CSS [attr*=cookie i] is.
     """
     while el is not None:
-        names = f"{el.attrs.get('class', '')} {el.attrs.get('id', '')}"
-        if not el.shadow and (
-            el.tag in BODY_OUTSIDE_TAGS
-            or el.attrs.get("role") in BODY_OUTSIDE_ROLES
-            or re.search("cookie", names, re.IGNORECASE | re.ASCII)
-        ):
+        selection = el.selection
+        role = selection.get("role") if selection is not None else el.attrs.get("role")
+        cookie = (
+            selection.get("cookie", False)
+            if selection is not None
+            else bool(
+                re.search(
+                    "cookie",
+                    f"{el.attrs.get('class', '')} {el.attrs.get('id', '')}",
+                    re.IGNORECASE | re.ASCII,
+                )
+            )
+        )
+        if not el.shadow and (el.tag in BODY_OUTSIDE_TAGS or role in BODY_OUTSIDE_ROLES or cookie):
             return True
         el = snap.els.get(el.parent)
     return False
@@ -191,7 +200,16 @@ def _body(snap, els, vw, vh):
 
 
 def _nav(snap, els):
-    nav = next((el for el in els if el.tag == "nav" or el.attrs.get("role") == "navigation"), None)
+    nav = next(
+        (
+            el
+            for el in els
+            if el.tag == "nav"
+            or (el.selection.get("role") if el.selection is not None else el.attrs.get("role"))
+            == "navigation"
+        ),
+        None,
+    )
     return _target(snap, nav, nav.box) if nav else None
 
 
@@ -213,12 +231,20 @@ def lock_targets(evidence):
 def _is_cta_candidate(el):
     if el.tag == "button":
         return True
+    selection = el.selection
     if el.tag == "input":
-        return el.attrs.get("type") in ("button", "submit")
+        value = selection.get("type") if selection is not None else el.attrs.get("type")
+        return value in ("button", "submit")
     if el.tag != "a":
         return False
+    role = selection.get("role") if selection is not None else el.attrs.get("role")
     classes = el.attrs.get("class", "").lower()
-    return el.attrs.get("role") == "button" or "btn" in classes or "button" in classes
+    is_button_class = (
+        selection.get("btn", False)
+        if selection is not None
+        else "btn" in classes or "button" in classes
+    )
+    return role == "button" or is_button_class
 
 
 def _cta(snap, els, vw, vh):

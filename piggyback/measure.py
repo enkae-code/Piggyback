@@ -605,6 +605,41 @@ def _raw_class_keys(snapshot):
     return result
 
 
+def _selection_facts(raw, roles, ascii_lower):
+    facts = {}
+    role = raw.get("role")
+    if role in roles:
+        facts["role"] = role
+    value = raw.get("type", "").translate(ascii_lower)
+    if value in ("button", "submit"):
+        facts["type"] = value
+    cls = raw.get("class", "").translate(ascii_lower)
+    ident = raw.get("id", "").translate(ascii_lower)
+    if "cookie" in cls or "cookie" in ident:
+        facts["cookie"] = True
+    if "btn" in cls or "button" in cls:
+        facts["btn"] = True
+    return facts
+
+
+def _raw_selection_attrs(snapshot):
+    """Selection predicates from raw attributes, keyed by backend node id."""
+    strings, nodes = snapshot["strings"], snapshot["documents"][0]["nodes"]
+    attributes = nodes.get("attributes", [[]] * len(nodes["nodeType"]))
+    roles = {"button", "navigation", "contentinfo", "dialog", "alertdialog"}
+    ascii_lower = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+    result = {}
+    for idx, kind in enumerate(nodes["nodeType"]):
+        if kind != 1:
+            continue
+        flat = attributes[idx]
+        raw = {strings[flat[i]]: strings[flat[i + 1]] for i in range(0, len(flat) - 1, 2)}
+        facts = _selection_facts(raw, roles, ascii_lower)
+        if facts:
+            result[str(nodes["backendNodeId"][idx])] = facts
+    return result
+
+
 def _save_evidence(page, path):
     """DOM snapshot with computed styles and rects, from the same session, to a JSON file."""
     refuse_links(path)
@@ -623,6 +658,7 @@ def _save_evidence(page, path):
     finally:
         session.detach()
     class_key = _raw_class_keys(snapshot)
+    selection_attrs = _raw_selection_attrs(snapshot)
     publish_json(
         path,
         {
@@ -635,6 +671,7 @@ def _save_evidence(page, path):
             "inner_text_length": inner_text_length,
             "own_text_length": own_text_length,
             "class_key": class_key,
+            "selection_attrs": selection_attrs,
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
         },
