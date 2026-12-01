@@ -826,6 +826,97 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertTrue((out / "clean-install.json").exists())
             self.assertTrue((out / "clean-install.md").exists())
 
+    def test_main_keeps_summaries_when_diagnostic_subprocess_fails(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        for diagnostic_error, expected_unavailable in (
+            (subprocess.TimeoutExpired(["npm", "config", "get", "cache"], 30), "npm"),
+            (OSError("version probe could not launch"), "node"),
+        ):
+            with (
+                self.subTest(diagnostic=expected_unavailable),
+                tempfile.TemporaryDirectory() as temp,
+            ):
+                root = Path(temp)
+                wheel_dir = root / "wheels"
+                wheel_dir.mkdir()
+                (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+                out = root / "out"
+                doctor_calls = 0
+
+                def run(argv, _error=diagnostic_error, _unavailable=expected_unavailable, **kwargs):
+                    nonlocal doctor_calls
+                    if _unavailable == "npm" and argv[:3] == ["/stub/npm", "config", "get"]:
+                        raise _error
+                    if _unavailable == "node" and argv[0] == "/stub/node":
+                        raise _error
+                    output = "stubbed subprocess ran"
+                    if argv[0].endswith("npx"):
+                        installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                        installed.parent.mkdir(parents=True)
+                        installed.write_bytes(
+                            (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                        )
+                    elif "doctor" in argv:
+                        doctor_calls += 1
+                        output = (
+                            "Install the browser with: uvx --from "
+                            f'"piggyback-design[measure]=={__version__}" '
+                            "playwright install chromium"
+                            if doctor_calls == 1
+                            else "browser: starts with sandbox (chromium)"
+                        )
+                    elif argv[0].endswith("uvx") and "--out" in argv:
+                        kit = Path(argv[argv.index("--out") + 1])
+                        kit.mkdir()
+                        (kit / "kit.json").write_text(
+                            "[" * 100_000 + "]" * 100_000, encoding="utf-8"
+                        )
+                    elif "kit" in argv and "check" in argv:
+                        kit = Path(argv[argv.index("--kit") + 1])
+                        (kit / "CHECK.md").write_text("# Check\n\n## Attempt 1\n", encoding="utf-8")
+                    return SimpleNamespace(returncode=0, stdout=output)
+
+                with (
+                    patch.object(
+                        clean_install.shutil,
+                        "which",
+                        side_effect=lambda name, **_kw: f"/stub/{name}",
+                    ),
+                    patch.object(clean_install.subprocess, "run", side_effect=run),
+                    patch.object(clean_install.platform, "platform", return_value="stub"),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            str(SCRIPT),
+                            "--repo",
+                            str(SCRIPT.parents[1]),
+                            "--wheel-dir",
+                            str(wheel_dir),
+                            "--out",
+                            str(out),
+                        ],
+                    ),
+                ):
+                    status = clean_install.main()
+                summary = json.loads((out / "clean-install.json").read_text())
+                report = (out / "clean-install.md").read_text()
+                self.assertEqual(status, 1)
+                self.assertIn("kit-cold-validation", summary["failures"])
+                self.assertTrue((out / "clean-install.json").exists())
+                self.assertTrue((out / "clean-install.md").exists())
+                if expected_unavailable == "node":
+                    self.assertEqual(summary["node"], "unavailable")
+                else:
+                    self.assertTrue(summary["component_footprints_bytes"]["npm_cache"]["missing"])
+                self.assertIn("not measured (missing)", report)
+
     def test_main_does_not_archive_invalid_plain_cold_artifacts(self):
         import json
         import sys

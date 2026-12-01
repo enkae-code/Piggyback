@@ -409,18 +409,21 @@ def main():
     versions = {}
     for name, executable in (("node", node), ("uv", uv)):
         if executable:
-            result = subprocess.run(
-                [executable, "--version"],
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-                check=False,
-            )
-            versions[name] = result.stdout.strip()
+            try:
+                result = subprocess.run(
+                    [executable, "--version"],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    check=False,
+                )
+                versions[name] = result.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                versions[name] = "unavailable"
         else:
             versions[name] = "missing"
     t = time.monotonic()
@@ -528,17 +531,20 @@ def main():
                 executable = shutil.which(argv[0], path=env["PATH"])
                 if not executable:
                     return fallback
-                result = subprocess.run(
-                    [executable, *argv[1:]],
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=30,
-                    check=False,
-                )
+                try:
+                    result = subprocess.run(
+                        [executable, *argv[1:]],
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=30,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    return fallback
                 return (
                     Path(result.stdout.strip())
                     if result.returncode == 0 and result.stdout.strip()
