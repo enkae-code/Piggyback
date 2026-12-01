@@ -96,7 +96,7 @@ class MotionExtractTests(unittest.TestCase):
                 0,
             ),
             "gsap.to('.box', {duration: 1., x: 1})": ([[".box", "duration", 1.0, "s"]], 0),
-            "gsap.to('.box', {x: 1, ease: [1., 0, .5, 1]})": (
+            "animate('.box', {x: 1}, {ease: [1., 0, .5, 1]})": (
                 [[".box", "ease", [1.0, 0.0, 0.5, 1.0], "bezier"]],
                 0,
             ),
@@ -108,6 +108,57 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual(missed, unread)
         self.assertEqual(motion.span_value("duration", "1.s"), (None, None))
         self.assertIsNone(motion.span_value("ease", "cubic-bezier(1.,0,.5,1)")[0])
+
+    def test_js_eases_are_scoped_to_their_library(self):
+        for value in (
+            "'cubic-bezier(.2,0,.8,1)'",
+            "'ease-in-out'",
+            "'ease'",
+            "'easeInOut'",
+            "'anticipate'",
+            "[.2, 0, .8, 1]",
+        ):
+            with self.subTest(library="gsap", value=value):
+                self.assertEqual(motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})"), ([], 1))
+        for value in ("'power2.out'", "'Power2.easeOut'", "'none'", "'linear'", "'steps(4)'"):
+            with self.subTest(library="gsap", value=value):
+                rows, missed = motion.extract(f"gsap.to('.b', {{x: 9, ease: {value}}})")
+                self.assertEqual([row[1] for row in rows], ["ease"])
+                self.assertEqual(rows[0][3], "name")
+                self.assertEqual(missed, 0)
+
+        motion_valid = ("'easeInOut'", "'anticipate'", "'linear'", "[.2, 0, .8, 1]")
+        motion_invalid = (
+            "'power2.out'",
+            "'ease'",
+            "'ease-in-out'",
+            "'none'",
+            "'steps(4)'",
+            "'cubic-bezier(.2,0,.8,1)'",
+        )
+        for value in motion_valid:
+            for source in (
+                f"animate('.b', {{opacity: 1}}, {{ease: {value}}})",
+                f"m.div({{transition: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="motion", value=value, source=source):
+                    rows, missed = motion.extract(source)
+                    self.assertEqual(len([row for row in rows if row[1] == "ease"]), 1)
+                    self.assertEqual(missed, 0)
+        for value in motion_invalid:
+            for source in (
+                f"animate('.b', {{opacity: 1}}, {{ease: {value}}})",
+                f"m.div({{transition: {{ease: {value}}}}})",
+            ):
+                with self.subTest(library="motion", value=value, source=source):
+                    rows, missed = motion.extract(source)
+                    self.assertEqual(len([row for row in rows if row[1] == "ease"]), 0)
+                    self.assertEqual(missed, 1)
+        for css in ("opacity 1s ease-in-out", "opacity 1s cubic-bezier(.2,0,.8,1)"):
+            with self.subTest(css=css):
+                rows, missed = motion.extract(f"el.style.transition = '{css}'")
+                self.assertTrue(any(row[1] == "ease" for row in rows))
+                self.assertEqual(missed, 0)
 
     def test_shorthands_are_atomic(self):
         for shorthand in (

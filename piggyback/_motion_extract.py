@@ -18,10 +18,11 @@ _LENIS_ONLY = set(
     "gestureOrientation touchMultiplier wheelMultiplier virtualScroll autoRaf "
     "allowNestedScroll naiveDimensions stopInertiaOnNavigate respectReducedMotion".split()
 )
-_EASE = set(
-    "none linear ease ease-in ease-out ease-in-out easeIn easeOut easeInOut "
-    "circIn circOut circInOut backIn backOut backInOut anticipate".split()
+_MOTION_EASE = set(
+    "linear easeIn easeOut easeInOut circIn circOut circInOut backIn backOut backInOut "
+    "anticipate".split()
 )
+_EASE = _MOTION_EASE | {"none", "ease", "ease-in", "ease-out", "ease-in-out"}
 _EASE.update(
     f"{a}.{b}"
     for a in "power1 power2 power3 power4 sine expo circ back bounce elastic".split()
@@ -362,12 +363,23 @@ def _vector(raw):
     return None
 
 
-def _ease(raw):
+def _ease(raw, library=None):
     quoted = _string(raw)
     if quoted is None:
-        return _vector(raw[1:-1]) if raw.startswith("[") and raw.endswith("]") else None, "bezier"
-    if quoted.startswith("cubic-bezier(") and quoted.endswith(")"):
-        return _vector(quoted[13:-1]), "bezier"
+        return (
+            _vector(raw[1:-1])
+            if library in (None, "motion") and raw.startswith("[") and raw.endswith("]")
+            else None,
+            "bezier",
+        )
+    if (
+        library == "gsap"
+        and quoted not in _REGISTERED_EASE | {"none"}
+        and not _valid_ease_config(quoted)
+    ):
+        return None, "name"
+    if library == "motion" and quoted not in _MOTION_EASE:
+        return None, "name"
     return quoted, "name"
 
 
@@ -382,7 +394,7 @@ def _position(raw):
     return quoted, "position"
 
 
-def _literal(p, raw):
+def _literal(p, raw, library=None):
     if p == "offset":
         try:
             value = json.loads(raw)
@@ -391,7 +403,7 @@ def _literal(p, raw):
         # Framer Motion useScroll: https://motion.dev/docs/react-use-scroll
         return (value, "intersections") if _valid_offset(value) else (None, None)
     if p == "ease":
-        return _ease(raw)
+        return _ease(raw, library)
     if p in ("start", "end"):
         return _position(raw)
     if p == "scrub" and raw in ("true", "false"):
@@ -528,16 +540,16 @@ class _Scan:
         if len(self.rows) >= MAX_ROWS:
             raise ValueError("motion row limit")
 
-    def prop(self, t, p, a, b):
+    def prop(self, t, p, a, b, library=None):
         start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
         raw = self.text[start:end] if end - start <= 256 else ""
-        v, u = _literal(p, raw)
+        v, u = _literal(p, raw, library)
         self.emit(t, p, v, u, start, end)
 
-    def props(self, g, t, allowed):
+    def props(self, g, t, allowed, library=None):
         for p, a, b in self.items(g):
             if p in allowed:
-                self.prop(t, p, a, b)
+                self.prop(t, p, a, b, library if p == "ease" else None)
 
     def scroll_target(self, g):
         items = list(self.items(g))
@@ -628,7 +640,7 @@ class _Scan:
         self.gsap(args[arity - 1][0], t, clearly_gsap)
 
     def gsap(self, g, t, clearly_gsap=False):
-        self.props(g, t, _GSAP)
+        self.props(g, t, _GSAP, "gsap")
         for key, x, y in self.items(g):
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
@@ -639,7 +651,7 @@ class _Scan:
             if key == "scrollTrigger":
                 self.scroll(x)
             elif key == "defaults":
-                self.props(x, t, _GSAP)
+                self.props(x, t, _GSAP, "gsap")
 
     def lenis_call(self, args, name):
         g = args[0][0]
@@ -656,7 +668,7 @@ class _Scan:
         elif name == "create":
             self.scroll(args[-1][0])
         elif name == "animate" and len(args) == 3:
-            self.props(args[2][0], self.target(*args[0]), _MOTION)
+            self.props(args[2][0], self.target(*args[0]), _MOTION, "motion")
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
@@ -710,7 +722,7 @@ class _Scan:
         value = i + 2
         if self.w[value] == "{" and key == "transition":
             if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"]):
-                self.props(value, "unknown", _MOTION)
+                self.props(value, "unknown", _MOTION, "motion")
         elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"]):
             self.css(value, key)
         else:

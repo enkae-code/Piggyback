@@ -345,7 +345,7 @@ class ReconTests(unittest.TestCase):
         )
         result = recon.recover([source], CAPTURE)
         rows, _ = recon.schema.extract(source)
-        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unvalidated"], 1)
         self.assertEqual(result["unmeasured_scripts"], 0)
         self.assertGreater(len(rows), 10)
         self.assertEqual(
