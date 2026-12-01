@@ -162,6 +162,11 @@ class ReconTests(unittest.TestCase):
             [(".first", "start"), ("unknown", "end")],
         )
 
+        absolute = "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:800})"
+        result = recon.recover([absolute], CAPTURE)
+        recon.confirm(result, lambda selectors: {".first", ".last"})
+        self.assertEqual(result["values"][0]["target"], ".first")
+
     @unittest.skipIf(
         sys.platform == "win32",
         "the recon worker needs POSIX resource limits; REA, which feeds it, "

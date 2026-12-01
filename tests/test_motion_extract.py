@@ -79,6 +79,36 @@ class MotionExtractTests(unittest.TestCase):
         )
         self.assertEqual(missed, 4)
 
+    def test_css_numbers_require_digits_after_decimal_points(self):
+        cases = {
+            "el.style.transition = 'opacity 1.s'": ([], 1),
+            "el.style.transition = 'opacity 1.ms'": ([], 1),
+            "el.style.animation = 'pulse 1s cubic-bezier(1.,0,.5,1)'": ([], 1),
+            "el.style.transition = 'opacity 1.5s cubic-bezier(.2,0,.5,1)'": (
+                [
+                    ["unknown", "duration", 1.5, "s"],
+                    ["unknown", "ease", [0.2, 0.0, 0.5, 1.0], "bezier"],
+                ],
+                0,
+            ),
+            "el.style.transition = 'opacity .5s 1e1ms'": (
+                [["unknown", "duration", 0.5, "s"], ["unknown", "delay", 0.01, "s"]],
+                0,
+            ),
+            "gsap.to('.box', {duration: 1., x: 1})": ([[".box", "duration", 1.0, "s"]], 0),
+            "gsap.to('.box', {x: 1, ease: [1., 0, .5, 1]})": (
+                [[".box", "ease", [1.0, 0.0, 0.5, 1.0], "bezier"]],
+                0,
+            ),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(missed, unread)
+        self.assertEqual(motion.span_value("duration", "1.s"), (None, None))
+        self.assertIsNone(motion.span_value("ease", "cubic-bezier(1.,0,.5,1)")[0])
+
     def test_shorthands_are_atomic(self):
         for shorthand in (
             "opacity 1s, transform 2s",
@@ -204,6 +234,48 @@ class MotionExtractTests(unittest.TestCase):
             with self.subTest(source=source):
                 rows, _ = motion.extract(source)
                 self.assertEqual([row[:4] for row in rows], expected)
+
+    def test_scrolltrigger_absolute_numeric_end_keeps_trigger_target(self):
+        cases = {
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:-800})": (
+                [[".first", "end", -800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:1e3})": (
+                [[".first", "end", 1000.0, "px"]],
+                0,
+            ),
+            "gsap.to('.box',{x:1,scrollTrigger:{trigger:'.first',endTrigger:'.last',end:800}})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'bottom top'})": (
+                [[".last", "end", "bottom top", "position"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'-=100'})": (
+                [[".last", "end", -100.0, "relative-px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'+=500'})": (
+                [[".first", "end", 500.0, "relative-px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',end:800})": (
+                [[".first", "end", 800.0, "px"]],
+                0,
+            ),
+            "ScrollTrigger.create({trigger:'.first',endTrigger:'.last',end:'800'})": ([], 1),
+        }
+        for source, (expected, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected)
+                self.assertEqual(missed, expected_missed)
 
     def test_scrolltrigger_end_target_follows_endtrigger_when_element_relative(self):
         cases = {
@@ -386,6 +458,34 @@ class MotionExtractTests(unittest.TestCase):
             "TweenMax.fromTo('.box', 1, {duration: 9}, '<')": ([], 1),
             "tl.fromTo('.box', fromVars, toVars, '<')": ([], 1),
             "TweenMax.fromTo('.box', d, {duration: 9}, toVars)": ([], 1),
+        }
+        for source, (expected_rows, expected_missed) in cases.items():
+            with self.subTest(source=source):
+                rows, missed = motion.extract(source)
+                self.assertEqual([row[:4] for row in rows], expected_rows)
+                self.assertEqual(missed, expected_missed)
+
+    def test_comments_in_gsap_numeric_arguments_preserve_overload_classification(self):
+        cases = {
+            "tl.fromTo('.box', (/* seconds */ 1), {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', (/*d*/1), {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', -/*d*/1, {duration: 9}, '<')": ([], 1),
+            "gsap.fromTo('.box', (/*d*/ 1), {x: 0}, {x: 9, duration: 2}, '<')": ([], 1),
+            "tl.fromTo('.box', 1 /*d*/, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', - 1, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1.e3, {duration: 9}, '<')": ([], 1),
+            "tl.fromTo('.box', 1 . e3, {duration: 9}, '<')": (
+                [[".box", "duration", 9.0, "s"]],
+                0,
+            ),
+            "tl.to('.box', {duration: 9}, (/*p*/ 1))": (
+                [[".box", "duration", 9.0, "s"]],
+                0,
+            ),
+            "tl.fromTo('.box', {x: 0}, {x: 9, duration: 2}, (/*p*/ 1))": (
+                [[".box", "duration", 2.0, "s"]],
+                0,
+            ),
         }
         for source, (expected_rows, expected_missed) in cases.items():
             with self.subTest(source=source):
