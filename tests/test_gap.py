@@ -191,7 +191,8 @@ class CappedMotionTests(unittest.TestCase):
             [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
         )
 
-        self.assertIn(gap_mod._signature_timing(123456789.5, -123456789.5, "e" * 200), rendered)
+        self.assertIn("123456789.5ms duration, -123456789.5ms delay", rendered)
+        self.assertIn("easing: " + "e" * 200, rendered)
         self.assertIn("9.87654e+08 → 1.23457e+08 elements", rendered)
         self.assertIn("k" * 30, rendered)
         self.assertIn("3 custom properties", rendered)
@@ -211,8 +212,29 @@ class CappedMotionTests(unittest.TestCase):
             [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
         )
 
-        self.assertIn(gap_mod._signature_timing(123456789.5, -123456789.5, "e" * 200), rendered)
+        self.assertIn("123456789.5ms duration, -123456789.5ms delay", rendered)
+        self.assertIn("easing: " + "e" * 200, rendered)
         self.assertIn("9.87654e+08 elements", rendered)
+
+    def test_distinct_late_easing_stops_render_in_full_with_counts(self):
+        stops = ", ".join(f"{i / 40:.4f}" for i in range(23))
+        easing_a = f"linear({stops}, 0.9000, 1)"
+        easing_b = f"linear({stops}, 0.9100, 1)"
+        common = ("animation", ("opacity",), 100, 0)
+        identity_a = (*common, easing_a)
+        identity_b = (*common, easing_b)
+        rows = gap_mod._absent_rows(
+            {identity_a: 3, identity_b: 4}, {}, "present in reference, absent in build"
+        )
+
+        rendered = gap_mod.render(
+            [gap_mod.Pin(1, concept, detail, None, None) for concept, detail in rows]
+        )
+
+        self.assertEqual(rendered.count("easing: " + easing_a), 1)
+        self.assertEqual(rendered.count("easing: " + easing_b), 1)
+        self.assertIn("3 elements", rendered)
+        self.assertIn("4 elements", rendered)
 
     def test_long_signature_properties_have_a_separate_budget(self):
         props = [f"{'p' * 36}-{i:02d}" for i in range(60)] + ["--a", "--b", "--c"]

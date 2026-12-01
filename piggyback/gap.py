@@ -4,6 +4,7 @@ Page-level comparison only. Pins never claim that one element matches another; e
 compared with itself, and a missing anchor is reported as not found, never guessed.
 """
 
+import re
 from dataclasses import dataclass
 
 from . import fingerprint as fp
@@ -168,19 +169,21 @@ def _signature_props(props):
     return _property_preview(names, custom_text) or "properties not measured"
 
 
-def _signature_timing(duration, delay, easing):
+def _signature_timing(duration, delay):
     if duration is None or delay is None:
         return "timing not measured"
-    ease = fp.page_text(easing, 160) if easing is not None else "easing not measured"
-    return f"{fp.fmt(duration)}ms duration, {fp.fmt(delay)}ms delay, {ease}"
+    duration_text = str(int(duration)) if duration == int(duration) else str(duration)
+    delay_text = str(int(delay)) if delay == int(delay) else str(delay)
+    return f"{duration_text}ms duration, {delay_text}ms delay"
 
 
 def _signature_base(identity):
-    """A motion signature as plain text without its count: kind, properties, timing, easing."""
+    """A motion signature's first line without its count or separate easing line."""
     kind, props, duration, delay, easing = identity
     return (
         f"{fp.page_text(kind, 30)}, {_signature_props(props)}, "
-        f"{_signature_timing(duration, delay, easing)}"
+        f"{_signature_timing(duration, delay)}, "
+        f"{fp.page_text(easing, 256) if easing is not None else 'easing not measured'}"
     )
 
 
@@ -473,8 +476,21 @@ def render(pins):
             continue
         detail = pin.detail
         if pin.concept in ("motion_only_one_page", "motion_reach"):
-            detail = "\n" + fp.page_data(detail, 512)
+            detail = "\n" + fp.page_data(_motion_signature_lines(detail), 512)
         lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
     body = "\n".join(lines) or "No differences above the thresholds."
     return f"## Differences (build → reference)\n\n{body}\n"
+
+
+def _motion_signature_lines(detail):
+    match = re.match(
+        r"^(.*), ((?:[^,]+ms duration, [^,]+ms delay)|timing not measured), "
+        r"(.*), ((?:[^,]+ → )?[^,]+ elements)$",
+        detail,
+    )
+    if not match:
+        return [detail]
+    prefix, timing, easing, count = match.groups()
+    easing_line = easing if easing == "easing not measured" else f"easing: {easing}"
+    return [f"{prefix}, {timing}, {count}", easing_line]
