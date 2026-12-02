@@ -927,6 +927,42 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("heading_type", result["fixed"])
         self.assertNotIn("heading_type", result["uncomparable"])
 
+    def _projected_heading_attempt(self, extra):
+        """A second attempt whose heading label, as the browser sent it, carries extra after its
+        space. The prior attempt stored the same label without it, unflagged."""
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"]["text"] = build["anchors"]["heading"]["text"]
+        prior = kit._anchor_digests(current)
+        sent = current["anchors"]["heading"]["text"].replace(" ", " " + extra, 1)
+        raw = dict(current["anchors"]["heading"], text=sent)
+        current["anchors"]["heading"] = fp.page_fields(raw, fp.ANCHOR_FIELDS)
+        self.assertNotEqual(sent, build["anchors"]["heading"]["text"])
+        self.assertEqual(current["anchors"]["heading"]["text"], build["anchors"]["heading"]["text"])
+        return current["anchors"]["heading"], kit.compare(ref, current, set(first["open"]), prior)
+
+    def test_label_with_a_character_python_reads_as_unassigned_is_uncomparable(self):
+        # The browser's repeat check hides characters by its own Unicode version. One it kept and
+        # this Python hides (unassigned here) can make two elements' stored labels equal unseen.
+        # U+FDD0 is unassigned in every Unicode version, so it stands in for such a character.
+        anchor, result = self._projected_heading_attempt("\ufdd0")
+
+        self.assertIs(anchor.get("repeated"), True)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn("same tag and text", result["diffs"])
+
+    def test_label_with_a_format_character_keeps_its_comparison(self):
+        # A zero-width space is a format character in every Unicode version: the browser hides
+        # it too, so its own repeat check stands and the projection adds no flag.
+        anchor, result = self._projected_heading_attempt("\u200b")
+
+        self.assertNotIn("repeated", anchor)
+        self.assertIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+
     def test_cut_anchor_path_is_uncomparable_with_prior_digest(self):
         path = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
         result = self._deep_anchor_attempt(path)
