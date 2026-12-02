@@ -1239,7 +1239,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                 )
             )
 
-    def test_main_runs_every_engine_call_from_candidate_wheel(self):
+    def _main_runs_every_engine_call_from_candidate_wheel(
+        self, after_output, expected_cold, expected_report, expected_status=0
+    ):
         import json
         import sys
         import tempfile
@@ -1272,7 +1274,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         'Install the browser with: uvx --from "piggyback-design[measure]=='
                         f'{__version__}" playwright install chromium'
                         if doctor_calls == 1
-                        else "browser: starts with sandbox (chromium)"
+                        else after_output
                     )
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
@@ -1328,7 +1330,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             ):
                 status = clean_install.main()
 
-            self.assertEqual(status, 0)
+            self.assertEqual(status, expected_status)
             engine = f"piggyback-design[measure] @ {wheel.as_uri()}"
             engine_calls = [argv for argv in calls if argv[0] == "uvx" and "piggyback" in argv]
             self.assertTrue(any("doctor" in argv for argv in engine_calls))
@@ -1348,6 +1350,28 @@ class CleanInstallParsingTests(unittest.TestCase):
                     "chromium",
                 ],
             )
+            summary = json.loads((out / "clean-install.json").read_text())
+            markdown = (out / "clean-install.md").read_text()
+            self.assertIs(summary["browser_cold"], expected_cold)
+            self.assertIn(f"Browser: {expected_report}", markdown)
+
+    def test_main_reports_a_cold_browser_started_after_install(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (chromium)", True, "installed cold"
+        )
+
+    def test_main_reports_an_install_whose_browser_still_fails(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: cannot start with sandbox (chromium)",
+            False,
+            "installed, but the browser did not start after install",
+            expected_status=1,
+        )
+
+    def test_main_runs_every_engine_call_from_candidate_wheel(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (chromium)", True, "installed cold"
+        )
 
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
         import hashlib
