@@ -11,6 +11,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -132,8 +133,12 @@ def browser_outcome(cold, install_record, after):
         return report, False
     if install_record["exit_code"] != 0:
         return "missing, and the browser install failed", False
-    if "browser: starts with sandbox" in after:
+    if "browser: starts with sandbox (bundled chromium" in after:
         return "installed cold", True
+    if "browser: starts with sandbox" in after:
+        label = re.search(r"browser: starts with sandbox \(([^)]+)\)", after)
+        name = label.group(1) if label else "unnamed"
+        return f"installed, but a different browser ({name}) started after install", False
     return "installed, but the browser did not start after install", False
 
 
@@ -159,6 +164,42 @@ def doctor_plug_findings(output, root, pins, windows):
         ):
             failed.append(f"doctor-after-{name}")
     return failed
+
+
+def required_image_findings(kit, artifacts):
+    required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
+    failures = []
+    if not isinstance(artifacts, dict):
+        return list(required)
+    for name in required:
+        expected = artifacts.get(name)
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            failures.append(name)
+            continue
+        descriptor = None
+        try:
+            descriptor = os.open(
+                kit / name,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+            )
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                failures.append(name)
+                continue
+            digest = hashlib.sha256()
+            size = 0
+            with os.fdopen(descriptor, "rb") as image:
+                descriptor = None
+                while chunk := image.read(1024 * 1024):
+                    size += len(chunk)
+                    digest.update(chunk)
+            if not size or digest.hexdigest() != expected:
+                failures.append(name)
+        except OSError:
+            failures.append(name)
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+    return failures
 
 
 def kit_stage_findings(stages, windows):
@@ -458,7 +499,9 @@ def _main():
                 npm = shutil.which("npm", path=env["PATH"]) or "npm"
                 step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
-    if "browser: starts with sandbox" not in after:
+    if "browser: starts with sandbox (bundled chromium" not in after and not (
+        args.allow_preinstalled_browser and "browser: starts with sandbox" in after
+    ):
         failures.append("doctor-after-browser")
     if args.plugs:
         plug_versions = {
@@ -547,6 +590,11 @@ def _main():
             failures.append(f"kit-{label}-validation")
             if records and records[-1]["name"] == f"kit-{label}":
                 records[-1]["stage_state"] = "failed"
+        if manifest_snapshot is not None:
+            image_failures = required_image_findings(kit, data.get("artifacts"))
+            if image_failures:
+                failures.append(f"kit-{label}-images")
+                records[-1]["images"] = image_failures
         check_cmd = (
             [
                 "uvx",
