@@ -189,6 +189,20 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
                 self.assertEqual(actual_unread, unread)
 
+    def test_lenis_literal_zero_turns_its_mode_off(self):
+        cases = {
+            "new Lenis({lerp:.12,duration:0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:0})": ([], 1),
+            "new Lenis({duration:0})": ([], 1),
+            "new Lenis({lerp:.12})": ([("lerp", 0.12, "number")], 0),
+            "new Lenis({lerp:.12,duration:1.2})": ([("duration", 1.2, "s")], 1),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, actual_unread = motion.extract(source)
+                self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
+                self.assertEqual(actual_unread, unread)
+
     def test_bundler_alias_lenis_duration_or_easing_takes_precedence(self):
         cases = {
             "new f({lerp: .12, duration: 1.6, smoothWheel: true})": ([("duration", 1.6, "s")], 1),

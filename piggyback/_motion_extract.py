@@ -649,6 +649,17 @@ class _Scan:
             if p in _SCROLL:
                 self.prop(self.scroll_end_target(g, t, a, b) if p == "end" else t, p, a, b)
 
+    def numeric_value(self, arg):
+        if not self.numeric_argument(arg):
+            return None
+        a, b = arg
+        while a < b and self.w[a] == "(":
+            a += 1
+        while a < b and self.w[b - 1] == ")":
+            b -= 1
+        start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
+        return float(self.text[start:end])
+
     def numeric_argument(self, arg):
         # Signs and parentheses around a literal still give a number, and GSAP picks its
         # overload by the runtime type; `1.` is a number too. Tokens, so comments don't count.
@@ -727,14 +738,30 @@ class _Scan:
                 self.props(x, t, _GSAP, "gsap")
 
     def lenis_props(self, g):
-        items = list(self.items(g))
-        options = {key: (a, b) for key, a, b in items}
+        options = {key: (a, b) for key, a, b in self.items(g)}
+        duration, lerp = options.get("duration"), options.get("lerp")
+        if duration is not None and self.numeric_value(duration) == 0:
+            self.lenis_zero_duration(lerp)
+        else:
+            self.lenis_other_mode(g, options, duration, lerp)
+
+    def lenis_zero_duration(self, lerp):
+        self.missed += 1
+        if lerp is None:
+            return
+        if self.numeric_argument(lerp) and self.numeric_value(lerp) != 0:
+            self.prop("unknown", "lerp", *lerp)
+        else:
+            self.missed += 1
+
+    def lenis_other_mode(self, g, options, duration, lerp):
         if "duration" in options or "easing" in options:
-            if "lerp" in options:
+            if lerp is not None:
                 self.missed += 1
-            if "duration" in options:
-                a, b = options["duration"]
-                self.prop("unknown", "duration", a, b)
+            if duration is not None:
+                self.prop("unknown", "duration", *duration)
+        elif lerp is not None and self.numeric_value(lerp) == 0:
+            self.missed += 1
         else:
             self.props(g, "unknown", {"lerp", "duration"})
 
