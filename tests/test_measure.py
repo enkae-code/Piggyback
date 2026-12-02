@@ -641,6 +641,34 @@ class ReaPassTests(unittest.TestCase):
                 self.run_pass([*patches], rea_context(rea_page()))
         published.assert_not_called()
 
+    def test_a_rea_publish_error_fails_the_stage_without_raising(self):
+        patches = rea_tools()
+        observation = {"marker": "observed by fake"}
+        patches.append(mock.patch.object(measure_mod, "_rea_observe", return_value=observation))
+        with mock.patch.object(
+            tools,
+            "publish_rea",
+            side_effect=measure_mod.MeasureError(measure_mod.OUTPUT_UNWRITABLE),
+        ) as publish:
+            result = self.run_pass(patches, rea_context(rea_page()))
+        self.assertEqual(
+            result,
+            {"state": "failed", "version": None, "reason": "unsafe output", "blocked": 0},
+        )
+        self.assertEqual(publish.call_args.args[1], observation)
+
+    def test_a_rea_observation_error_still_refuses_the_kit(self):
+        patches = rea_tools()
+        patches.append(
+            mock.patch.object(
+                measure_mod,
+                "_rea_observe",
+                side_effect=measure_mod.MeasureError("the scroll page navigated"),
+            )
+        )
+        with self.assertRaises(measure_mod.MeasureError):
+            self.run_pass(patches, rea_context(rea_page()))
+
     def test_observer_cleans_stdout_before_context_close(self):
         cleaned_on = []
         cleaned_args = []
@@ -1485,6 +1513,24 @@ class ScrollElementCleanTests(unittest.TestCase):
         self.assertEqual(kept[0]["tag"], "other")
         with self.assertRaises(MeasureError):
             self.cleaned([scroll_element(0, "sticky", box=[0.0, 0.0, 10.0])])
+
+
+class OutputLookupPermissionTests(unittest.TestCase):
+    def test_mode_lookup_maps_permission_error_but_keeps_missing_default(self):
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=PermissionError):
+            with self.assertRaises(MeasureError) as raised:
+                measure_mod._mode_of("/unreadable/output")
+        self.assertEqual(str(raised.exception), measure_mod.OUTPUT_UNWRITABLE)
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=FileNotFoundError):
+            self.assertEqual(measure_mod._mode_of("/missing/output"), 0o666)
+
+    def test_link_lookup_maps_permission_error_but_keeps_missing_behavior(self):
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=PermissionError):
+            with self.assertRaises(MeasureError) as raised:
+                measure_mod.refuse_links("/unreadable/output")
+        self.assertEqual(str(raised.exception), measure_mod.OUTPUT_UNWRITABLE)
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=FileNotFoundError):
+            measure_mod.refuse_links("/missing/output")
 
 
 if __name__ == "__main__":
