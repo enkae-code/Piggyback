@@ -887,6 +887,23 @@ class KitCheckTests(unittest.TestCase):
             result["diffs"],
         )
 
+    def test_repeated_anchor_with_unchanged_digest_is_uncomparable(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        anchor = current["anchors"]["heading"]
+        anchor["text"] = build["anchors"]["heading"]["text"]
+        anchor["repeated"] = True
+        prior = kit._anchor_digests(current)
+
+        result = kit.compare(ref, current, set(first["open"]), prior)
+
+        self.assertEqual(result["anchors"]["heading_type"], prior["heading_type"])
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn("same tag and text", result["diffs"])
+
     def test_repeated_anchor_on_a_never_open_pin_adds_no_note(self):
         ref = fp.load(FIXTURES / "ref.json")
         build = json.loads(json.dumps(ref))
@@ -955,7 +972,8 @@ class KitCheckTests(unittest.TestCase):
     def test_cut_anchor_path_on_an_open_pin_stays_open_only(self):
         ref = fp.load(FIXTURES / "ref.json")
         build = fp.load(FIXTURES / "build.json")
-        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 31 + ["h1:1"])
+        self.assertIn("heading_type", kit._cut_anchor_concepts(build))
 
         result = kit.compare(ref, build, set())
 
@@ -966,7 +984,8 @@ class KitCheckTests(unittest.TestCase):
     def test_cut_anchor_path_on_a_never_open_pin_adds_no_note(self):
         ref = fp.load(FIXTURES / "ref.json")
         build = json.loads(json.dumps(ref))
-        build["anchors"]["heading"]["path"] = ">".join(["div:1"] * 31 + ["h1:1"])
+        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 31 + ["h1:1"])
+        self.assertIn("heading_type", kit._cut_anchor_concepts(build))
 
         result = kit.compare(ref, build, set())
 
