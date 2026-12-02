@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import re
 import unittest
@@ -6,6 +7,23 @@ from pathlib import Path
 from piggyback import __version__
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "clean_install.py"
+
+
+def _kit_images(kit, fault=None):
+    """Write the screenshot and six scroll frames a kit carries; return kit.json's artifacts."""
+    artifacts = {}
+    for name in ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6))):
+        if fault == (kit.name, name, "missing"):
+            continue
+        image = kit / name
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(b"fixture image: " + name.encode())
+        artifacts[name] = hashlib.sha256(image.read_bytes()).hexdigest()
+        if fault == (kit.name, name, "digest"):
+            artifacts[name] = "0" * 64
+    return artifacts
+
+
 SPEC = importlib.util.spec_from_file_location("clean_install", SCRIPT)
 clean_install = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(clean_install)
@@ -1244,7 +1262,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
 
     def _main_runs_every_engine_call_from_candidate_wheel(
-        self, after_output, expected_cold, expected_report, expected_status=0, expected_failure=None
+        self,
+        after_output,
+        expected_cold,
+        expected_report,
+        expected_status=0,
+        expected_failure=None,
+        image_fault=None,
     ):
         import json
         import sys
@@ -1283,8 +1307,6 @@ class CleanInstallParsingTests(unittest.TestCase):
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
                     url = argv[argv.index("--build") + 1]
-                    import hashlib
-
                     state = {
                         "build": hashlib.sha256(url.encode()).hexdigest(),
                         "attempts": [
@@ -1307,8 +1329,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
                     kit.mkdir()
+                    artifacts = _kit_images(kit, image_fault)
                     (kit / "kit.json").write_text(
-                        json.dumps({"piggyback": __version__, "stages": {}})
+                        json.dumps({"piggyback": __version__, "stages": {}, "artifacts": artifacts})
                     )
                 return SimpleNamespace(returncode=0, stdout=output)
 
@@ -1471,8 +1494,11 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif argv[0].endswith("uvx") and "--out" in argv:
                         kit = Path(argv[argv.index("--out") + 1])
                         kit.mkdir()
+                        artifacts = _kit_images(kit)
                         (kit / "kit.json").write_text(
-                            json.dumps({"piggyback": __version__, "stages": {}})
+                            json.dumps(
+                                {"piggyback": __version__, "stages": {}, "artifacts": artifacts}
+                            )
                         )
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["kit.json"] = (kit / "kit.json").read_bytes()
@@ -1528,6 +1554,12 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         self.assertFalse(cold)
         self.assertIn("different browser (chrome", report)
+        # A browser line without the parenthesised name still reports, never raises.
+        report, cold = clean_install.browser_outcome("", install, "browser: starts with sandbox")
+        self.assertEqual(
+            (report, cold),
+            ("installed, but a different browser (unnamed) started after install", False),
+        )
 
         self.assertEqual(
             clean_install.browser_outcome(
@@ -1546,4 +1578,24 @@ class CleanInstallParsingTests(unittest.TestCase):
             "started after install",
             expected_status=1,
             expected_failure="doctor-after-browser",
+        )
+
+    def test_main_rejects_missing_scroll_image(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-3.png", "missing"),
+        )
+
+    def test_main_rejects_scroll_image_digest_mismatch(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-3.png", "digest"),
         )
