@@ -280,11 +280,22 @@ class MeasureIntegration(unittest.TestCase):
         )
         self.assertEqual(alone["heading"]["path"], "html:1>body:1>*:1>h1:1")
         self.assertEqual(after["heading"]["path"], "html:1>body:1>*:2>h1:1")
-        # 40 divs under header: only the last 32 steps are kept, so the path can't start at html.
+        # 40 divs under header: the path says it was cut, then keeps the 31 nearest steps.
         steps = deep["heading"]["path"].split(">")
         self.assertEqual(len(steps), 32)
+        self.assertEqual(steps[0], "#cut")
         self.assertEqual(steps[-1], "h1:1")
-        self.assertNotEqual(steps[0], "html:1")
+
+    def test_cut_and_repeated_anchors_say_so(self):
+        # Round 12: a nested <html> element can't make a cut path look complete (Sol S1-R12-03),
+        # and a heading whose tag and text recur is marked repeated (Sol S2-R12-01).
+        nested, repeated, single = (
+            measure(f"{self.base}/{name}.html", allow_loopback=True)["anchors"]["heading"]
+            for name in ("anchor-path-nested-html", "anchor-repeated", "anchor-path-unnamed")
+        )
+        self.assertTrue(nested["path"].startswith("#cut>html:1>div:1>"), nested["path"])
+        self.assertIs(repeated.get("repeated"), True)
+        self.assertFalse(single.get("repeated"))
 
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:

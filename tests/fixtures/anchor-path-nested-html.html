@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Anchor path under a nested html element</title></head>
+<body><header id="w"></header>
+<script>
+  // A DOM-created <html> element inside the page, with a heading 30 levels below it: the 31 kept steps start at that html.
+  const nested = document.createElement("html");
+  let node = nested;
+  for (let i = 0; i < 29; i++) node = node.appendChild(document.createElement("div"));
+  const h1 = document.createElement("h1");
+  h1.style.fontSize = "36px";
+  h1.textContent = "Ship faster with one kit";
+  node.appendChild(h1);
+  document.getElementById("w").appendChild(nested);
+</script>
+</body></html>
