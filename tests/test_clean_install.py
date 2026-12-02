@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import os
 import re
 import unittest
 from pathlib import Path
@@ -17,10 +18,27 @@ def _kit_images(kit, fault=None):
             continue
         image = kit / name
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(b"fixture image: " + name.encode())
-        artifacts[name] = hashlib.sha256(image.read_bytes()).hexdigest()
+        data = b"" if fault == (kit.name, name, "empty") else b"fixture image: " + name.encode()
+        if fault == (kit.name, name, "directory"):
+            image.mkdir()
+            artifacts[name] = hashlib.sha256(data).hexdigest()
+            continue
+        image.write_bytes(data)
+        artifacts[name] = hashlib.sha256(data).hexdigest()
         if fault == (kit.name, name, "digest"):
             artifacts[name] = "0" * 64
+        elif fault == (kit.name, name, "symlink"):
+            target = kit / "target.png"
+            target.write_bytes(data)
+            image.unlink()
+            image.symlink_to(target)
+        elif fault == (kit.name, name, "hardlink"):
+            target = kit.parent / "hardlink-target.png"
+            os.link(image, target)
+        elif fault == (kit.name, name, "scroll-symlink"):
+            scroll = kit / "scroll"
+            scroll.rename(kit / "scroll-real")
+            scroll.symlink_to(kit / "scroll-real", target_is_directory=True)
     return artifacts
 
 
@@ -966,8 +984,11 @@ class CleanInstallParsingTests(unittest.TestCase):
                         stages = {**plug_stages, "craft": {"state": "missing"}}
                         if _failed_step == "kit-stage":
                             stages["rea"] = {"state": "failed"}
+                        artifacts = _kit_images(kit)
                         (kit / "kit.json").write_text(
-                            json.dumps({"piggyback": __version__, "stages": stages}),
+                            json.dumps(
+                                {"piggyback": __version__, "stages": stages, "artifacts": artifacts}
+                            ),
                             encoding="utf-8",
                         )
                         if _failed_step == "kit" and kit.name == "kit-1":
@@ -1269,6 +1290,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         expected_status=0,
         expected_failure=None,
         image_fault=None,
+        expect_no_cold_manifest=False,
     ):
         import json
         import sys
@@ -1383,6 +1405,8 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertIn(f"Browser: {expected_report}", markdown)
             if expected_failure:
                 self.assertIn(expected_failure, summary["failures"])
+            if expect_no_cold_manifest:
+                self.assertFalse((out / "kit.json").exists())
 
     def test_main_reports_a_cold_browser_started_after_install(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
@@ -1619,4 +1643,75 @@ class CleanInstallParsingTests(unittest.TestCase):
             expected_status=1,
             expected_failure="kit-cold-images",
             image_fault=("kit-1", "scroll/frame-3.png", "digest"),
+        )
+
+    def test_main_rejects_symlinked_scroll_folder(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-0.png", "scroll-symlink"),
+        )
+
+    def test_main_rejects_hard_linked_frame(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-2.png", "hardlink"),
+        )
+
+    def test_main_rejects_symlinked_frame(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-2.png", "symlink"),
+        )
+
+    def test_main_rejects_empty_image_with_matching_digest(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-2.png", "empty"),
+        )
+
+    def test_main_rejects_directory_at_image_path(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-2.png", "directory"),
+        )
+
+    def test_main_checks_warm_images_with_manifest_digest_intact(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-warm-images",
+            image_fault=("kit-2", "scroll/frame-3.png", "missing"),
+        )
+
+    def test_main_does_not_archive_manifest_after_cold_image_failure(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-images",
+            image_fault=("kit-1", "scroll/frame-3.png", "missing"),
+            expect_no_cold_manifest=True,
         )

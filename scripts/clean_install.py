@@ -186,6 +186,14 @@ def doctor_plug_findings(output, root, pins, windows):
 def required_image_findings(kit, artifacts):
     required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
     failures = []
+    try:
+        if not stat.S_ISDIR(kit.lstat().st_mode):
+            return list(required)
+        scroll = kit / "scroll"
+        if not stat.S_ISDIR(scroll.lstat().st_mode):
+            return list(required)
+    except OSError:
+        return list(required)
     if not isinstance(artifacts, dict):
         return list(required)
     for name in required:
@@ -195,11 +203,16 @@ def required_image_findings(kit, artifacts):
             continue
         descriptor = None
         try:
+            path = kit / name
+            if stat.S_ISLNK(path.lstat().st_mode):
+                failures.append(name)
+                continue
             descriptor = os.open(
-                kit / name,
+                path,
                 os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
             )
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 failures.append(name)
                 continue
             digest = hashlib.sha256()
@@ -657,6 +670,7 @@ def _main():
                 manifest_snapshot
                 if manifest_snapshot is not None
                 and f"kit-{label}" not in failures
+                and "kit-cold-images" not in failures
                 and stages_passed
                 else None
             )
