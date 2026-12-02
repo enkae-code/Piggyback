@@ -866,7 +866,7 @@ class KitCheckTests(unittest.TestCase):
         return kit.compare(ref, current, set(first["open"]), history)
 
     def test_cut_anchor_path_is_uncomparable_with_prior_digest(self):
-        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        path = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
         result = self._deep_anchor_attempt(path)
         self.assertNotIn("heading_type", result["fixed"])
         self.assertIn("heading_type", result["uncomparable"])
@@ -877,7 +877,7 @@ class KitCheckTests(unittest.TestCase):
         )
 
     def test_cut_anchor_path_is_uncomparable_without_prior_digest(self):
-        path = ">".join(["div:1"] * 31 + ["h1:1"])
+        path = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
         result = self._deep_anchor_attempt(path, prior=False)
         self.assertNotIn("heading_type", result["fixed"])
         self.assertIn("heading_type", result["uncomparable"])
@@ -891,6 +891,17 @@ class KitCheckTests(unittest.TestCase):
             with self.subTest(path=path):
                 result = self._deep_anchor_attempt(path)
                 self.assertIn("heading_type", result["fixed"])
+
+    def test_cut_marker_path_is_uncomparable_even_when_it_starts_at_html(self):
+        path = "#cut>html:1>" + ">".join(["div:1"] * 29) + ">h1:1"
+        result = self._deep_anchor_attempt(path)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn("more than 32 levels deep", result["diffs"])
+
+    def test_32_step_rooted_path_without_marker_stays_comparable(self):
+        path = "html:1>" + ">".join(["div:1"] * 30) + ">h1:1"
+        self.assertIn("heading_type", self._deep_anchor_attempt(path)["fixed"])
 
     def test_pathless_anchor_remains_comparable(self):
         result = self._deep_anchor_attempt(None)

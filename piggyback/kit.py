@@ -955,9 +955,8 @@ def _cut_anchor_concepts(build):
         concept
         for name, (_, concept) in gap_mod.ANCHORS.items()
         if (anchor := fingerprints.anchor(build, name)) is not None
-        and anchor.get("path") is not None
-        and anchor["path"] != "html:1"
-        and not anchor["path"].startswith("html:1>")
+        and (path := anchor.get("path")) is not None
+        and path.startswith("#cut>")
     }
 
 
@@ -967,6 +966,7 @@ def _unnamed_anchor_concepts(build):
         for name, (_, concept) in gap_mod.ANCHORS.items()
         if (anchor := fingerprints.anchor(build, name)) is not None
         and (path := anchor.get("path")) is not None
+        and not path.startswith("#cut>")
         and path.startswith("html:1>")
         and any(step.startswith("*:") for step in path.split(">"))
     }

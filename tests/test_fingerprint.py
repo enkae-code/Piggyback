@@ -211,6 +211,13 @@ class AnchorPathTests(unittest.TestCase):
         path = ">".join(["div:1"] * 33)
         self.assertIsNone(fp.page_fields(self.anchor(path), fp.ANCHOR_FIELDS)["path"])
 
+    def test_cut_marker_is_valid_only_first(self):
+        valid = "#cut>" + ">".join(["div:1"] * 31)
+        self.assertEqual(fp.page_fields(self.anchor(valid), fp.ANCHOR_FIELDS)["path"], valid)
+        for path in ("div:1>#cut>h1:1", "#cut>" + ">".join(["div:1"] * 32)):
+            with self.subTest(path=path):
+                self.assertIsNone(fp.page_fields(self.anchor(path), fp.ANCHOR_FIELDS)["path"])
+
 
 if __name__ == "__main__":
     unittest.main()

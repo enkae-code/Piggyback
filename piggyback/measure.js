@@ -287,7 +287,7 @@
       else if (parent instanceof ShadowRoot) { steps.unshift("#shadow"); node = parent.host; }
       else node = null;
     }
-    return steps.slice(-32).join(">");
+    return steps.length > 32 ? `#cut>${steps.slice(-31).join(">")}` : steps.join(">");
   };
   const describe = (b, ink = false) =>
     b && {
