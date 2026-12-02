@@ -579,9 +579,10 @@ class _Scan:
     def motion_override(self, items):
         return any(
             key == "default"
+            or self.object(a, b)
             or key not in _MOTION_TRANSITION_OPTIONS
             and not (key.startswith("on") and len(key) > 2 and key[2].isupper())
-            for key, _, _ in items
+            for key, a, b in items
         )
 
     def withhold_motion_overrides(self, items):

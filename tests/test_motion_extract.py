@@ -27,6 +27,18 @@ class MotionExtractTests(unittest.TestCase):
         self.assertTrue(any(row[1] == "start" for row in rows))
         self.assertEqual(unread, 3)
 
+    def test_object_valued_motion_override_withholds_outer_options(self):
+        source = (
+            "const subject={repeat:0};"
+            "animate(subject,{repeat:1},{duration:1.5,repeat:{duration:.2}})"
+        )
+        self.assertEqual(motion.extract(source), ([], 1))
+
+    def test_motion_override_control_publishes_outer_duration(self):
+        rows, unread = motion.extract("animate('.box',{x:100},{duration:1.5,repeat:2})")
+        self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
+        self.assertEqual(unread, 0)
+
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
             (
