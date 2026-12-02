@@ -2,8 +2,11 @@ import hashlib
 import importlib.util
 import os
 import re
+import stat
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from piggyback import __version__
 
@@ -1715,3 +1718,97 @@ class CleanInstallParsingTests(unittest.TestCase):
             image_fault=("kit-1", "scroll/frame-3.png", "missing"),
             expect_no_cold_manifest=True,
         )
+
+    def test_required_images_reject_reparse_scroll_folder(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp) / "kit"
+            kit.mkdir()
+            artifacts = _kit_images(kit)
+            original_lstat = Path.lstat
+
+            def reparse_scroll(path):
+                info = original_lstat(path)
+                if path == kit / "scroll":
+                    return SimpleNamespace(st_mode=info.st_mode, st_reparse_tag=0xA0000003)
+                return info
+
+            with patch.object(Path, "lstat", reparse_scroll):
+                self.assertEqual(
+                    clean_install.required_image_findings(kit, artifacts),
+                    list(artifacts),
+                )
+
+    def test_required_images_reject_reparse_kit_folder(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp) / "kit"
+            kit.mkdir()
+            artifacts = _kit_images(kit)
+            original_lstat = Path.lstat
+
+            def reparse_kit(path):
+                info = original_lstat(path)
+                if path == kit:
+                    return SimpleNamespace(st_mode=info.st_mode, st_reparse_tag=0xA0000003)
+                return info
+
+            with patch.object(Path, "lstat", reparse_kit):
+                self.assertEqual(
+                    clean_install.required_image_findings(kit, artifacts),
+                    list(artifacts),
+                )
+            self.assertEqual(clean_install.required_image_findings(kit, artifacts), [])
+
+    def test_required_images_close_non_regular_descriptor_without_reading(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp) / "kit"
+            kit.mkdir()
+            artifacts = _kit_images(kit)
+            real_fstat = os.fstat
+            real_close = os.close
+            real_fdopen = os.fdopen
+            closed = []
+            fdopened = []
+
+            def track_fdopen(descriptor, *args, **kwargs):
+                fdopened.append(descriptor)
+                return real_fdopen(descriptor, *args, **kwargs)
+
+            fstat_calls = 0
+
+            def non_regular(descriptor):
+                nonlocal fstat_calls
+                info = real_fstat(descriptor)
+                fstat_calls += 1
+                if fstat_calls == 1:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR, st_nlink=info.st_nlink)
+                return info
+
+            def track_close(descriptor):
+                closed.append(descriptor)
+                return real_close(descriptor)
+
+            opened = []
+            real_open = os.open
+
+            def track_open(*args, **kwargs):
+                descriptor = real_open(*args, **kwargs)
+                opened.append(descriptor)
+                return descriptor
+
+            with (
+                patch.object(os, "open", side_effect=track_open),
+                patch.object(os, "fstat", side_effect=non_regular),
+                patch.object(os, "close", side_effect=track_close),
+                patch.object(os, "fdopen", side_effect=track_fdopen),
+            ):
+                findings = clean_install.required_image_findings(kit, artifacts)
+
+            self.assertEqual(findings, ["screenshot.png"])
+            self.assertEqual(closed, opened[:1])
+            self.assertEqual(len(fdopened), len(opened) - 1)
