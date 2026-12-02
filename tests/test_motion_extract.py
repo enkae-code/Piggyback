@@ -208,6 +208,10 @@ class MotionExtractTests(unittest.TestCase):
     def test_lenis_literal_zero_turns_its_mode_off(self):
         cases = {
             "new Lenis({lerp:.12,duration:0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:0x0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:0b0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:-(0)})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:- 0})": ([("lerp", 0.12, "number")], 1),
             "new Lenis({lerp:0})": ([], 1),
             "new Lenis({duration:0})": ([], 1),
             "new Lenis({lerp:.12})": ([("lerp", 0.12, "number")], 0),

@@ -616,3 +616,24 @@ raise SystemExit(main())
 
                 memory = list(resource.getrlimit(resource.RLIMIT_AS))  # macOS keeps its own
             self.assertEqual(limits, [[1, 1], memory, [0, 0], [0, 0]])
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_lenis_hex_zero_keeps_following_gsap_receipt(self):
+        for duration in ("0x0", "0"):
+            with self.subTest(duration=duration):
+                result = recon.recover(
+                    [
+                        f"new Lenis({{lerp:.12,duration:{duration}}});"
+                        "gsap.to('.box',{duration:.8})"
+                    ],
+                    CAPTURE,
+                )
+                self.assertIn(
+                    ("duration", 0.8, "s"),
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                )
+                self.assertEqual(result["unmeasured_scripts"], 0)
