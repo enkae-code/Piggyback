@@ -579,9 +579,10 @@ class _Scan:
     def motion_override(self, items):
         return any(
             key == "default"
+            or self.object(a, b)
             or key not in _MOTION_TRANSITION_OPTIONS
             and not (key.startswith("on") and len(key) > 2 and key[2].isupper())
-            for key, _, _ in items
+            for key, a, b in items
         )
 
     def withhold_motion_overrides(self, items):
@@ -653,12 +654,21 @@ class _Scan:
         if not self.numeric_argument(arg):
             return None
         a, b = arg
-        while a < b and self.w[a] == "(":
+        sign = 1
+        while a < b and self.w[a] in {"(", "+", "-"}:
+            if self.w[a] == "-":
+                sign = -sign
             a += 1
         while a < b and self.w[b - 1] == ")":
             b -= 1
         start, end = self.at[a], self.at[b - 1] + len(self.w[b - 1])
-        return float(self.text[start:end])
+        literal = self.text[start:end].replace("_", "")
+        try:
+            if literal.lower().startswith(("0x", "0o", "0b")):
+                return sign * int(literal, 0)
+            return sign * float(literal)
+        except (ValueError, OverflowError):
+            return None
 
     def numeric_argument(self, arg):
         # Signs and parentheses around a literal still give a number, and GSAP picks its

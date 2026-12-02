@@ -29,17 +29,31 @@ class ReconTests(unittest.TestCase):
         source = (
             "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
             "defaults:{duration:.25}}).to('.a',{x:1});"
-            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
             "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
         )
         result = recon.recover([source], CAPTURE)
-        values = [(row["property"], row["value"], row["unit"]) for row in result["values"]]
-        self.assertIn(("delay", 0.5, "s"), values)
-        self.assertIn(("duration", 0.25, "s"), values)
-        self.assertIn(("duration", 2.0, "s"), values)
-        self.assertIn(("ease", "linear", "name"), values)
-        self.assertTrue(any(row["property"] == "start" for row in result["values"]))
+        values = [
+            (row["target"], row["property"], row["value"], row["unit"], row["span"])
+            for row in result["values"]
+        ]
+        self.assertEqual(
+            values,
+            [
+                ("unknown", "delay", 0.5, "s", [32, 34]),
+                ("unknown", "duration", 0.25, "s", [81, 84]),
+                (".a", "start", "top top", "position", [152, 161]),
+            ],
+        )
         self.assertEqual(result["unvalidated"], 3)
+        tween = recon.recover(["gsap.to('.a',{x:1,duration:2,ease:'linear'});"], CAPTURE)
+        self.assertEqual(
+            [
+                (row["target"], row["property"], row["value"], row["unit"])
+                for row in tween["values"]
+            ],
+            [(".a", "duration", 2.0, "s"), (".a", "ease", "linear", "name")],
+        )
+        self.assertEqual(tween["unvalidated"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -473,6 +487,19 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_object_valued_motion_override(self):
+        source = (
+            "const subject={repeat:0};"
+            "animate(subject,{repeat:1},{duration:1.5,repeat:{duration:.2}})"
+        )
+        result = recon.recover([source], CAPTURE)
+        self.assertFalse(any(row["property"] == "duration" for row in result["values"]))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
@@ -616,3 +643,24 @@ raise SystemExit(main())
 
                 memory = list(resource.getrlimit(resource.RLIMIT_AS))  # macOS keeps its own
             self.assertEqual(limits, [[1, 1], memory, [0, 0], [0, 0]])
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_lenis_hex_zero_keeps_following_gsap_receipt(self):
+        for duration in ("0x0", "0"):
+            with self.subTest(duration=duration):
+                result = recon.recover(
+                    [
+                        f"new Lenis({{lerp:.12,duration:{duration}}});"
+                        "gsap.to('.box',{duration:.8})"
+                    ],
+                    CAPTURE,
+                )
+                self.assertIn(
+                    ("duration", 0.8, "s"),
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                )
+                self.assertEqual(result["unmeasured_scripts"], 0)

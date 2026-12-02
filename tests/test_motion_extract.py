@@ -15,17 +15,36 @@ class MotionExtractTests(unittest.TestCase):
         source = (
             "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
             "defaults:{duration:.25}}).to('.a',{x:1});"
-            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
             "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
         )
         rows, unread = motion.extract(source)
-        values = [(row[1], row[2], row[3]) for row in rows]
-        self.assertIn(("delay", 0.5, "s"), values)
-        self.assertIn(("duration", 0.25, "s"), values)
-        self.assertIn(("duration", 2.0, "s"), values)
-        self.assertIn(("ease", "linear", "name"), values)
-        self.assertTrue(any(row[1] == "start" for row in rows))
+        self.assertEqual(
+            rows,
+            [
+                ["unknown", "delay", 0.5, "s", 32, 34],
+                ["unknown", "duration", 0.25, "s", 81, 84],
+                [".a", "start", "top top", "position", 152, 161],
+            ],
+        )
         self.assertEqual(unread, 3)
+        tween_rows, tween_unread = motion.extract("gsap.to('.a',{x:1,duration:2,ease:'linear'});")
+        self.assertEqual(
+            [(row[0], row[1], row[2], row[3]) for row in tween_rows],
+            [(".a", "duration", 2.0, "s"), (".a", "ease", "linear", "name")],
+        )
+        self.assertEqual(tween_unread, 0)
+
+    def test_object_valued_motion_override_withholds_outer_options(self):
+        source = (
+            "const subject={repeat:0};"
+            "animate(subject,{repeat:1},{duration:1.5,repeat:{duration:.2}})"
+        )
+        self.assertEqual(motion.extract(source), ([], 1))
+
+    def test_motion_override_control_publishes_outer_duration(self):
+        rows, unread = motion.extract("animate('.box',{x:100},{duration:1.5,repeat:2})")
+        self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
+        self.assertEqual(unread, 0)
 
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
@@ -208,6 +227,10 @@ class MotionExtractTests(unittest.TestCase):
     def test_lenis_literal_zero_turns_its_mode_off(self):
         cases = {
             "new Lenis({lerp:.12,duration:0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:0x0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:0b0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:-(0)})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:.12,duration:- 0})": ([("lerp", 0.12, "number")], 1),
             "new Lenis({lerp:0})": ([], 1),
             "new Lenis({duration:0})": ([], 1),
             "new Lenis({lerp:.12})": ([("lerp", 0.12, "number")], 0),
