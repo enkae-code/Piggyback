@@ -1487,5 +1487,23 @@ class ScrollElementCleanTests(unittest.TestCase):
             self.cleaned([scroll_element(0, "sticky", box=[0.0, 0.0, 10.0])])
 
 
+class OutputLookupPermissionTests(unittest.TestCase):
+    def test_mode_lookup_maps_permission_error_but_keeps_missing_default(self):
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=PermissionError):
+            with self.assertRaises(MeasureError) as raised:
+                measure_mod._mode_of("/unreadable/output")
+        self.assertEqual(str(raised.exception), measure_mod.OUTPUT_UNWRITABLE)
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=FileNotFoundError):
+            self.assertEqual(measure_mod._mode_of("/missing/output"), 0o666)
+
+    def test_link_lookup_maps_permission_error_but_keeps_missing_behavior(self):
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=PermissionError):
+            with self.assertRaises(MeasureError) as raised:
+                measure_mod.refuse_links("/unreadable/output")
+        self.assertEqual(str(raised.exception), measure_mod.OUTPUT_UNWRITABLE)
+        with mock.patch.object(measure_mod.os, "lstat", side_effect=FileNotFoundError):
+            measure_mod.refuse_links("/missing/output")
+
+
 if __name__ == "__main__":
     unittest.main()

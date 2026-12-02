@@ -198,7 +198,13 @@ def _refuse_if_moved(status, req, page, tmp=None):
 def refuse_links(*paths):
     """MeasureError if a path is a symbolic link: output never follows a link out of its folder."""
     for path in paths:
-        if os.path.islink(path):
+        try:
+            found = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise MeasureError(OUTPUT_UNWRITABLE) from None
+        if stat.S_ISLNK(found.st_mode):
             raise MeasureError(
                 f"{Path(path).name} is a symbolic link; refusing to write through it"
             )
@@ -222,6 +228,8 @@ def _mode_of(path):
         found = os.lstat(path)
     except FileNotFoundError:
         return 0o666
+    except OSError:
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
     return found.st_mode & 0o777 if stat.S_ISREG(found.st_mode) else 0o666
 
 

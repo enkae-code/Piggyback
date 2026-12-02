@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -27,6 +28,26 @@ class StderrErrorTests(unittest.TestCase):
             with patch("piggyback.measure.measure"):
                 with contextlib.redirect_stderr(stderr):
                     code = run_measure("https://example.com", str(out), (1440, 900), False)
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.getvalue(), f"measure failed: {OUTPUT_UNWRITABLE}\n")
+        self.assertNotIn("Traceback", stderr.getvalue())
+
+    @unittest.skipIf(
+        os.name == "nt" or os.geteuid() == 0, "requires unprivileged POSIX permissions"
+    )
+    def test_measure_unsearchable_output_is_plain_and_does_not_launch_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            out.mkdir()
+            out.chmod(0o600)
+            stderr = io.StringIO()
+            try:
+                with patch("piggyback.measure.measure", return_value={}) as browser_measure:
+                    with contextlib.redirect_stderr(stderr):
+                        code = run_measure("https://example.com", str(out), (1440, 900), False)
+                    browser_measure.assert_not_called()
+            finally:
+                out.chmod(0o700)
         self.assertEqual(code, 1)
         self.assertEqual(stderr.getvalue(), f"measure failed: {OUTPUT_UNWRITABLE}\n")
         self.assertNotIn("Traceback", stderr.getvalue())
