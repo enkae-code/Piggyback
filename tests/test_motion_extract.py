@@ -1216,6 +1216,11 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual(missed, 0)
         self.assertEqual(motion.extract("ScrollTrigger.create('.pin',animation)"), ([], 0))
 
+    def test_qualified_scrolltrigger_create_counts_unread_first_argument(self):
+        # 480fe30 counted it; the two-argument rule must not drop it. A qualified two-argument
+        # call stays GSAP's own bundled code (round 8's Mt.ScrollTrigger.create(t,e) case).
+        self.assertEqual(motion.extract("window.ScrollTrigger.create(opts)"), ([], 1))
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",

@@ -813,8 +813,8 @@ class _Scan:
     def unread_scroll_options(self, i, args):
         if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
             return None
-        if i >= 3 and self.w[i - 3] == "." or len(args) not in (1, 2):
-            return None
+        if len(args) not in (1, 2) or len(args) == 2 and i >= 3 and self.w[i - 3] == ".":
+            return None  # a qualified two-argument call is GSAP's own bundled code (round 8)
         if self.object(*args[0]):
             return False
         if self.string_literal(args[0]):
