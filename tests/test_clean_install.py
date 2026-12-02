@@ -148,8 +148,6 @@ class CleanInstallParsingTests(unittest.TestCase):
             clean_install.cold_browser_findings("browser: starts with sandbox (chrome)", True),
             [],
         )
-        self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", True))
-        self.assertFalse(clean_install.browser_cold("browser: starts with sandbox (chrome)", False))
         # What doctor printed on GitHub's Ubuntu runner with no browser (run 46363469833).
         missing = (
             "playwright: installed\n"
@@ -161,8 +159,44 @@ class CleanInstallParsingTests(unittest.TestCase):
             "playwright install chromium\n"
         )
         self.assertEqual(clean_install.cold_browser_findings(missing, False), [])
-        self.assertTrue(clean_install.browser_cold(missing, True))
-        self.assertFalse(clean_install.browser_cold(missing, False))
+
+    def test_browser_outcome_distinguishes_install_states(self):
+        start = "browser: starts with sandbox (chromium)"
+        self.assertEqual(
+            clean_install.browser_outcome(start, {"argv": None}, ""),
+            ("preinstalled (chromium), not a cold install", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing\nInstall the browser with: uvx",
+                {"argv": None},
+                "",
+            ),
+            ("missing; browser install not run", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: No usable sandbox", {"argv": None}, ""
+            ),
+            ("present but did not start; browser install not run", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", {"argv": ["uvx"], "exit_code": 1}, ""
+            ),
+            ("missing, and the browser install failed", False),
+        )
+        record = {"argv": ["uvx"], "exit_code": 0}
+        self.assertEqual(
+            clean_install.browser_outcome("browser: FAILED chrome: missing", record, start),
+            ("installed cold", True),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", record, "browser: FAILED chrome: no sandbox"
+            ),
+            ("installed, but the browser did not start after install", False),
+        )
 
     def test_ci_clean_install_never_allows_preinstalled_browser(self):
         workflow = (SCRIPT.parents[1] / ".github/workflows/ci.yml").read_text()
@@ -262,16 +296,114 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertIn("browser: FAILED chrome: missing", doctor["output"])
             self.assertEqual(list(tmp.glob("pb-clean-*")), [])
 
+    def test_main_keeps_summary_when_scratch_allocation_fails(self):
+        import json
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "clean_install.py",
+                        "--repo",
+                        str(repo),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+                patch.object(
+                    clean_install.tempfile, "mkdtemp", side_effect=PermissionError("refused")
+                ),
+            ):
+                self.assertEqual(clean_install.main(), 1)
+
+            summary_path = out / "clean-install.json"
+            self.assertTrue(summary_path.is_file(), "harness error summary was not written")
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(summary["failures"]), 1)
+            self.assertTrue(summary["failures"][0].startswith("harness-error: PermissionError"))
+
+    def test_main_prints_error_when_no_summary_can_be_written(self):
+        import contextlib
+        import io
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            original_mkdir = Path.mkdir
+
+            def refuse_output(path, *args, **kwargs):
+                if path == out:
+                    raise PermissionError("refused")
+                return original_mkdir(path, *args, **kwargs)
+
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "clean_install.py",
+                        "--repo",
+                        str(repo),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+                patch.object(
+                    clean_install.tempfile, "mkdtemp", side_effect=PermissionError("refused")
+                ),
+                patch.object(Path, "mkdir", refuse_output),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(clean_install.main(), 1)
+
+            self.assertIn("harness error: PermissionError: refused", stderr.getvalue())
+
     def test_browser_report_distinguishes_failed_install_from_preinstalled(self):
         self.assertEqual(
-            clean_install.browser_report(False, False, "missing"),
-            "missing, and the browser install failed",
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing", {"argv": ["uvx"], "exit_code": 1}, ""
+            ),
+            ("missing, and the browser install failed", False),
         )
         self.assertEqual(
-            clean_install.browser_report(False, True, "chrome"),
-            "preinstalled (chrome), not a cold install",
+            clean_install.browser_outcome(
+                "browser: starts with sandbox (chrome)", {"argv": None}, ""
+            ),
+            ("preinstalled (chrome), not a cold install", False),
         )
-        self.assertEqual(clean_install.browser_report(True, False, "missing"), "installed cold")
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing",
+                {"argv": ["uvx"], "exit_code": 0},
+                "browser: starts with sandbox (chromium)",
+            ),
+            ("installed cold", True),
+        )
 
     def test_doctor_plugs_require_platform_specific_identity(self):
         root = Path("/clean")

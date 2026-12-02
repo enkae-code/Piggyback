@@ -117,17 +117,24 @@ def cold_browser_findings(output, allow_preinstalled=False):
     )
 
 
-def browser_cold(output, install_succeeded):
-    # Doctor reports a missing browser as "browser: FAILED ..." plus this install line.
-    return "Install the browser with: " in output and install_succeeded
-
-
-def browser_report(browser_is_cold, browser_present, browser_label):
-    if browser_is_cold:
-        return "installed cold"
-    if browser_present:
-        return f"preinstalled ({browser_label}), not a cold install"
-    return "missing, and the browser install failed"
+def browser_outcome(cold, install_record, after):
+    present = "browser: starts with sandbox" in cold
+    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
+    browser_label = label.group(1) if label else "missing"
+    if present:
+        return f"preinstalled ({browser_label}), not a cold install", False
+    if install_record["argv"] is None:
+        report = (
+            "missing; browser install not run"
+            if "Install the browser with: " in cold
+            else "present but did not start; browser install not run"
+        )
+        return report, False
+    if install_record["exit_code"] != 0:
+        return "missing, and the browser install failed", False
+    if "browser: starts with sandbox" in after:
+        return "installed cold", True
+    return "installed, but the browser did not start after install", False
 
 
 def doctor_plug_findings(output, root, pins, windows):
@@ -212,7 +219,9 @@ def main():
         return _main()
     except Exception as exc:
         out = _run_state.get("out")
-        if out is not None:
+        if out is None:
+            print(f"harness error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        else:
             records = _run_state.get("records", [])
             failures = sorted(
                 set(
@@ -221,9 +230,12 @@ def main():
             )
             summary = _run_state.get("summary", {})
             summary.update(steps=records, failures=failures)
-            (out / "clean-install.json").write_text(
-                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-            )
+            try:
+                (out / "clean-install.json").write_text(
+                    json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+                )
+            except OSError:
+                print(f"harness error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     finally:
         root = _run_state.get("root")
@@ -250,8 +262,9 @@ def _main():
         parser.error("invalid wheel filename")
     version = match.group(1)
     out.mkdir(parents=True)
+    _run_state["out"] = out
     root = Path(tempfile.mkdtemp(prefix="pb-clean-"))
-    _run_state.update(root=root, out=out)
+    _run_state["root"] = root
     for name in ("home", "tmp", "project", "site"):
         (root / name).mkdir()
     home = root / "home"
@@ -620,19 +633,8 @@ def _main():
     server.shutdown()
     server.server_close()
 
-    browser_is_cold = browser_cold(
-        cold,
-        bool(
-            next(
-                (
-                    record["exit_code"] == 0
-                    for record in records
-                    if record["name"] == "browser-install"
-                ),
-                False,
-            )
-        ),
-    )
+    browser_install = next(record for record in records if record["name"] == "browser-install")
+    browser_report_text, browser_is_cold = browser_outcome(cold, browser_install, after)
     summary = {
         "version": version,
         "environment_keys": sorted(env),
@@ -680,7 +682,7 @@ def _main():
     ]
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
-        + browser_report(browser_is_cold, browser_present, browser_label)
+        + browser_report_text
         + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
         "the cold pass, not network bytes. HOME total: "
         + str(summary["home_sizes_bytes"]["total"])
