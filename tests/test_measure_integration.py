@@ -297,6 +297,18 @@ class MeasureIntegration(unittest.TestCase):
         self.assertIs(repeated.get("repeated"), True)
         self.assertFalse(single.get("repeated"))
 
+    def test_colon_tag_names_measure(self):
+        # Round 13: a tag name that is no CSS selector measures (Opus S1-R13-01, Sol S1-R13-03).
+        colon = measure(f"{self.base}/anchor-colon-tag.html", allow_loopback=True)["anchors"]
+        self.assertEqual(colon["heading"]["text"], "Colon tags")
+
+    def test_labels_differing_by_hidden_characters_are_repeated(self):
+        # Round 13: the repeat check compares the text the digest hashes (Sol S2-R13-01).
+        hidden = measure(f"{self.base}/anchor-repeated-hidden.html", allow_loopback=True)["anchors"]
+        self.assertEqual(hidden["cta"]["text"], "Buy now")
+        self.assertIs(hidden["cta"].get("repeated"), True)
+        self.assertIs(hidden["heading"].get("repeated"), True)
+
     def test_index_fingerprint_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
