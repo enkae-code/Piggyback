@@ -59,7 +59,7 @@ def page_text(value, limit=MAX_TEXT):
 _CSS_NUMBER = r"-?[0-9]{1,8}(?:\.[0-9]{1,8})?"
 _LENGTH = rf"{_CSS_NUMBER}px"
 _ANCHOR_PATH = re.compile(
-    r"(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,31}"
+    r"#cut>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,30}|(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,31}"
 )
 _BYTE = r"(?:[0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
 _CHANNELS = rf"{_BYTE}, {_BYTE}, {_BYTE}"
@@ -98,6 +98,7 @@ ANCHOR_FIELDS = {
     **_TYPE,
     "tag": "tag",
     "path": "path",
+    "repeated": "repeated",
     "text": 80,
     "font_family": "families",
     "color": "color",
@@ -154,7 +155,14 @@ CAPTURE_FIELDS = {
 
 
 def _page_scalar(value, spec):
-    if spec in {"iterations", "motion_duration", "motion_name", "motion_kind", "motion_time"}:
+    if spec in {
+        "iterations",
+        "motion_duration",
+        "motion_name",
+        "motion_kind",
+        "motion_time",
+        "repeated",
+    }:
         return _motion_scalar(value, spec)
     if spec == 0:
         if number(value) is None:
@@ -174,6 +182,8 @@ def _valid_css(value, spec):
 
 
 def _motion_scalar(value, spec):
+    if spec == "repeated":
+        return True if value is True else None
     if spec == "motion_time":
         return number(value)
     if spec in {"iterations", "motion_duration"}:

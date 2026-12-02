@@ -943,6 +943,7 @@ def _anchor_digests(build):
             (
                 f"{anchor.get('tag', '')}\0{anchor.get('text', '')}"
                 + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
+                + ("\0repeated" if anchor.get("repeated") is True else "")
             ).encode("utf-8")
         ).hexdigest()[:16]
         for name, (_, concept) in gap_mod.ANCHORS.items()
@@ -955,9 +956,8 @@ def _cut_anchor_concepts(build):
         concept
         for name, (_, concept) in gap_mod.ANCHORS.items()
         if (anchor := fingerprints.anchor(build, name)) is not None
-        and anchor.get("path") is not None
-        and anchor["path"] != "html:1"
-        and not anchor["path"].startswith("html:1>")
+        and (path := anchor.get("path")) is not None
+        and path.startswith("#cut>")
     }
 
 
@@ -967,8 +967,18 @@ def _unnamed_anchor_concepts(build):
         for name, (_, concept) in gap_mod.ANCHORS.items()
         if (anchor := fingerprints.anchor(build, name)) is not None
         and (path := anchor.get("path")) is not None
+        and not path.startswith("#cut>")
         and path.startswith("html:1>")
         and any(step.startswith("*:") for step in path.split(">"))
+    }
+
+
+def _repeated_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in gap_mod.ANCHORS.items()
+        if (anchor := fingerprints.anchor(build, name)) is not None
+        and anchor.get("repeated") is True
     }
 
 
@@ -983,24 +993,37 @@ def _anchor_notes(build, fixed, prior_anchors, digests):
     }
     cut = _cut_anchor_concepts(build) & fixed
     unnamed = _unnamed_anchor_concepts(build) & fixed
+    repeated = _repeated_anchor_concepts(build) & fixed
     labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
-    notes = "".join(
-        f"- {labels[concept]}: can't compare this round. "
-        "The check matched a different build element than last time; "
-        "the next check compares again.\n"
-        for concept in sorted(moved)
+    notes = _anchor_note_lines(
+        labels,
+        moved,
+        "can't compare this round. The check matched a different build element than last time; "
+        "the next check compares again.",
     )
-    notes += "".join(
-        f"- {labels[concept]}: can't compare. The matched build element sits more than "
-        "32 levels deep, so the check can't tell it is the same element.\n"
-        for concept in sorted(cut)
+    notes += _anchor_note_lines(
+        labels,
+        cut,
+        "can't compare. The matched build element sits more than 32 levels deep, "
+        "so the check can't tell it is the same element.",
     )
-    notes += "".join(
-        f"- {labels[concept]}: can't compare. A tag name on the matched build element's path was "
-        "too long or unusual to record, so the check can't tell it is the same element.\n"
-        for concept in sorted(unnamed)
+    notes += _anchor_note_lines(
+        labels,
+        unnamed,
+        "can't compare. A tag name on the matched build element's path was too long or unusual "
+        "to record, so the check can't tell it is the same element.",
     )
-    return moved, cut | unnamed, notes
+    notes += _anchor_note_lines(
+        labels,
+        repeated,
+        "can't compare. Another build element has the same tag and text, "
+        "so the check can't tell it is the same element.",
+    )
+    return moved, cut | unnamed | repeated, notes
+
+
+def _anchor_note_lines(labels, concepts, message):
+    return "".join(f"- {labels[concept]}: {message}{chr(10)}" for concept in sorted(concepts))
 
 
 def compare(ref, build, before, prior_anchors=None):

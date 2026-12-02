@@ -68,6 +68,7 @@
     }
     return out;
   };
+  const seenTextOf = (el) => seenText(el).replace(/\s+/g, " ").trim().slice(0, 80);
   const best = (list, score) =>
     list.reduce((top, b) => (top === null || score(b) > score(top) ? b : top), null);
   // Fully inside the first screen: the only place a pin shows on both sides.
@@ -287,13 +288,19 @@
       else if (parent instanceof ShadowRoot) { steps.unshift("#shadow"); node = parent.host; }
       else node = null;
     }
-    return steps.slice(-32).join(">");
+    return steps.length > 32 ? `#cut>${steps.slice(-31).join(">")}` : steps.join(">");
   };
   const describe = (b, ink = false) =>
     b && {
       tag: b.tag.toLowerCase(),
       path: pathOf(b.el),
-      text: seenText(b.el).replace(/\s+/g, " ").trim().slice(0, 80),
+      text: seenTextOf(b.el),
+      ...(document.querySelectorAll(b.tag.toLowerCase()).length > 1 &&
+      [...document.querySelectorAll(b.tag.toLowerCase())].some(
+        (el) => el !== b.el && seenTextOf(el) === seenTextOf(b.el),
+      )
+        ? { repeated: true }
+        : {}),
       font_size: b.cs.fontSize,
       line_height: b.cs.lineHeight,
       letter_spacing: b.cs.letterSpacing,
