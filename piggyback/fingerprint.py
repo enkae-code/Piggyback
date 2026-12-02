@@ -222,16 +222,13 @@ def _page_object(value, fields):
     projected = {k: page_fields(value[k], spec) for k, spec in fields.items() if k in value}
     if fields is CAPTURE_FIELDS["motion"][0] and _motion_projection_is_lossy(value, projected):
         projected["lossy"] = True
-    if fields is ANCHOR_FIELDS and _has_unassigned(value.get("text")):
-        # measure.js hides \p{C} by the browser's Unicode version, page_text by Python's: a
-        # character this Python reads as unassigned may be one the browser kept, so its check
-        # for a same-label element could have missed one whose stored label is this one.
-        projected["repeated"] = True
+    if fields is ANCHOR_FIELDS and isinstance(value.get("text"), str):
+        # measure.js hides \p{C} by the browser's Unicode version, page_text by Python's. A
+        # character this Python reads as unassigned may be one the browser kept, telling two
+        # labels apart in its repeat check: keep them apart here too, as U+FFFD.
+        marked = "".join("\ufffd" if unicodedata.category(c) == "Cn" else c for c in value["text"])
+        projected["text"] = page_fields(marked, fields["text"])
     return projected
-
-
-def _has_unassigned(text):
-    return isinstance(text, str) and any(unicodedata.category(char) == "Cn" for char in text)
 
 
 def _motion_projection_is_lossy(source, projected):

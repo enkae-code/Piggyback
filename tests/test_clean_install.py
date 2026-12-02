@@ -30,6 +30,8 @@ def _kit_images(kit, fault=None):
         artifacts[name] = hashlib.sha256(data).hexdigest()
         if fault == (kit.name, name, "digest"):
             artifacts[name] = "0" * 64
+        elif fault == (kit.name, name, "missing-listed"):
+            image.unlink()
         elif fault == (kit.name, name, "symlink"):
             target = kit / "target.png"
             target.write_bytes(data)
@@ -1294,6 +1296,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         expected_failure=None,
         image_fault=None,
         expect_no_cold_manifest=False,
+        absent_failure=None,
     ):
         import json
         import sys
@@ -1408,6 +1411,8 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertIn(f"Browser: {expected_report}", markdown)
             if expected_failure:
                 self.assertIn(expected_failure, summary["failures"])
+            if absent_failure:
+                self.assertNotIn(absent_failure, summary["failures"])
             if expect_no_cold_manifest:
                 self.assertFalse((out / "kit.json").exists())
 
@@ -1705,7 +1710,9 @@ class CleanInstallParsingTests(unittest.TestCase):
             "installed cold",
             expected_status=1,
             expected_failure="kit-warm-images",
-            image_fault=("kit-2", "scroll/frame-3.png", "missing"),
+            # The frame is listed with its digest and never written: only the file check fails.
+            image_fault=("kit-2", "scroll/frame-3.png", "missing-listed"),
+            absent_failure="kit-cold-images",
         )
 
     def test_main_does_not_archive_manifest_after_cold_image_failure(self):

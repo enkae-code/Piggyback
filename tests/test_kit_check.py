@@ -940,25 +940,34 @@ class KitCheckTests(unittest.TestCase):
         raw = dict(current["anchors"]["heading"], text=sent)
         current["anchors"]["heading"] = fp.page_fields(raw, fp.ANCHOR_FIELDS)
         self.assertNotEqual(sent, build["anchors"]["heading"]["text"])
-        self.assertEqual(current["anchors"]["heading"]["text"], build["anchors"]["heading"]["text"])
         return current["anchors"]["heading"], kit.compare(ref, current, set(first["open"]), prior)
 
-    def test_label_with_a_character_python_reads_as_unassigned_is_uncomparable(self):
+    def test_label_with_a_character_python_reads_as_unassigned_stays_a_different_label(self):
         # The browser's repeat check hides characters by its own Unicode version. One it kept and
-        # this Python hides (unassigned here) can make two elements' stored labels equal unseen.
-        # U+FDD0 is unassigned in every Unicode version, so it stands in for such a character.
+        # this Python reads as unassigned must keep the two labels apart here too, so it becomes
+        # U+FFFD, not a space. U+FDD0 is unassigned in every Unicode version: it stands in for one.
         anchor, result = self._projected_heading_attempt("\ufdd0")
 
-        self.assertIs(anchor.get("repeated"), True)
+        self.assertEqual(anchor["text"], "Build \ufffdfaster")
+        self.assertNotIn("repeated", anchor)
         self.assertNotIn("heading_type", result["fixed"])
         self.assertIn("heading_type", result["uncomparable"])
-        self.assertIn("same tag and text", result["diffs"])
+        self.assertNotIn("same tag and text", result["diffs"])
+
+    def test_unassigned_character_on_either_attempt_keeps_the_labels_apart(self):
+        # Sol S2-R15-01: each label selected in turn. A label carrying the character never
+        # matches the plain one, whichever attempt stored it.
+        plain = {"tag": "h1", "text": "Buy now", "path": "html:1>body:1>h1:1"}
+        marked = dict(plain, text="Buy now\ufdd0")
+        stored = [fp.page_fields(anchor, fp.ANCHOR_FIELDS)["text"] for anchor in (plain, marked)]
+        self.assertEqual(stored, ["Buy now", "Buy now\ufffd"])
 
     def test_label_with_a_format_character_keeps_its_comparison(self):
         # A zero-width space is a format character in every Unicode version: the browser hides
-        # it too, so its own repeat check stands and the projection adds no flag.
+        # it too, so its own repeat check stands and the label is the stored one.
         anchor, result = self._projected_heading_attempt("\u200b")
 
+        self.assertEqual(anchor["text"], "Build faster")
         self.assertNotIn("repeated", anchor)
         self.assertIn("heading_type", result["fixed"])
         self.assertNotIn("heading_type", result["uncomparable"])
