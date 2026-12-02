@@ -672,7 +672,45 @@ class ReconTests(unittest.TestCase):
             [(row["target"], row["property"], row["value"]) for row in result["values"]],
         )
         result = recon.recover(["ScrollTrigger.create('.pin',animation)"], CAPTURE)
-        self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 0, 0),
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_browser_global_scrolltrigger_create_options(self):
+        for receiver in ("window", "globalThis", "self"):
+            with self.subTest(receiver=receiver):
+                result = recon.recover(
+                    [f"{receiver}.ScrollTrigger.create(opts,animation)"], CAPTURE
+                )
+                self.assertEqual(
+                    (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+                    ([], 1, 0),
+                )
+        result = recon.recover(
+            ["window.ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)"], CAPTURE
+        )
+        self.assertIn(
+            (".pin", "scrub", 0.5),
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+        )
+        self.assertEqual(result["unvalidated"], 0)
+        for source in (
+            "window.ScrollTrigger.create('.pin',animation)",
+            "Mt.ScrollTrigger.create(t,e)",
+            "a.window.ScrollTrigger.create(opts,animation)",
+        ):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+                    ([], 0, 0),
+                )
 
     @unittest.skipIf(
         sys.platform == "win32",

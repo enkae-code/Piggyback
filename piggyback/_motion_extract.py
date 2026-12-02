@@ -826,11 +826,20 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def browser_global_scrolltrigger(self, i):
+        return (
+            i >= 4
+            and self.w[i - 4] in {"window", "globalThis", "self"}
+            and (i < 5 or self.w[i - 5] != ".")
+        )
+
     def unread_scroll_options(self, i, args):
         if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
             return None
-        if len(args) not in (1, 2) or len(args) == 2 and i >= 3 and self.w[i - 3] == ".":
-            return None  # a qualified two-argument call is GSAP's own bundled code (round 8)
+        if len(args) not in (1, 2):
+            return None
+        if len(args) == 2 and i >= 4 and not self.browser_global_scrolltrigger(i):
+            return None  # other qualified calls are GSAP's own bundled code (round 8)
         if self.object(*args[0]):
             return False
         if self.string_literal(args[0]):

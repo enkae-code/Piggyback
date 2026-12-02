@@ -1242,6 +1242,25 @@ class MotionExtractTests(unittest.TestCase):
         # call stays GSAP's own bundled code (round 8's Mt.ScrollTrigger.create(t,e) case).
         self.assertEqual(motion.extract("window.ScrollTrigger.create(opts)"), ([], 1))
 
+    def test_browser_global_scrolltrigger_create_reads_two_arguments(self):
+        for receiver in ("window", "globalThis", "self"):
+            with self.subTest(receiver=receiver):
+                self.assertEqual(
+                    motion.extract(f"{receiver}.ScrollTrigger.create(opts,animation)"), ([], 1)
+                )
+        rows, unread = motion.extract(
+            "window.ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)"
+        )
+        self.assertEqual([row[:4] for row in rows], [[".pin", "scrub", 0.5, "s"]])
+        self.assertEqual(unread, 0)
+        for source in (
+            "window.ScrollTrigger.create('.pin',animation)",
+            "Mt.ScrollTrigger.create(t,e)",
+            "a.window.ScrollTrigger.create(opts,animation)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], 0))
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",
