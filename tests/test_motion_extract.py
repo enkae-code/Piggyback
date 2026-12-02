@@ -46,6 +46,15 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
         self.assertEqual(unread, 0)
 
+    def test_animated_value_transition_key_withholds_outer_options(self):
+        for transition in ("tx", "(tx)"):
+            with self.subTest(transition=transition):
+                source = (
+                    "const tx={duration:.2};"
+                    f"animate(subject,{{repeat:1}},{{duration:1.5,repeat:{transition}}})"
+                )
+                self.assertEqual(motion.extract(source), ([], 1))
+
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
             (

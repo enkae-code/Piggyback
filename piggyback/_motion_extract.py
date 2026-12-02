@@ -576,24 +576,25 @@ class _Scan:
             return {"delay"}
         return {"duration", "delay", "ease"}
 
-    def motion_override(self, items):
+    def motion_override(self, items, animated_keys=()):
         return any(
             key == "default"
+            or key in animated_keys
             or self.object(a, b)
             or key not in _MOTION_TRANSITION_OPTIONS
             and not (key.startswith("on") and len(key) > 2 and key[2].isupper())
             for key, a, b in items
         )
 
-    def withhold_motion_overrides(self, items):
-        if not self.motion_override(items):
+    def withhold_motion_overrides(self, items, animated_keys=()):
+        if not self.motion_override(items, animated_keys):
             return False
         self.missed += sum(key in _MOTION for key, _, _ in items)
         return True
 
-    def motion_props(self, g, t):
+    def motion_props(self, g, t, animated_keys=()):
         items = list(self.items(g))
-        if self.withhold_motion_overrides(items):
+        if self.withhold_motion_overrides(items, animated_keys):
             return
         self.motion_values(items, t)
 
@@ -798,7 +799,10 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            self.motion_props(args[2][0], self.target(*args[0]))
+            animated_keys = (
+                {key for key, _, _ in self.items(args[1][0])} if self.object(*args[1]) else set()
+            )
+            self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
