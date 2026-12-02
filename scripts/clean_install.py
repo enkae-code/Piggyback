@@ -132,8 +132,11 @@ def browser_outcome(cold, install_record, after):
         return report, False
     if install_record["exit_code"] != 0:
         return "missing, and the browser install failed", False
-    if "browser: starts with sandbox" in after:
+    if "browser: starts with sandbox (bundled chromium" in after:
         return "installed cold", True
+    if "browser: starts with sandbox" in after:
+        label = re.search(r"browser: starts with sandbox \(([^)]+)\)", after)
+        return f"installed, but a different browser ({label.group(1)}) started after install", False
     return "installed, but the browser did not start after install", False
 
 
@@ -458,7 +461,9 @@ def _main():
                 npm = shutil.which("npm", path=env["PATH"]) or "npm"
                 step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
-    if "browser: starts with sandbox" not in after:
+    if "browser: starts with sandbox (bundled chromium" not in after and not (
+        args.allow_preinstalled_browser and "browser: starts with sandbox" in after
+    ):
         failures.append("doctor-after-browser")
     if args.plugs:
         plug_versions = {

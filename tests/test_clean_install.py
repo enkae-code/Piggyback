@@ -188,7 +188,11 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         record = {"argv": ["uvx"], "exit_code": 0}
         self.assertEqual(
-            clean_install.browser_outcome("browser: FAILED chrome: missing", record, start),
+            clean_install.browser_outcome(
+                "browser: FAILED chrome: missing",
+                record,
+                "browser: starts with sandbox (bundled chromium)",
+            ),
             ("installed cold", True),
         )
         self.assertEqual(
@@ -400,7 +404,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             clean_install.browser_outcome(
                 "browser: FAILED chrome: missing",
                 {"argv": ["uvx"], "exit_code": 0},
-                "browser: starts with sandbox (chromium)",
+                "browser: starts with sandbox (bundled chromium)",
             ),
             ("installed cold", True),
         )
@@ -710,7 +714,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         f'Install the browser with: uvx --from "piggyback-design[measure]=='
                         f'{__version__}" playwright install chromium'
                         if doctor_calls == 1
-                        else "browser: starts with sandbox (chromium)"
+                        else "browser: starts with sandbox (bundled chromium)"
                     )
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
@@ -824,7 +828,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         f'"piggyback-design[measure]=={__version__}" '
                         "playwright install chromium"
                         if doctor_calls == 1
-                        else "browser: starts with sandbox (chromium)"
+                        else "browser: starts with sandbox (bundled chromium)"
                     )
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
@@ -905,7 +909,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                             'Install the browser with: uvx --from "piggyback-design[measure]=='
                             f'{__version__}" playwright install chromium'
                             if doctor_calls == 1
-                            else "browser: starts with sandbox (chromium)"
+                            else "browser: starts with sandbox (bundled chromium)"
                         )
                     elif "kit" in argv and "check" in argv:
                         kit = Path(argv[argv.index("--kit") + 1])
@@ -1026,7 +1030,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         f'"piggyback-design[measure]=={__version__}" '
                         "playwright install chromium"
                         if doctor_calls == 1
-                        else "browser: starts with sandbox (chromium)"
+                        else "browser: starts with sandbox (bundled chromium)"
                     )
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
@@ -1107,7 +1111,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                             f'"piggyback-design[measure]=={__version__}" '
                             "playwright install chromium"
                             if doctor_calls == 1
-                            else "browser: starts with sandbox (chromium)"
+                            else "browser: starts with sandbox (bundled chromium)"
                         )
                     elif argv[0].endswith("uvx") and "--out" in argv:
                         kit = Path(argv[argv.index("--out") + 1])
@@ -1188,7 +1192,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         f'"piggyback-design[measure]=={__version__}" '
                         "playwright install chromium"
                         if doctor_calls == 1
-                        else "browser: starts with sandbox (chromium)"
+                        else "browser: starts with sandbox (bundled chromium)"
                     )
                 elif "kit" in argv and "check" in argv:
                     kit = Path(argv[argv.index("--kit") + 1])
@@ -1240,7 +1244,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
 
     def _main_runs_every_engine_call_from_candidate_wheel(
-        self, after_output, expected_cold, expected_report, expected_status=0
+        self, after_output, expected_cold, expected_report, expected_status=0, expected_failure=None
     ):
         import json
         import sys
@@ -1354,10 +1358,12 @@ class CleanInstallParsingTests(unittest.TestCase):
             markdown = (out / "clean-install.md").read_text()
             self.assertIs(summary["browser_cold"], expected_cold)
             self.assertIn(f"Browser: {expected_report}", markdown)
+            if expected_failure:
+                self.assertIn(expected_failure, summary["failures"])
 
     def test_main_reports_a_cold_browser_started_after_install(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
-            "browser: starts with sandbox (chromium)", True, "installed cold"
+            "browser: starts with sandbox (bundled chromium)", True, "installed cold"
         )
 
     def test_main_reports_an_install_whose_browser_still_fails(self):
@@ -1370,7 +1376,7 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_main_runs_every_engine_call_from_candidate_wheel(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
-            "browser: starts with sandbox (chromium)", True, "installed cold"
+            "browser: starts with sandbox (bundled chromium)", True, "installed cold"
         )
 
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
@@ -1423,7 +1429,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                             f'"piggyback-design[measure]=={__version__}" '
                             "playwright install chromium"
                             if doctor_calls == 1
-                            else "browser: starts with sandbox (chromium)"
+                            else "browser: starts with sandbox (bundled chromium)"
                         )
                     elif "kit" in argv and "check" in argv:
                         kit = Path(argv[argv.index("--kit") + 1])
@@ -1513,3 +1519,31 @@ class CleanInstallParsingTests(unittest.TestCase):
                 if record_kind == "valid":
                     self.assertEqual((out / "CHECK.md").read_bytes(), cold_snapshots["CHECK.md"])
                     self.assertEqual((out / "kit.json").read_bytes(), cold_snapshots["kit.json"])
+
+    def test_browser_outcome_is_cold_only_for_bundled_chromium(self):
+        install = {"argv": ["uvx"], "exit_code": 0}
+
+        report, cold = clean_install.browser_outcome(
+            "", install, "browser: starts with sandbox (chrome, chromium 158.0.8127.36)"
+        )
+        self.assertFalse(cold)
+        self.assertIn("different browser (chrome", report)
+
+        self.assertEqual(
+            clean_install.browser_outcome(
+                "",
+                install,
+                "browser: starts with sandbox (bundled chromium, chromium 159.0.8154.6)",
+            ),
+            ("installed cold", True),
+        )
+
+    def test_main_rejects_system_chrome_after_install(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (chrome, chromium 158.0.8127.36)",
+            False,
+            "installed, but a different browser (chrome, chromium 158.0.8127.36) "
+            "started after install",
+            expected_status=1,
+            expected_failure="doctor-after-browser",
+        )
