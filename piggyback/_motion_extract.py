@@ -790,22 +790,24 @@ class _Scan:
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.lenis_props(g)
 
-    def motion_keyframe_keys(self, arg):
-        a, b = arg
+    def unwrap_parens(self, a, b):
         while a < b and self.w[a] == "(" and self.ends.get(a) == b - 1:
-            a += 1
-            b -= 1
+            a, b = a + 1, b - 1
+        return a, b
+
+    def field_key(self, start, end):
+        """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
+        word = self.w[start]
+        if end == start + 1:
+            return word if word.isidentifier() else None
+        key = _string(word) or word
+        return key if self.w[start + 1] == ":" and key.isidentifier() else None
+
+    def motion_keyframe_keys(self, arg):
+        a, b = self.unwrap_parens(*arg)
         if not self.object(a, b):
             return set()
-        keys = set()
-        for start, end in self.fields(a):
-            word = self.w[start]
-            key = _string(word) if word.startswith(("'", '"')) else word
-            if start + 1 < end and self.w[start + 1] == ":" and key.isidentifier():
-                keys.add(key)
-            elif end == start + 1 and word.isidentifier():
-                keys.add(word)
-        return keys
+        return {self.field_key(start, end) for start, end in self.fields(a)} - {None}
 
     def motion_animate(self, args):
         animated_keys = self.motion_keyframe_keys(args[1])
