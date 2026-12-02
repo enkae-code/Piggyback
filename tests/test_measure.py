@@ -641,6 +641,34 @@ class ReaPassTests(unittest.TestCase):
                 self.run_pass([*patches], rea_context(rea_page()))
         published.assert_not_called()
 
+    def test_a_rea_publish_error_fails_the_stage_without_raising(self):
+        patches = rea_tools()
+        observation = {"marker": "observed by fake"}
+        patches.append(mock.patch.object(measure_mod, "_rea_observe", return_value=observation))
+        with mock.patch.object(
+            tools,
+            "publish_rea",
+            side_effect=measure_mod.MeasureError(measure_mod.OUTPUT_UNWRITABLE),
+        ) as publish:
+            result = self.run_pass(patches, rea_context(rea_page()))
+        self.assertEqual(
+            result,
+            {"state": "failed", "version": None, "reason": "unsafe output", "blocked": 0},
+        )
+        self.assertEqual(publish.call_args.args[1], observation)
+
+    def test_a_rea_observation_error_still_refuses_the_kit(self):
+        patches = rea_tools()
+        patches.append(
+            mock.patch.object(
+                measure_mod,
+                "_rea_observe",
+                side_effect=measure_mod.MeasureError("the scroll page navigated"),
+            )
+        )
+        with self.assertRaises(measure_mod.MeasureError):
+            self.run_pass(patches, rea_context(rea_page()))
+
     def test_observer_cleans_stdout_before_context_close(self):
         cleaned_on = []
         cleaned_args = []

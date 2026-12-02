@@ -971,6 +971,7 @@ def _rea_pass(p, req, egress):
     deadline = time.monotonic() + REA_STAGE_S
     before = len(egress.blocked)
     result = {"version": None}
+    publishing = False
     try:
         ctx = _launch_rea(p, profile, egress, req, deadline)
         try:
@@ -978,9 +979,12 @@ def _rea_pass(p, req, egress):
         finally:
             ctx.close()
         _ms(deadline)  # closing takes time too: an expired pass publishes nothing
+        publishing = True
         tools.publish_rea(Path(req["scroll_dir"]).parent, observation)
     except MeasureError:
-        raise
+        if not publishing:
+            raise
+        state = {"state": "failed", **result, "reason": "unsafe output"}
     except Exception as exc:  # a REA or browser failure is a stage, never a failed kit
         reason = "timeout" if time.monotonic() >= deadline else getattr(exc, "reason", "page error")
         state = {"state": "failed", **result, "reason": reason}
