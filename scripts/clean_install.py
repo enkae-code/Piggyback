@@ -117,11 +117,6 @@ def cold_browser_findings(output, allow_preinstalled=False):
     )
 
 
-def browser_cold(output, install_succeeded):
-    # Doctor reports a missing browser as "browser: FAILED ..." plus this install line.
-    return "Install the browser with: " in output and install_succeeded
-
-
 def browser_outcome(cold, install_record, after):
     present = "browser: starts with sandbox" in cold
     label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
