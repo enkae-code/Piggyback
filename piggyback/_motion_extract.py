@@ -833,13 +833,17 @@ class _Scan:
             and (i < 5 or self.w[i - 5] != ".")
         )
 
+    def bundled_scrolltrigger(self, i, args):
+        """A qualified two-argument call is GSAP's own bundled code (round 8), unless the
+        qualifier is a browser global."""
+        qualified = i >= 3 and self.w[i - 3] == "."
+        return len(args) == 2 and qualified and not self.browser_global_scrolltrigger(i)
+
     def unread_scroll_options(self, i, args):
         if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
             return None
-        if len(args) not in (1, 2):
+        if len(args) not in (1, 2) or self.bundled_scrolltrigger(i, args):
             return None
-        if len(args) == 2 and i >= 4 and not self.browser_global_scrolltrigger(i):
-            return None  # other qualified calls are GSAP's own bundled code (round 8)
         if self.object(*args[0]):
             return False
         if self.string_literal(args[0]):

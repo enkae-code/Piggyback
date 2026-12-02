@@ -1261,6 +1261,15 @@ class MotionExtractTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(motion.extract(source), ([], 0))
 
+    def test_unqualified_two_argument_create_counts_after_other_code(self):
+        # Round 14's rule holds wherever the call sits, not only at the start of a script.
+        for source in (
+            "const opts={trigger:'.pin',scrub:.5};ScrollTrigger.create(opts,animation)",
+            "foo();ScrollTrigger.create(opts,animation)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], 1))
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",
