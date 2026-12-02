@@ -1554,6 +1554,39 @@ class KitStageCleanupTests(KitCase):
         record = json.loads((out / "rea-observation.json").read_text(encoding="utf-8"))
         self.assertEqual(record, {"tool": "rea", "state": "failed", "reason": "no target"})
 
+    def test_failed_rea_record_write_does_not_fail_the_kit(self):
+        real_replace = os.replace
+
+        def fail_rea_record(src, dst):
+            if Path(dst).name == "rea-observation.json":
+                raise OSError("disk full")
+            return real_replace(src, dst)
+
+        with (
+            mock.patch("piggyback.measure.os.replace", side_effect=fail_rea_record),
+            mock.patch(
+                "piggyback.kit.write_measure",
+                side_effect=measure_with({"state": "failed", "reason": "write error"}),
+            ),
+            mock.patch("piggyback.brief.brief", return_value="# Design brief\\n"),
+            mock.patch("piggyback.brief.design_md", return_value="---\\nname: x\\n---\\n"),
+        ):
+            path = kit.make(URL, self.root / "persistent-failure-kit", "a landing page")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["stages"]["rea"], {"state": "failed", "reason": "write error"})
+        self.assertTrue((path.parent / "fingerprint.json").is_file())
+
+    def test_page_refusal_from_rea_still_refuses_the_kit(self):
+        with (
+            mock.patch(
+                "piggyback.kit.write_measure", side_effect=measure_mod.MeasureError("page moved")
+            ),
+            mock.patch("piggyback.brief.brief", return_value="# Design brief\\n"),
+            mock.patch("piggyback.brief.design_md", return_value="---\\nname: x\\n---\\n"),
+            self.assertRaises(measure_mod.MeasureError),
+        ):
+            kit.make(URL, self.root / "rea-refusal-kit", "a landing page")
+
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )

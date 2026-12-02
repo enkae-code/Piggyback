@@ -191,7 +191,10 @@ def _rea_stage(folder, rea):
     if rea["state"] == "failed":
         tools.remove_tree(folder / "rea")
         record = {"tool": "rea", "state": "failed", "reason": rea["reason"]}
-        publish_json(folder / "rea-observation.json", record)
+        try:
+            publish_json(folder / "rea-observation.json", record)
+        except MeasureError:
+            pass
     return rea
 
 
