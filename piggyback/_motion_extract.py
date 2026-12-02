@@ -790,11 +790,27 @@ class _Scan:
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.lenis_props(g)
 
+    def unwrap_parens(self, a, b):
+        while a < b and self.w[a] == "(" and self.ends.get(a) == b - 1:
+            a, b = a + 1, b - 1
+        return a, b
+
+    def field_key(self, start, end):
+        """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
+        word = self.w[start]
+        if end == start + 1:
+            return word if word.isidentifier() else None
+        key = _string(word) or word
+        return key if self.w[start + 1] == ":" and key.isidentifier() else None
+
+    def motion_keyframe_keys(self, arg):
+        a, b = self.unwrap_parens(*arg)
+        if not self.object(a, b):
+            return set()
+        return {self.field_key(start, end) for start, end in self.fields(a)} - {None}
+
     def motion_animate(self, args):
-        keyframes = args[1]
-        animated_keys = (
-            {key for key, _, _ in self.items(keyframes[0])} if self.object(*keyframes) else set()
-        )
+        animated_keys = self.motion_keyframe_keys(args[1])
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
 
     def call_method(self, i, name, args):
@@ -810,11 +826,24 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def browser_global_scrolltrigger(self, i):
+        return (
+            i >= 4
+            and self.w[i - 4] in {"window", "globalThis", "self"}
+            and (i < 5 or self.w[i - 5] != ".")
+        )
+
+    def bundled_scrolltrigger(self, i, args):
+        """A qualified two-argument call is GSAP's own bundled code (round 8), unless the
+        qualifier is a browser global."""
+        qualified = i >= 3 and self.w[i - 3] == "."
+        return len(args) == 2 and qualified and not self.browser_global_scrolltrigger(i)
+
     def unread_scroll_options(self, i, args):
         if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
             return None
-        if len(args) not in (1, 2) or len(args) == 2 and i >= 3 and self.w[i - 3] == ".":
-            return None  # a qualified two-argument call is GSAP's own bundled code (round 8)
+        if len(args) not in (1, 2) or self.bundled_scrolltrigger(i, args):
+            return None
         if self.object(*args[0]):
             return False
         if self.string_literal(args[0]):

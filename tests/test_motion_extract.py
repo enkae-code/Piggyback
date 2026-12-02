@@ -46,6 +46,27 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
         self.assertEqual(unread, 0)
 
+    def test_motion_keyframe_keys_do_not_count_unread_fields(self):
+        cases = {
+            "animate('.box',{...from,x:100},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 41, 44]],
+                0,
+            ),
+            "animate('.box',{opacity},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 35, 38]],
+                0,
+            ),
+            "animate('.box',{[k]:1},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 33, 36]],
+                0,
+            ),
+            "animate(subject,({repeat:1}),{duration:1.5,repeat:tx})": ([], 1),
+            "animate(subject,{...{},repeat:1},{duration:1.5,repeat:tx})": ([], 1),
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), expected)
+
     def test_animated_value_transition_key_withholds_outer_options(self):
         for transition in ("tx", "(tx)"):
             with self.subTest(transition=transition):
@@ -1220,6 +1241,34 @@ class MotionExtractTests(unittest.TestCase):
         # 480fe30 counted it; the two-argument rule must not drop it. A qualified two-argument
         # call stays GSAP's own bundled code (round 8's Mt.ScrollTrigger.create(t,e) case).
         self.assertEqual(motion.extract("window.ScrollTrigger.create(opts)"), ([], 1))
+
+    def test_browser_global_scrolltrigger_create_reads_two_arguments(self):
+        for receiver in ("window", "globalThis", "self"):
+            with self.subTest(receiver=receiver):
+                self.assertEqual(
+                    motion.extract(f"{receiver}.ScrollTrigger.create(opts,animation)"), ([], 1)
+                )
+        rows, unread = motion.extract(
+            "window.ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)"
+        )
+        self.assertEqual([row[:4] for row in rows], [[".pin", "scrub", 0.5, "s"]])
+        self.assertEqual(unread, 0)
+        for source in (
+            "window.ScrollTrigger.create('.pin',animation)",
+            "Mt.ScrollTrigger.create(t,e)",
+            "a.window.ScrollTrigger.create(opts,animation)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], 0))
+
+    def test_unqualified_two_argument_create_counts_after_other_code(self):
+        # Round 14's rule holds wherever the call sits, not only at the start of a script.
+        for source in (
+            "const opts={trigger:'.pin',scrub:.5};ScrollTrigger.create(opts,animation)",
+            "foo();ScrollTrigger.create(opts,animation)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), ([], 1))
 
     def test_uncertain_options_abstain(self):
         for source in [
