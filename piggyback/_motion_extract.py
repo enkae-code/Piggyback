@@ -12,6 +12,12 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
+_MOTION_TRANSITION_OPTIONS = set(
+    "type duration delay ease times repeat repeatType repeatDelay stiffness damping mass bounce "
+    "visualDuration velocity restSpeed restDelta power timeConstant modifyTarget min max "
+    "bounceStiffness bounceDamping inherit from when delayChildren staggerChildren "
+    "staggerDirection".split()
+)
 # Lenis options checked against its README: https://github.com/darkroomengineering/lenis
 _LENIS_ONLY = set(
     "eventsTarget smoothWheel syncTouch syncTouchLerp touchInertiaExponent "
@@ -571,7 +577,12 @@ class _Scan:
         return {"duration", "delay", "ease"}
 
     def motion_override(self, items):
-        return any(key == "default" or self.object(a, b) for key, a, b in items)
+        return any(
+            key == "default"
+            or key not in _MOTION_TRANSITION_OPTIONS
+            and not (key.startswith("on") and len(key) > 2 and key[2].isupper())
+            for key, _, _ in items
+        )
 
     def withhold_motion_overrides(self, items):
         if not self.motion_override(items):

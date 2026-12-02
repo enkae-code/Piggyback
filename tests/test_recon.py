@@ -441,6 +441,12 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_variable_motion_override(self):
+        src = "const tx={duration:.2};animate('.box',{x:100},{x:tx,duration:1.5})"
+        result = recon.recover([src], "c" * 32)
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'

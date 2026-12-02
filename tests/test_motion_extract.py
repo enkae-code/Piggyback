@@ -160,6 +160,23 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
                 self.assertEqual(actual_unread, unread)
 
+    def test_motion_override_by_variable_or_expression_withholds_outer_options(self):
+        values = {
+            "variable": "tx",
+            "ternary": "fast?{duration:.2}:{duration:.4}",
+            "parenthesized": "({duration:.2})",
+        }
+        for name, value in values.items():
+            for prefix, suffix in (
+                ("animate('.box',{x:100},{x:", ",duration:1.5,ease:'linear'})"),
+                ("m.div({transition:{x:", ",duration:1.5,ease:'linear'}})"),
+            ):
+                source = "const tx={duration:.2};" + prefix + value + suffix
+                with self.subTest(name=name, prefix=prefix):
+                    rows, unread = motion.extract(source)
+                    self.assertEqual(rows, [])
+                    self.assertEqual(unread, 2)
+
     def test_lenis_duration_or_easing_takes_precedence_over_lerp(self):
         cases = {
             "new Lenis({lerp: .12, duration: 1.6})": ([("duration", 1.6, "s")], 1),
