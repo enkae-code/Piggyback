@@ -1580,6 +1580,27 @@ class CleanInstallParsingTests(unittest.TestCase):
             expected_failure="doctor-after-browser",
         )
 
+    def test_main_rejects_bundled_chromium_text_outside_browser_line(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (chrome, chromium 158.0.8127.36)\n"
+            "plug output: browser: starts with sandbox (bundled chromium)",
+            False,
+            "installed, but a different browser (chrome, chromium 158.0.8127.36) "
+            "started after install",
+            expected_status=1,
+            expected_failure="doctor-after-browser",
+        )
+
+    def test_browser_outcome_ignores_bundled_chromium_text_outside_browser_line(self):
+        report, cold = clean_install.browser_outcome(
+            "",
+            {"argv": ["uvx"], "exit_code": 0},
+            "browser: starts with sandbox (chrome, chromium 158.0.8127.36)\n"
+            "plug output: browser: starts with sandbox (bundled chromium)",
+        )
+        self.assertFalse(cold)
+        self.assertIn("different browser (chrome", report)
+
     def test_main_rejects_missing_scroll_image(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
             "browser: starts with sandbox (bundled chromium)",
