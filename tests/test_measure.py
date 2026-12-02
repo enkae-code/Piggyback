@@ -23,6 +23,24 @@ from piggyback.measure import MeasureError, check_url, measure, receipt_refusal
 URL = "https://93.184.216.34/"
 
 
+class RawTextKeptTests(unittest.TestCase):
+    def test_raw_text_kept_sanitizes_each_distinct_string_once(self):
+        snapshot = {
+            "documents": [
+                {
+                    "nodes": {
+                        "nodeType": [3] * 1000 + [1],
+                        "nodeValue": [0] * 1000 + [-1],
+                    }
+                }
+            ],
+            "strings": ["\u0085"],
+        }
+        with mock.patch.object(measure_mod, "page_text", wraps=measure_mod.page_text) as page_text:
+            self.assertEqual(measure_mod._raw_text_kept(snapshot), [0])
+        self.assertEqual(page_text.call_count, 1)
+
+
 class FakePage:
     def __init__(self, on_shot):
         self.url = URL
@@ -1058,6 +1076,50 @@ class ReaBudgetTests(unittest.TestCase):
             result, publish = self.rea(self.page())
         self.assert_budget(result, started, budget)
         publish.assert_not_called()
+
+
+class UnwritableOutputTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "directory mode is not enforced")
+    def test_temp_file_in_unwritable_folder_raises_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            folder.chmod(0o500)
+            try:
+                with self.assertRaises(MeasureError) as caught:
+                    measure_mod._temp_beside(folder / "screenshot.png")
+                self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            finally:
+                folder.chmod(0o700)
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "directory mode is not enforced")
+    def test_worker_reports_unwritable_output_without_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            folder.chmod(0o500)
+            try:
+                request = {
+                    "url": URL,
+                    "viewport": [1280, 800],
+                    "loopback": None,
+                    "screenshot": str(folder / "screenshot.png"),
+                    "evidence": None,
+                    "failure_screenshot": False,
+                    "scroll_dir": None,
+                    "rea": None,
+                }
+                stdout = io.StringIO()
+                with (
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))),
+                    mock.patch.object(measure_mod, "_capture_page") as capture_page,
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    measure_mod._worker()
+                capture_page.assert_not_called()
+                self.assertEqual(
+                    json.loads(stdout.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE
+                )
+            finally:
+                folder.chmod(0o700)
 
 
 class WorkerSignalTests(unittest.TestCase):

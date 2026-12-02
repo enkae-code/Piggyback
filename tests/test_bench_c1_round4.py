@@ -310,6 +310,10 @@ class SanitizedText(unittest.TestCase):
                 backend = str(ev["documents"][0]["nodes"]["backendNodeId"][0])
                 ev["selection_attrs"] = {backend: facts}
                 self.assertEqual(targets.lock_targets(ev)["body"]["tag"], "p")
+        ev = evidence([el("p", box=(0, 0, 400, 80), text="x" * 45)])
+        backend = str(ev["documents"][0]["nodes"]["backendNodeId"][0])
+        ev["selection_attrs"] = {backend: {"role": ["dialog"], "cookie": True}}
+        self.assertEqual(targets.lock_targets(ev)["body"]["tag"], "p")
         ev = evidence(
             [
                 el("div", box=(0, 0, 400, 80), attrs={"class": "clean"}),
