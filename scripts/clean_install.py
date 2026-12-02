@@ -187,10 +187,20 @@ def required_image_findings(kit, artifacts):
     required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
     failures = []
     try:
-        if not stat.S_ISDIR(kit.lstat().st_mode):
+        kit_info = kit.lstat()
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        if (
+            not stat.S_ISDIR(kit_info.st_mode)
+            or getattr(kit_info, "st_reparse_tag", 0)
+            or getattr(kit_info, "st_file_attributes", 0) & reparse
+        ):
             return list(required)
-        scroll = kit / "scroll"
-        if not stat.S_ISDIR(scroll.lstat().st_mode):
+        scroll_info = (kit / "scroll").lstat()
+        if (
+            not stat.S_ISDIR(scroll_info.st_mode)
+            or getattr(scroll_info, "st_reparse_tag", 0)
+            or getattr(scroll_info, "st_file_attributes", 0) & reparse
+        ):
             return list(required)
     except OSError:
         return list(required)
