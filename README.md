@@ -261,7 +261,7 @@ Then:
 3. **Craft Anything:** record each value with where it came from.
 4. **Build fresh**, then call Piggyback's MCP `check` tool, which compares the build with the reference. For a `CHECK.md` record across attempts, see [Build kit](#build-kit).
 
-Study how a page works, then write your own code and assets. The tools' licences cover the tools, not the sites you study: don't copy a site's code, images or text. This combination is not part of Piggyback's benchmarks.
+Study how a page works, then write your own code and assets. The tools' licences cover the tools, not the sites you study: don't copy a site's code, images or text. The combination was tried once, in a pilot on 2026-11-23: an agent given the reference screenshots, Impeccable, Piggyback's brief and motion notes from REA and Craft Anything was compared with one given the screenshots and Impeccable alone, on three reference pages with two build requests each. A judge from another vendor, shown each pair in both orders, preferred the full-stack build overall in 6 of 6 pairs. That pilot used prepared inputs, not the MCP workflow above, which has not been tested end to end. It is separate from the kit comparison under [Status](#status).
 
 ## Principles
 
