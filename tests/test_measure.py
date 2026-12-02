@@ -500,8 +500,12 @@ class AtomicCallerTests(unittest.TestCase):
         (self.out / "fingerprint.json").write_bytes(b'{"old": true}')
         fake = {"url": URL}
         with mock.patch("piggyback.measure.measure", return_value=fake):
-            with self.fail_replace_of("fingerprint.json"), self.assertRaises(OSError):
+            with (
+                self.fail_replace_of("fingerprint.json"),
+                self.assertRaises(MeasureError) as caught,
+            ):
                 measure_mod.write_measure(URL, self.out)
+        self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
         self.assertEqual((self.out / "fingerprint.json").read_bytes(), b'{"old": true}')
         self.assertEqual([p.name for p in self.out.iterdir()], ["fingerprint.json"])
 
@@ -528,8 +532,9 @@ class PublishTests(unittest.TestCase):
             path = Path(tmp) / "fingerprint.json"
             path.write_text('{"old": true}', encoding="utf-8")
             with mock.patch("piggyback.measure.os.replace", side_effect=OSError("disk full")):
-                with self.assertRaises(OSError):
+                with self.assertRaises(MeasureError) as caught:
                     measure_mod.publish_json(path, {"new": True})
+            self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
             self.assertEqual(path.read_text(encoding="utf-8"), '{"old": true}')
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["fingerprint.json"])
 
@@ -1090,6 +1095,41 @@ class UnwritableOutputTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
             finally:
                 folder.chmod(0o700)
+
+    def test_publish_text_onto_a_folder_raises_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "fingerprint.json"
+            folder.mkdir()
+            with self.assertRaises(MeasureError) as caught:
+                measure_mod.publish_text(folder, "{}")
+            self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
+    def test_capture_rename_onto_a_folder_raises_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "screenshot.png"
+            shot.mkdir()
+
+            def capture(_req, path):
+                Path(path).write_bytes(b"png")
+                return CAPTURED
+
+            with mock.patch.object(measure_mod, "_capture_page", side_effect=capture):
+                with self.assertRaises(MeasureError) as caught:
+                    measure_mod._capture({"screenshot": str(shot)})
+            self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            self.assertEqual(list(Path(tmp).glob(".*.tmp")), [])
+
+    def test_write_measure_onto_a_file_raises_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            out.write_text("not a directory", encoding="utf-8")
+            with mock.patch.object(measure_mod, "measure") as measure:
+                with self.assertRaises(MeasureError) as caught:
+                    measure_mod.write_measure(URL, out)
+            measure.assert_not_called()
+            self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
 
     @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "directory mode is not enforced")
     def test_worker_reports_unwritable_output_without_browser(self):

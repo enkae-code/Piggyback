@@ -13,12 +13,24 @@ from unittest.mock import patch
 
 from piggyback import format as ref_format
 from piggyback.cli import check_refs, main, run_measure, viewport_arg
-from piggyback.measure import MeasureError, receipt_refusal
+from piggyback.measure import OUTPUT_UNWRITABLE, MeasureError, receipt_refusal
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
 
 
 class StderrErrorTests(unittest.TestCase):
+    def test_measure_output_conflict_is_plain_and_has_no_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            out.write_text("not a directory", encoding="utf-8")
+            stderr = io.StringIO()
+            with patch("piggyback.measure.measure"):
+                with contextlib.redirect_stderr(stderr):
+                    code = run_measure("https://example.com", str(out), (1440, 900), False)
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.getvalue(), f"measure failed: {OUTPUT_UNWRITABLE}\n")
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_measure_error_is_plain_single_line_without_controls(self):
         error = "net::ERR_HTTP_RESPONSE_CODE_FAILURE\x1b[31m\nsecond line\x00"
         stderr = io.StringIO()
