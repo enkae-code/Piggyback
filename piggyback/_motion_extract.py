@@ -790,6 +790,13 @@ class _Scan:
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.lenis_props(g)
 
+    def motion_animate(self, args):
+        keyframes = args[1]
+        animated_keys = (
+            {key for key, _, _ in self.items(keyframes[0])} if self.object(*keyframes) else set()
+        )
+        self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
+
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
             self.tween(i, args, name)
@@ -799,10 +806,7 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            animated_keys = (
-                {key for key, _, _ in self.items(args[1][0])} if self.object(*args[1]) else set()
-            )
-            self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
+            self.motion_animate(args)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
