@@ -142,10 +142,14 @@ class VersionPinTests(unittest.TestCase):
                         )
                         if target != f"enkae-code/piggyback@v{__version__}":
                             bad.append("Piggyback skill tag unpinned or wrong")
-            for snippet in re.findall(r"`([^`]+)`", text):
+            for snippet in re.findall(r"`([^`]+)`", text) + re.findall(
+                r"```(?:sh)?\s*(.*?)```", text, re.DOTALL
+            ):
                 for invocation in shell_invocations(snippet):
                     try:
-                        tokens = [token.strip("`.,") for token in shlex.split(invocation)]
+                        tokens = [
+                            token.strip("`.,") for token in shlex.split(invocation, comments=True)
+                        ]
                     except ValueError:
                         continue
                     for index, token in enumerate(tokens):
@@ -157,12 +161,36 @@ class VersionPinTests(unittest.TestCase):
                             )
                         elif token == "uvx":
                             target = next((item for item in args if names_piggyback(item)), None)
+                            if target is None and "piggyback" in args:
+                                target = "piggyback"
+                        elif token == "uv" and args[:2] == ["tool", "install"]:
+                            target = next(
+                                (item for item in args[2:] if not item.startswith("-")), None
+                            )
+                        elif token == "uv" and args[:1] == ["add"]:
+                            target = next(
+                                (item for item in args[1:] if not item.startswith("-")), None
+                            )
+                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token) and args[:1] == [
+                            "install"
+                        ]:
+                            target = next(
+                                (item for item in args[1:] if not item.startswith("-")), None
+                            )
                         else:
                             target = None
-                        if token == "uvx" and (target or "piggyback" in args):
+                        if target is not None and (
+                            token == "uvx"
+                            and (names_piggyback(target) or "piggyback" in args)
+                            or token == "uv"
+                            and names_piggyback(target)
+                            or re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token)
+                            and args[:1] == ["install"]
+                            and names_piggyback(target)
+                        ):
                             expected = f"piggyback-design[measure]=={__version__}"
                             if target != expected:
-                                bad.append(f"uvx invocation unpinned or wrong: {invocation}")
+                                bad.append(f"{token} install unpinned or wrong: {invocation}")
                         if token == "npm" and tokens[index + 1 : index + 2] == ["install"]:
                             for name, pin in pins.items():
                                 # Every target of the install, not just the first.
@@ -401,10 +429,22 @@ class VersionPinTests(unittest.TestCase):
                 readme.replace('"command": "uvx",', '"command": "uvx"', 1),
                 "JSON MCP example that no longer parses",
             ),
+            (readme + "\n```sh\npip3 install piggyback-design\n```\n", "pip3 install"),
+            (readme + "\n```sh\npipx install piggyback-design\n```\n", "pipx install"),
+            (readme + "\n```sh\nuv tool install piggyback-design\n```\n", "uv tool install"),
+            (readme + "\n```sh\nuv add piggyback-design\n```\n", "uv add"),
+            (
+                readme + "\n```sh\npip install piggyback-design # it's the engine\n```\n",
+                "pip comment",
+            ),
         )
         for mutated, reason in mutations:
             with self.subTest(rejects=reason):
                 self.assertNotEqual(drift(mutated), [], reason)
+        self.assertEqual(
+            drift(readme + f'\n`pip3 install "piggyback-design[measure]=={__version__}"`\n'),
+            [],
+        )
 
     def test_measure_extra_and_skill_name_the_tested_playwright_version(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
