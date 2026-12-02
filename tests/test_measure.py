@@ -84,6 +84,26 @@ class RawTagTests(unittest.TestCase):
         }
         self.assertEqual(measure_mod._raw_tags(snapshot), {"1": "nav", "2": None})
 
+    def test_writer_records_bounded_layout_width(self):
+        snapshot = {"strings": [], "documents": [{"nodes": {"nodeType": []}}]}
+        session = mock.Mock()
+        session.send.return_value = snapshot
+        page = mock.Mock()
+        page.context.new_cdp_session.return_value = session
+        page.evaluate.return_value = {
+            "url": URL,
+            "title": "",
+            "scroll": [0, 0],
+            "viewport": [1440, 900],
+            "layout": [1100],
+            "text": "",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            measure_mod._save_evidence(page, path)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["page"]["layout"], [1100])
+
 
 class FakePage:
     def __init__(self, on_shot):

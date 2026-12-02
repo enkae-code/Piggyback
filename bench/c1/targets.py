@@ -220,10 +220,10 @@ def lock_targets(evidence):
     els = [el for el in snap.elements() if visible(el, vw, vh)]
     targets = {
         "heading": _heading(snap, els, vw, vh),
-        "body": _body(snap, els, vw, vh),
+        "body": _body(snap, els, snap.layout_width, vh),
         "cta": _cta(snap, els, vw, vh),
         "nav": _nav(snap, els),
-        "card": _card(snap, [el for el in snap.elements() if rendered(el)], vw, vh),
+        "card": _card(snap, [el for el in snap.elements() if rendered(el)], snap.layout_width, vh),
     }
     return {slot: targets[slot] or {"absent": True} for slot in SLOTS}
 

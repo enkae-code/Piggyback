@@ -53,6 +53,7 @@ class Snapshot:
         nodes = doc["nodes"]
         page = evidence["page"]
         self.viewport = (page["viewport"][0], page["viewport"][1])
+        self.layout_width = page.get("layout", self.viewport)[0]
         self.scroll_x, self.scroll_y = page["scroll"]
         self.strings = evidence["strings"]
         count = len(nodes["nodeType"])

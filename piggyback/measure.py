@@ -504,6 +504,7 @@ EVIDENCE_STYLES = [
 PAGE_STATE = (
     "() => ({url: location.href, title: document.title, scroll: [scrollX, scrollY],"
     " viewport: [innerWidth, innerHeight],"
+    " layout: [document.documentElement.clientWidth],"
     " text: (document.body ? document.body.innerText : '').slice(0, 4000)})"
 )
 
@@ -714,7 +715,14 @@ def _save_evidence(page, path):
             "styles": EVIDENCE_STYLES,
             "page": _checked_fields(
                 page.evaluate(PAGE_STATE),
-                {"url": 2048, "title": 256, "scroll": [0], "viewport": [0], "text": 4000},
+                {
+                    "url": 2048,
+                    "title": 256,
+                    "scroll": [0],
+                    "viewport": [0],
+                    "layout": [0],
+                    "text": 4000,
+                },
             ),
             "inner_text": inner_text,
             "inner_text_length": inner_text_length,

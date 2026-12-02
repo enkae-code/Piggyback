@@ -225,6 +225,15 @@ class TargetRules(unittest.TestCase):
         lead = el("p", box=(0, 40, 300, 40), text="q" * 40)
         self.assertEqual(target_of([crossing, lead], "body")["text"], "q" * 40)
 
+    def test_body_eligibility_uses_layout_width_with_viewport_fallback(self):
+        first = el("p", box=(1000, 40, 200, 40), text="a" * 40)
+        second = el("p", box=(100, 100, 200, 40), text="b" * 40)
+        data = evidence([first, second], viewport=(1440, 900))
+        data["page"]["layout"] = [1100]
+        self.assertEqual(targets.lock_targets(data)["body"]["text"], "b" * 40)
+        data["page"].pop("layout")
+        self.assertEqual(targets.lock_targets(data)["body"]["text"], "a" * 40)
+
     def test_body_takes_div_text_in_the_first_screen_not_a_p_below_the_fold(self):
         below = el("p", box=(0, 1000, 300, 20), text="p" * 40)
         lead = el("div", box=(0, 0, 600, 60), text="d" * 40)
