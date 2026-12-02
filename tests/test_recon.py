@@ -29,17 +29,31 @@ class ReconTests(unittest.TestCase):
         source = (
             "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
             "defaults:{duration:.25}}).to('.a',{x:1});"
-            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
             "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
         )
         result = recon.recover([source], CAPTURE)
-        values = [(row["property"], row["value"], row["unit"]) for row in result["values"]]
-        self.assertIn(("delay", 0.5, "s"), values)
-        self.assertIn(("duration", 0.25, "s"), values)
-        self.assertIn(("duration", 2.0, "s"), values)
-        self.assertIn(("ease", "linear", "name"), values)
-        self.assertTrue(any(row["property"] == "start" for row in result["values"]))
+        values = [
+            (row["target"], row["property"], row["value"], row["unit"], row["span"])
+            for row in result["values"]
+        ]
+        self.assertEqual(
+            values,
+            [
+                ("unknown", "delay", 0.5, "s", [32, 34]),
+                ("unknown", "duration", 0.25, "s", [81, 84]),
+                (".a", "start", "top top", "position", [152, 161]),
+            ],
+        )
         self.assertEqual(result["unvalidated"], 3)
+        tween = recon.recover(["gsap.to('.a',{x:1,duration:2,ease:'linear'});"], CAPTURE)
+        self.assertEqual(
+            [
+                (row["target"], row["property"], row["value"], row["unit"])
+                for row in tween["values"]
+            ],
+            [(".a", "duration", 2.0, "s"), (".a", "ease", "linear", "name")],
+        )
+        self.assertEqual(tween["unvalidated"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
