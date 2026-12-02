@@ -240,6 +240,10 @@ def publish_text(path, text):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
         os.replace(tmp, path)  # replaces a link at path, never writes through it
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -287,9 +291,15 @@ def write_measure(
     if scroll:
         frames = [scroll_dir / f"frame-{i}.png" for i in range(SCROLL_STEPS + 1)]
         refuse_links(samples, scroll_dir, *frames)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
     if scroll:
-        scroll_dir.mkdir(exist_ok=True)
+        try:
+            scroll_dir.mkdir(exist_ok=True)
+        except OSError:
+            raise MeasureError(OUTPUT_UNWRITABLE) from None
     result = measure(
         url,
         viewport=viewport,
@@ -760,7 +770,10 @@ def _capture(req):
     try:
         result = _capture_page(req, tmp)
         if tmp:
-            os.replace(tmp, shot)
+            try:
+                os.replace(tmp, shot)
+            except OSError:
+                raise MeasureError(OUTPUT_UNWRITABLE) from None
         return result
     finally:
         if tmp:
