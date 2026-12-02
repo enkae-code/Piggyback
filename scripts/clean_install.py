@@ -118,10 +118,23 @@ def cold_browser_findings(output, allow_preinstalled=False):
     )
 
 
+def browser_status(output):
+    lines = [line for line in output.splitlines() if line.startswith("browser: ")]
+    if len(lines) != 1:
+        return None, None
+    line = lines[0]
+    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", line)
+    return line, label.group(1) if label else None
+
+
 def browser_outcome(cold, install_record, after):
-    present = "browser: starts with sandbox" in cold
-    label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
-    browser_label = label.group(1) if label else "missing"
+    cold_line, cold_label = browser_status(cold)
+    present = (
+        cold_line is not None
+        and cold_line.startswith("browser: starts with sandbox")
+        and cold_label is not None
+    )
+    browser_label = cold_label or "missing"
     if present:
         return f"preinstalled ({browser_label}), not a cold install", False
     if install_record["argv"] is None:
@@ -133,11 +146,15 @@ def browser_outcome(cold, install_record, after):
         return report, False
     if install_record["exit_code"] != 0:
         return "missing, and the browser install failed", False
-    if "browser: starts with sandbox (bundled chromium" in after:
+    after_line, after_label = browser_status(after)
+    if (
+        after_line is not None
+        and after_label is not None
+        and after_label.partition(",")[0].strip() == "bundled chromium"
+    ):
         return "installed cold", True
-    if "browser: starts with sandbox" in after:
-        label = re.search(r"browser: starts with sandbox \(([^)]+)\)", after)
-        name = label.group(1) if label else "unnamed"
+    if after_line is not None and after_line.startswith("browser: starts with sandbox"):
+        name = after_label or "unnamed"
         return f"installed, but a different browser ({name}) started after install", False
     return "installed, but the browser did not start after install", False
 
@@ -169,6 +186,14 @@ def doctor_plug_findings(output, root, pins, windows):
 def required_image_findings(kit, artifacts):
     required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
     failures = []
+    try:
+        if not stat.S_ISDIR(kit.lstat().st_mode):
+            return list(required)
+        scroll = kit / "scroll"
+        if not stat.S_ISDIR(scroll.lstat().st_mode):
+            return list(required)
+    except OSError:
+        return list(required)
     if not isinstance(artifacts, dict):
         return list(required)
     for name in required:
@@ -178,11 +203,16 @@ def required_image_findings(kit, artifacts):
             continue
         descriptor = None
         try:
+            path = kit / name
+            if stat.S_ISLNK(path.lstat().st_mode):
+                failures.append(name)
+                continue
             descriptor = os.open(
-                kit / name,
+                path,
                 os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
             )
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 failures.append(name)
                 continue
             digest = hashlib.sha256()
@@ -499,8 +529,15 @@ def _main():
                 npm = shutil.which("npm", path=env["PATH"]) or "npm"
                 step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
-    if "browser: starts with sandbox (bundled chromium" not in after and not (
-        args.allow_preinstalled_browser and "browser: starts with sandbox" in after
+    after_line, after_label = browser_status(after)
+    if not (
+        after_line is not None
+        and after_line.startswith("browser: starts with sandbox")
+        and (
+            after_label is not None
+            and after_label.partition(",")[0].strip() == "bundled chromium"
+            or args.allow_preinstalled_browser
+        )
     ):
         failures.append("doctor-after-browser")
     if args.plugs:
@@ -633,6 +670,7 @@ def _main():
                 manifest_snapshot
                 if manifest_snapshot is not None
                 and f"kit-{label}" not in failures
+                and "kit-cold-images" not in failures
                 and stages_passed
                 else None
             )
