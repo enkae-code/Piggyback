@@ -576,24 +576,25 @@ class _Scan:
             return {"delay"}
         return {"duration", "delay", "ease"}
 
-    def motion_override(self, items):
+    def motion_override(self, items, animated_keys=()):
         return any(
             key == "default"
+            or key in animated_keys
             or self.object(a, b)
             or key not in _MOTION_TRANSITION_OPTIONS
             and not (key.startswith("on") and len(key) > 2 and key[2].isupper())
             for key, a, b in items
         )
 
-    def withhold_motion_overrides(self, items):
-        if not self.motion_override(items):
+    def withhold_motion_overrides(self, items, animated_keys=()):
+        if not self.motion_override(items, animated_keys):
             return False
         self.missed += sum(key in _MOTION for key, _, _ in items)
         return True
 
-    def motion_props(self, g, t):
+    def motion_props(self, g, t, animated_keys=()):
         items = list(self.items(g))
-        if self.withhold_motion_overrides(items):
+        if self.withhold_motion_overrides(items, animated_keys):
             return
         self.motion_values(items, t)
 
@@ -789,6 +790,13 @@ class _Scan:
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.lenis_props(g)
 
+    def motion_animate(self, args):
+        keyframes = args[1]
+        animated_keys = (
+            {key for key, _, _ in self.items(keyframes[0])} if self.object(*keyframes) else set()
+        )
+        self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
+
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
             self.tween(i, args, name)
@@ -798,20 +806,31 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            self.motion_props(args[2][0], self.target(*args[0]))
+            self.motion_animate(args)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def unread_scroll_options(self, i, args):
+        if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
+            return None
+        if len(args) not in (1, 2) or len(args) == 2 and i >= 3 and self.w[i - 3] == ".":
+            return None  # a qualified two-argument call is GSAP's own bundled code (round 8)
+        if self.object(*args[0]):
+            return False
+        if self.string_literal(args[0]):
+            return True  # GSAP reads a string as the trigger: there are no options to read
+        self.missed += 1
+        return True
+
     def unread_known_options(self, i, name, args):
+        scroll = self.unread_scroll_options(i, args) if name == "create" else None
+        if scroll is not None:
+            return scroll
         if len(args) != 1 or self.object(*args[0]):
             return False
         receiver = self.w[i - 2] if i >= 2 else ""
         is_new = i > 0 and self.w[i - 1] == "new"
-        if (receiver, name) == ("ScrollTrigger", "create") and self.string_literal(args[0]):
-            return True  # GSAP reads a string as the trigger: there are no options to read
-        if (receiver, name) in {("gsap", "timeline"), ("ScrollTrigger", "create")} or (
-            is_new and name == "Lenis"
-        ):
+        if (receiver, name) == ("gsap", "timeline") or (is_new and name == "Lenis"):
             self.missed += 1
             return True
         return False

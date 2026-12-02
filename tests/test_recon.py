@@ -490,10 +490,57 @@ class ReconTests(unittest.TestCase):
     def test_real_worker_withholds_object_valued_motion_override(self):
         source = (
             "const subject={repeat:0};"
-            "animate(subject,{repeat:1},{duration:1.5,repeat:{duration:.2}})"
+            "animate(subject,{repeat:1},{duration:1.5,repeat:{duration:.2}});"
+            "gsap.to('.box',{duration:.8})"
         )
         result = recon.recover([source], CAPTURE)
-        self.assertFalse(any(row["property"] == "duration" for row in result["values"]))
+        durations = [
+            (row["target"], row["value"])
+            for row in result["values"]
+            if row["property"] == "duration"
+        ]
+        self.assertEqual(durations, [(".box", 0.8)])
+        self.assertGreaterEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_withholds_animated_value_transition_overrides(self):
+        for transition in ("tx", "(tx)"):
+            source = (
+                "const tx={duration:.2};"
+                f"animate(subject,{{repeat:1}},{{duration:1.5,repeat:{transition}}});"
+                "gsap.to('.box',{duration:.8})"
+            )
+            with self.subTest(transition=transition):
+                result = recon.recover([source], CAPTURE)
+                durations = [
+                    (row["target"], row["value"])
+                    for row in result["values"]
+                    if row["property"] == "duration"
+                ]
+                self.assertEqual(durations, [(".box", 0.8)])
+                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_numeric_transition_key_on_other_value_keeps_duration(self):
+        source = "animate('.box',{x:100},{duration:1.5,repeat:2});gsap.to('.box',{duration:.8})"
+        result = recon.recover([source], CAPTURE)
+        durations = [
+            (row["target"], row["value"])
+            for row in result["values"]
+            if row["property"] == "duration"
+        ]
+        self.assertEqual(durations, [(".box", 1.5), (".box", 0.8)])
+        self.assertEqual(result["unmeasured_scripts"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -583,6 +630,28 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 1)
         self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_scrolltrigger_create_unread_first_argument(self):
+        result = recon.recover(["ScrollTrigger.create(opts,animation)"], CAPTURE)
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]), ([], 1, 0)
+        )
+        result = recon.recover(["ScrollTrigger.create(opts)"], CAPTURE)
+        self.assertEqual((result["values"], result["unvalidated"]), ([], 1))
+        result = recon.recover(
+            ["ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)"], CAPTURE
+        )
+        self.assertIn(
+            (".pin", "scrub", 0.5),
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+        )
+        result = recon.recover(["ScrollTrigger.create('.pin',animation)"], CAPTURE)
+        self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
 
     @unittest.skipIf(
         sys.platform == "win32",

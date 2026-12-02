@@ -46,6 +46,15 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
         self.assertEqual(unread, 0)
 
+    def test_animated_value_transition_key_withholds_outer_options(self):
+        for transition in ("tx", "(tx)"):
+            with self.subTest(transition=transition):
+                source = (
+                    "const tx={duration:.2};"
+                    f"animate(subject,{{repeat:1}},{{duration:1.5,repeat:{transition}}})"
+                )
+                self.assertEqual(motion.extract(source), ([], 1))
+
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
             (
@@ -1198,6 +1207,19 @@ class MotionExtractTests(unittest.TestCase):
                 rows, missed = motion.extract(source)
                 self.assertEqual([row[:4] for row in rows], expected_rows)
                 self.assertEqual(missed, expected_missed)
+
+    def test_scrolltrigger_create_counts_unread_first_argument_with_animation(self):
+        self.assertEqual(motion.extract("ScrollTrigger.create(opts, animation)"), ([], 1))
+        self.assertEqual(motion.extract("ScrollTrigger.create(opts)"), ([], 1))
+        rows, missed = motion.extract("ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)")
+        self.assertIn([".pin", "scrub", 0.5, "s"], [row[:4] for row in rows])
+        self.assertEqual(missed, 0)
+        self.assertEqual(motion.extract("ScrollTrigger.create('.pin',animation)"), ([], 0))
+
+    def test_qualified_scrolltrigger_create_counts_unread_first_argument(self):
+        # 480fe30 counted it; the two-argument rule must not drop it. A qualified two-argument
+        # call stays GSAP's own bundled code (round 8's Mt.ScrollTrigger.create(t,e) case).
+        self.assertEqual(motion.extract("window.ScrollTrigger.create(opts)"), ([], 1))
 
     def test_uncertain_options_abstain(self):
         for source in [
