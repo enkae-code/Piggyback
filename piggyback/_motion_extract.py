@@ -725,6 +725,14 @@ class _Scan:
 
     def gsap(self, g, t, clearly_gsap=False):
         self.props(g, t, _GSAP, "gsap")
+        self.gsap_nested(g, t, clearly_gsap)
+
+    def timeline(self, g, t, clearly_gsap=False):
+        self.props(g, t, {"delay"}, "gsap")
+        self.missed += sum(key in _GSAP - {"delay"} for key, _, _ in self.items(g))
+        self.gsap_nested(g, t, clearly_gsap)
+
+    def gsap_nested(self, g, t, clearly_gsap):
         for key, x, y in self.items(g):
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
@@ -776,7 +784,7 @@ class _Scan:
             self.tween(i, args, name)
         elif name == "timeline":
             receiver = self.w[i - 2] if i >= 2 else ""
-            self.gsap(args[-1][0], "unknown", receiver == "gsap")
+            self.timeline(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:

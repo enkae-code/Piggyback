@@ -11,6 +11,22 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_gsap_timeline_publishes_delay_and_defaults_only(self):
+        source = (
+            "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
+            "defaults:{duration:.25}}).to('.a',{x:1});"
+            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
+            "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
+        )
+        rows, unread = motion.extract(source)
+        values = [(row[1], row[2], row[3]) for row in rows]
+        self.assertIn(("delay", 0.5, "s"), values)
+        self.assertIn(("duration", 0.25, "s"), values)
+        self.assertIn(("duration", 2.0, "s"), values)
+        self.assertIn(("ease", "linear", "name"), values)
+        self.assertTrue(any(row[1] == "start" for row in rows))
+        self.assertEqual(unread, 3)
+
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
             (
