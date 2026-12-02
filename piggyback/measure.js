@@ -292,8 +292,8 @@
   };
   // The text fingerprint.page_text() keeps: control, format and invisible characters become
   // spaces, whitespace collapses. The anchor digest hashes that text, so the repeat check
-  // compares it too. \p{C} follows the browser's Unicode version; fingerprint.py flags a label
-  // holding a character Python reads as unassigned, where the two versions can disagree.
+  // compares it too. \p{C} follows the browser's Unicode version; fingerprint.py keeps a
+  // character Python reads as unassigned (as U+FFFD), so labels kept apart here stay apart.
   const HIDDEN =
     /[\p{C}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u034f\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800]/gu;
   const keptText = (el) => seenTextOf(el).replace(HIDDEN, " ").replace(/\s+/g, " ").trim();
