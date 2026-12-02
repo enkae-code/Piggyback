@@ -984,7 +984,7 @@ def _rea_pass(p, req, egress):
     except MeasureError:
         if not publishing:
             raise
-        state = {"state": "failed", **result, "reason": "unsafe output"}
+        state = {"state": "failed", **result, "reason": "write error"}
     except Exception as exc:  # a REA or browser failure is a stage, never a failed kit
         reason = "timeout" if time.monotonic() >= deadline else getattr(exc, "reason", "page error")
         state = {"state": "failed", **result, "reason": reason}

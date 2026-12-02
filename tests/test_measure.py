@@ -653,7 +653,7 @@ class ReaPassTests(unittest.TestCase):
             result = self.run_pass(patches, rea_context(rea_page()))
         self.assertEqual(
             result,
-            {"state": "failed", "version": None, "reason": "unsafe output", "blocked": 0},
+            {"state": "failed", "version": None, "reason": "write error", "blocked": 0},
         )
         self.assertEqual(publish.call_args.args[1], observation)
 
