@@ -218,6 +218,14 @@ class AnchorPathTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(fp.page_fields(self.anchor(path), fp.ANCHOR_FIELDS)["path"])
 
+    def test_repeated_is_only_projected_when_true(self):
+        for value, expected in ((True, True), ("yes", None), (False, None)):
+            with self.subTest(value=value):
+                projected = fp.page_fields(
+                    {**self.anchor("html:1"), "repeated": value}, fp.ANCHOR_FIELDS
+                )
+                self.assertEqual(projected.get("repeated"), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

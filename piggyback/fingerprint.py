@@ -98,6 +98,7 @@ ANCHOR_FIELDS = {
     **_TYPE,
     "tag": "tag",
     "path": "path",
+    "repeated": "repeated",
     "text": 80,
     "font_family": "families",
     "color": "color",
@@ -154,7 +155,14 @@ CAPTURE_FIELDS = {
 
 
 def _page_scalar(value, spec):
-    if spec in {"iterations", "motion_duration", "motion_name", "motion_kind", "motion_time"}:
+    if spec in {
+        "iterations",
+        "motion_duration",
+        "motion_name",
+        "motion_kind",
+        "motion_time",
+        "repeated",
+    }:
         return _motion_scalar(value, spec)
     if spec == 0:
         if number(value) is None:
@@ -174,6 +182,8 @@ def _valid_css(value, spec):
 
 
 def _motion_scalar(value, spec):
+    if spec == "repeated":
+        return True if value is True else None
     if spec == "motion_time":
         return number(value)
     if spec in {"iterations", "motion_duration"}:

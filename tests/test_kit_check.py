@@ -865,6 +865,51 @@ class KitCheckTests(unittest.TestCase):
         history = first["anchors"] if prior else None
         return kit.compare(ref, current, set(first["open"]), history)
 
+    def test_repeated_anchor_is_uncomparable(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        anchor = current["anchors"]["heading"]
+        anchor["text"] = build["anchors"]["heading"]["text"]
+        prior = kit._anchor_digests(current)
+        unflagged_digest = prior["heading_type"]
+        anchor["repeated"] = True
+
+        result = kit.compare(ref, current, set(first["open"]), prior)
+
+        self.assertNotEqual(result["anchors"]["heading_type"], unflagged_digest)
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn(
+            "- Heading: can't compare. Another build element has the same tag and text, "
+            "so the check can't tell it is the same element.\n",
+            result["diffs"],
+        )
+
+    def test_repeated_anchor_on_a_never_open_pin_adds_no_note(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = json.loads(json.dumps(ref))
+        build["anchors"]["heading"]["repeated"] = True
+
+        result = kit.compare(ref, build, set())
+
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+        self.assertNotIn("same tag and text", result["diffs"])
+
+    def test_unflagged_anchor_still_counts_as_fixed(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"]["text"] = build["anchors"]["heading"]["text"]
+
+        result = kit.compare(ref, current, set(first["open"]), kit._anchor_digests(current))
+
+        self.assertIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+
     def test_cut_anchor_path_is_uncomparable_with_prior_digest(self):
         path = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
         result = self._deep_anchor_attempt(path)
