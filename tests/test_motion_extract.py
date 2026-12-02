@@ -1208,6 +1208,14 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([row[:4] for row in rows], expected_rows)
                 self.assertEqual(missed, expected_missed)
 
+    def test_scrolltrigger_create_counts_unread_first_argument_with_animation(self):
+        self.assertEqual(motion.extract("ScrollTrigger.create(opts, animation)"), ([], 1))
+        self.assertEqual(motion.extract("ScrollTrigger.create(opts)"), ([], 1))
+        rows, missed = motion.extract("ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)")
+        self.assertIn([".pin", "scrub", 0.5, "s"], [row[:4] for row in rows])
+        self.assertEqual(missed, 0)
+        self.assertEqual(motion.extract("ScrollTrigger.create('.pin',animation)"), ([], 0))
+
     def test_uncertain_options_abstain(self):
         for source in [
             "m.div({transition:{duration:5}, ...overrides})",

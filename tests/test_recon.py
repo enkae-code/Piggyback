@@ -636,6 +636,28 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_counts_scrolltrigger_create_unread_first_argument(self):
+        result = recon.recover(["ScrollTrigger.create(opts,animation)"], CAPTURE)
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]), ([], 1, 0)
+        )
+        result = recon.recover(["ScrollTrigger.create(opts)"], CAPTURE)
+        self.assertEqual((result["values"], result["unvalidated"]), ([], 1))
+        result = recon.recover(
+            ["ScrollTrigger.create({trigger:'.pin',scrub:.5},animation)"], CAPTURE
+        )
+        self.assertIn(
+            (".pin", "scrub", 0.5),
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+        )
+        result = recon.recover(["ScrollTrigger.create('.pin',animation)"], CAPTURE)
+        self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_total_input_refuses_whole_script_before_launch(self):
         with (
             patch.object(recon, "TOTAL_BYTES", 2 * len(GOOD) - 1),

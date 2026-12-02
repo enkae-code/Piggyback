@@ -810,16 +810,27 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def unread_scroll_options(self, i, args):
+        if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
+            return None
+        if i >= 3 and self.w[i - 3] == "." or len(args) not in (1, 2):
+            return None
+        if self.object(*args[0]):
+            return False
+        if self.string_literal(args[0]):
+            return True  # GSAP reads a string as the trigger: there are no options to read
+        self.missed += 1
+        return True
+
     def unread_known_options(self, i, name, args):
+        scroll = self.unread_scroll_options(i, args) if name == "create" else None
+        if scroll is not None:
+            return scroll
         if len(args) != 1 or self.object(*args[0]):
             return False
         receiver = self.w[i - 2] if i >= 2 else ""
         is_new = i > 0 and self.w[i - 1] == "new"
-        if (receiver, name) == ("ScrollTrigger", "create") and self.string_literal(args[0]):
-            return True  # GSAP reads a string as the trigger: there are no options to read
-        if (receiver, name) in {("gsap", "timeline"), ("ScrollTrigger", "create")} or (
-            is_new and name == "Lenis"
-        ):
+        if (receiver, name) == ("gsap", "timeline") or (is_new and name == "Lenis"):
             self.missed += 1
             return True
         return False
