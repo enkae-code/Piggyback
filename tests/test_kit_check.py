@@ -972,7 +972,9 @@ class KitCheckTests(unittest.TestCase):
     def test_cut_anchor_path_on_an_open_pin_stays_open_only(self):
         ref = fp.load(FIXTURES / "ref.json")
         build = fp.load(FIXTURES / "build.json")
-        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 31 + ["h1:1"])
+        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
+        anchor = fp.page_fields(build["anchors"]["heading"], fp.ANCHOR_FIELDS)
+        self.assertIsNotNone(anchor["path"])
         self.assertIn("heading_type", kit._cut_anchor_concepts(build))
 
         result = kit.compare(ref, build, set())
@@ -984,7 +986,9 @@ class KitCheckTests(unittest.TestCase):
     def test_cut_anchor_path_on_a_never_open_pin_adds_no_note(self):
         ref = fp.load(FIXTURES / "ref.json")
         build = json.loads(json.dumps(ref))
-        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 31 + ["h1:1"])
+        build["anchors"]["heading"]["path"] = "#cut>" + ">".join(["div:1"] * 30 + ["h1:1"])
+        anchor = fp.page_fields(build["anchors"]["heading"], fp.ANCHOR_FIELDS)
+        self.assertIsNotNone(anchor["path"])
         self.assertIn("heading_type", kit._cut_anchor_concepts(build))
 
         result = kit.compare(ref, build, set())
