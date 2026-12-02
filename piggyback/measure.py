@@ -673,6 +673,21 @@ def _raw_selection_attrs(snapshot):
     return result
 
 
+def _raw_tags(snapshot):
+    """Lowercase ASCII tag names from the unsanitized first-document node names."""
+    strings, nodes = snapshot["strings"], snapshot["documents"][0]["nodes"]
+    ascii_lower = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+    result = {}
+    for idx, kind in enumerate(nodes["nodeType"]):
+        if kind != 1:
+            continue
+        name = strings[nodes["nodeName"][idx]].translate(ascii_lower)
+        result[str(nodes["backendNodeId"][idx])] = (
+            name if re.fullmatch(r"[a-z][a-z0-9-]{0,59}", name) else None
+        )
+    return result
+
+
 def _save_evidence(page, path):
     """DOM snapshot with computed styles and rects, from the same session, to a JSON file."""
     refuse_links(path)
@@ -692,6 +707,7 @@ def _save_evidence(page, path):
         session.detach()
     class_key = _raw_class_keys(snapshot)
     selection_attrs = _raw_selection_attrs(snapshot)
+    tags = _raw_tags(snapshot)
     publish_json(
         path,
         {
@@ -705,6 +721,7 @@ def _save_evidence(page, path):
             "own_text_length": own_text_length,
             "class_key": class_key,
             "selection_attrs": selection_attrs,
+            "tags": tags,
             "raw_text_kept": _raw_text_kept(snapshot),
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],

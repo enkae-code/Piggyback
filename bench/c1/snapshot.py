@@ -144,9 +144,21 @@ class Snapshot:
                     zip(styles, (self._text(v) for v in layout["styles"][li]), strict=True)
                 )
                 box = self._shift(layout["bounds"][li])
-            tag = self._text(nodes["nodeName"][idx]).lower()
-            shadow = idx in self.shadow
+            has_tag_record = "tags" in evidence
+            tag_record = evidence.get("tags")
             backend = str(self.backend[idx])
+            tag = (
+                tag_record.get(backend, "")
+                if isinstance(tag_record, dict)
+                else ""
+                if has_tag_record
+                else self._text(nodes["nodeName"][idx]).lower()
+            )
+            if has_tag_record and (
+                not isinstance(tag, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,59}", tag)
+            ):
+                tag = ""
+            shadow = idx in self.shadow
             els[idx] = El(
                 idx,
                 tag,

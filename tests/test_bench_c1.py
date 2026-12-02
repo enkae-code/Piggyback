@@ -973,6 +973,31 @@ class FingerprintContract(unittest.TestCase):
         self.assertEqual(score.SLOT_OF_CONCEPT["heading_type"], "heading")
 
 
+class RawTagSelection(unittest.TestCase):
+    def test_tag_facts_keep_near_match_out_of_nav_selection(self):
+        data = evidence(
+            [
+                el("nav\u200b", box=(0, 0, 180, 40)),
+                el("nav", box=(0, 40, 180, 40)),
+            ]
+        )
+        nodes = data["documents"][0]["nodes"]
+        data["strings"][nodes["nodeName"][0]] = "NAV"
+        data["tags"] = {"1": None, "2": "nav"}
+        self.assertEqual(targets.lock_targets(data)["nav"]["box"], [0, 40, 180, 40])
+
+    def test_evidence_without_tag_facts_keeps_existing_reading(self):
+        data = evidence(
+            [
+                el("nav\u200b", box=(0, 0, 180, 40)),
+                el("nav", box=(0, 40, 180, 40)),
+            ]
+        )
+        nodes = data["documents"][0]["nodes"]
+        data["strings"][nodes["nodeName"][0]] = "NAV"
+        self.assertEqual(targets.lock_targets(data)["nav"]["box"], [0, 0, 180, 40])
+
+
 FIXTURE = REPO / "tests" / "fixtures" / "c1"
 RECEIPT = "2026-01-01T00:00:00+00:00"
 
