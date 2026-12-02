@@ -468,6 +468,11 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 1)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'
