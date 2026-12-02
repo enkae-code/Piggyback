@@ -46,6 +46,27 @@ class MotionExtractTests(unittest.TestCase):
         self.assertEqual([(row[1], row[2], row[3]) for row in rows], [("duration", 1.5, "s")])
         self.assertEqual(unread, 0)
 
+    def test_motion_keyframe_keys_do_not_count_unread_fields(self):
+        cases = {
+            "animate('.box',{...from,x:100},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 41, 44]],
+                0,
+            ),
+            "animate('.box',{opacity},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 35, 38]],
+                0,
+            ),
+            "animate('.box',{[k]:1},{duration:1.5})": (
+                [[".box", "duration", 1.5, "s", 33, 36]],
+                0,
+            ),
+            "animate(subject,({repeat:1}),{duration:1.5,repeat:tx})": ([], 1),
+            "animate(subject,{...{},repeat:1},{duration:1.5,repeat:tx})": ([], 1),
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(motion.extract(source), expected)
+
     def test_animated_value_transition_key_withholds_outer_options(self):
         for transition in ("tx", "(tx)"):
             with self.subTest(transition=transition):

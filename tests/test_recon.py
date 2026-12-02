@@ -500,7 +500,7 @@ class ReconTests(unittest.TestCase):
             if row["property"] == "duration"
         ]
         self.assertEqual(durations, [(".box", 0.8)])
-        self.assertGreaterEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unvalidated"], 1)
         self.assertEqual(result["unmeasured_scripts"], 0)
 
     @unittest.skipIf(
@@ -523,7 +523,28 @@ class ReconTests(unittest.TestCase):
                     if row["property"] == "duration"
                 ]
                 self.assertEqual(durations, [(".box", 0.8)])
-                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_motion_keyframes_without_counting_them(self):
+        cases = (
+            ("animate('.box',{...from,x:100},{duration:1.5})", [(".box", "duration", 1.5, "s")], 0),
+            ("animate(subject,({repeat:1}),{duration:1.5,repeat:tx})", [], 1),
+        )
+        for source, expected, unread in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                values = [
+                    (row["target"], row["property"], row["value"], row["unit"])
+                    for row in result["values"]
+                ]
+                self.assertEqual(values, expected)
+                self.assertEqual(result["unvalidated"], unread)
                 self.assertEqual(result["unmeasured_scripts"], 0)
 
     @unittest.skipIf(

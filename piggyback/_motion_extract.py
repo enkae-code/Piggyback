@@ -790,11 +790,25 @@ class _Scan:
         if name == "Lenis" or keys & {"lerp", "duration"} and keys & _LENIS_ONLY:
             self.lenis_props(g)
 
+    def motion_keyframe_keys(self, arg):
+        a, b = arg
+        while a < b and self.w[a] == "(" and self.ends.get(a) == b - 1:
+            a += 1
+            b -= 1
+        if not self.object(a, b):
+            return set()
+        keys = set()
+        for start, end in self.fields(a):
+            word = self.w[start]
+            key = _string(word) if word.startswith(("'", '"')) else word
+            if start + 1 < end and self.w[start + 1] == ":" and key.isidentifier():
+                keys.add(key)
+            elif end == start + 1 and word.isidentifier():
+                keys.add(word)
+        return keys
+
     def motion_animate(self, args):
-        keyframes = args[1]
-        animated_keys = (
-            {key for key, _, _ in self.items(keyframes[0])} if self.object(*keyframes) else set()
-        )
+        animated_keys = self.motion_keyframe_keys(args[1])
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
 
     def call_method(self, i, name, args):
