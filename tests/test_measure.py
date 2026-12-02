@@ -41,6 +41,70 @@ class RawTextKeptTests(unittest.TestCase):
         self.assertEqual(page_text.call_count, 1)
 
 
+class RawTagTests(unittest.TestCase):
+    def test_writer_records_raw_names_before_string_sanitizing(self):
+        snapshot = {
+            "strings": ["NAV", "NAV\u200b"],
+            "documents": [
+                {
+                    "nodes": {
+                        "nodeType": [1, 1],
+                        "nodeName": [0, 1],
+                        "nodeValue": [-1, -1],
+                        "backendNodeId": [1, 2],
+                        "parentIndex": [-1, -1],
+                    }
+                }
+            ],
+        }
+        session = mock.Mock()
+        session.send.return_value = snapshot
+        page = mock.Mock()
+        page.context.new_cdp_session.return_value = session
+        page.evaluate.return_value = {
+            "url": URL,
+            "title": "",
+            "scroll": [0, 0],
+            "viewport": [1440, 900],
+            "text": "",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            measure_mod._save_evidence(page, path)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["tags"], {"1": "nav", "2": None})
+        self.assertEqual(saved["strings"], ["NAV", "NAV"])
+
+    def test_raw_tags_accept_only_ascii_html_names(self):
+        snapshot = {
+            "strings": ["NAV", "NAV\u200b"],
+            "documents": [
+                {"nodes": {"nodeType": [1, 1], "nodeName": [0, 1], "backendNodeId": [1, 2]}}
+            ],
+        }
+        self.assertEqual(measure_mod._raw_tags(snapshot), {"1": "nav", "2": None})
+
+    def test_writer_records_bounded_layout_width(self):
+        snapshot = {"strings": [], "documents": [{"nodes": {"nodeType": []}}]}
+        session = mock.Mock()
+        session.send.return_value = snapshot
+        page = mock.Mock()
+        page.context.new_cdp_session.return_value = session
+        page.evaluate.return_value = {
+            "url": URL,
+            "title": "",
+            "scroll": [0, 0],
+            "viewport": [1440, 900],
+            "layout": [1100],
+            "text": "",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            measure_mod._save_evidence(page, path)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["page"]["layout"], [1100])
+
+
 class FakePage:
     def __init__(self, on_shot):
         self.url = URL

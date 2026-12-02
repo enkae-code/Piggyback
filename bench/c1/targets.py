@@ -216,7 +216,8 @@ def _nav(snap, els):
 def lock_targets(evidence):
     """Expected target per slot for one side: a dict, or {"absent": True} when none qualifies."""
     snap = Snapshot(evidence)
-    vw, vh = snap.viewport
+    # Live capture clips every box at clientWidth (measure.js VW), not the window width.
+    vw, vh = snap.layout_width, snap.viewport[1]
     els = [el for el in snap.elements() if visible(el, vw, vh)]
     targets = {
         "heading": _heading(snap, els, vw, vh),

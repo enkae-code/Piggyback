@@ -225,6 +225,26 @@ class TargetRules(unittest.TestCase):
         lead = el("p", box=(0, 40, 300, 40), text="q" * 40)
         self.assertEqual(target_of([crossing, lead], "body")["text"], "q" * 40)
 
+    def test_body_eligibility_uses_layout_width_with_viewport_fallback(self):
+        first = el("p", box=(1000, 40, 200, 40), text="a" * 40)
+        second = el("p", box=(100, 100, 200, 40), text="b" * 40)
+        data = evidence([first, second], viewport=(1440, 900))
+        data["page"]["layout"] = [1100]
+        self.assertEqual(targets.lock_targets(data)["body"]["text"], "b" * 40)
+        data["page"].pop("layout")
+        self.assertEqual(targets.lock_targets(data)["body"]["text"], "a" * 40)
+
+    def test_heading_visibility_uses_layout_width(self):
+        # Live capture clips every box at clientWidth (measure.js clipArea): one beyond the
+        # layout width has no area there, so it can't be the heading.
+        wide = el("h1", box=(1200, 0, 200, 60), text="wide", font_size="60px")
+        inside = el("h2", box=(0, 100, 300, 40), text="inside", font_size="30px")
+        data = evidence([wide, inside], viewport=(1440, 900))
+        data["page"]["layout"] = [1100]
+        self.assertEqual(targets.lock_targets(data)["heading"]["tag"], "h2")
+        data["page"].pop("layout")
+        self.assertEqual(targets.lock_targets(data)["heading"]["tag"], "h1")
+
     def test_body_takes_div_text_in_the_first_screen_not_a_p_below_the_fold(self):
         below = el("p", box=(0, 1000, 300, 20), text="p" * 40)
         lead = el("div", box=(0, 0, 600, 60), text="d" * 40)
@@ -971,6 +991,31 @@ class FingerprintContract(unittest.TestCase):
         self.assertIsNotNone(gap)
         self.assertIsNotNone(fp)
         self.assertEqual(score.SLOT_OF_CONCEPT["heading_type"], "heading")
+
+
+class RawTagSelection(unittest.TestCase):
+    def test_tag_facts_keep_near_match_out_of_nav_selection(self):
+        data = evidence(
+            [
+                el("nav\u200b", box=(0, 0, 180, 40)),
+                el("nav", box=(0, 40, 180, 40)),
+            ]
+        )
+        nodes = data["documents"][0]["nodes"]
+        data["strings"][nodes["nodeName"][0]] = "NAV"
+        data["tags"] = {"1": None, "2": "nav"}
+        self.assertEqual(targets.lock_targets(data)["nav"]["box"], [0, 40, 180, 40])
+
+    def test_evidence_without_tag_facts_keeps_existing_reading(self):
+        data = evidence(
+            [
+                el("nav\u200b", box=(0, 0, 180, 40)),
+                el("nav", box=(0, 40, 180, 40)),
+            ]
+        )
+        nodes = data["documents"][0]["nodes"]
+        data["strings"][nodes["nodeName"][0]] = "NAV"
+        self.assertEqual(targets.lock_targets(data)["nav"]["box"], [0, 0, 180, 40])
 
 
 FIXTURE = REPO / "tests" / "fixtures" / "c1"
