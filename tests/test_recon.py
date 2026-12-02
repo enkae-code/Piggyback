@@ -25,6 +25,27 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_gsap_timeline_publishes_delay_and_defaults_only(self):
+        source = (
+            "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
+            "defaults:{duration:.25}}).to('.a',{x:1});"
+            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
+            "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
+        )
+        result = recon.recover([source], CAPTURE)
+        values = [(row["property"], row["value"], row["unit"]) for row in result["values"]]
+        self.assertIn(("delay", 0.5, "s"), values)
+        self.assertIn(("duration", 0.25, "s"), values)
+        self.assertIn(("duration", 2.0, "s"), values)
+        self.assertIn(("ease", "linear", "name"), values)
+        self.assertTrue(any(row["property"] == "start" for row in result["values"]))
+        self.assertEqual(result["unvalidated"], 3)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_scrolltrigger_create_with_animation_uses_first_argument(self):
         cases = (
             (
@@ -441,6 +462,12 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_variable_motion_override(self):
+        src = "const tx={duration:.2};animate('.box',{x:100},{x:tx,duration:1.5})"
+        result = recon.recover([src], "c" * 32)
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+
     def test_real_worker_rows_all_have_matching_spans(self):
         source = (
             '/* 🎈 */e.to(t,{duration:.8,ease:"power2.out"});'

@@ -11,6 +11,22 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recon"
 
 
 class MotionExtractTests(unittest.TestCase):
+    def test_gsap_timeline_publishes_delay_and_defaults_only(self):
+        source = (
+            "gsap.timeline({duration:2,delay:.5,ease:'linear',stagger:.125,"
+            "defaults:{duration:.25}}).to('.a',{x:1});"
+            "gsap.to('.a',{x:1,duration:2,ease:'linear'});"
+            "gsap.timeline({scrollTrigger:{trigger:'.a',start:'top top'}})"
+        )
+        rows, unread = motion.extract(source)
+        values = [(row[1], row[2], row[3]) for row in rows]
+        self.assertIn(("delay", 0.5, "s"), values)
+        self.assertIn(("duration", 0.25, "s"), values)
+        self.assertIn(("duration", 2.0, "s"), values)
+        self.assertIn(("ease", "linear", "name"), values)
+        self.assertTrue(any(row[1] == "start" for row in rows))
+        self.assertEqual(unread, 3)
+
     def test_motion_options_follow_the_selected_generator(self):
         cases = {
             (
@@ -160,11 +176,42 @@ class MotionExtractTests(unittest.TestCase):
                 self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
                 self.assertEqual(actual_unread, unread)
 
+    def test_motion_override_by_variable_or_expression_withholds_outer_options(self):
+        values = {
+            "variable": "tx",
+            "ternary": "fast?{duration:.2}:{duration:.4}",
+            "parenthesized": "({duration:.2})",
+        }
+        for name, value in values.items():
+            for prefix, suffix in (
+                ("animate('.box',{x:100},{x:", ",duration:1.5,ease:'linear'})"),
+                ("m.div({transition:{x:", ",duration:1.5,ease:'linear'}})"),
+            ):
+                source = "const tx={duration:.2};" + prefix + value + suffix
+                with self.subTest(name=name, prefix=prefix):
+                    rows, unread = motion.extract(source)
+                    self.assertEqual(rows, [])
+                    self.assertEqual(unread, 2)
+
     def test_lenis_duration_or_easing_takes_precedence_over_lerp(self):
         cases = {
             "new Lenis({lerp: .12, duration: 1.6})": ([("duration", 1.6, "s")], 1),
             "new Lenis({lerp: .12, easing: t => t})": ([], 1),
             "new Lenis({lerp: .12})": ([("lerp", 0.12, "number")], 0),
+        }
+        for source, (expected, unread) in cases.items():
+            with self.subTest(source=source):
+                rows, actual_unread = motion.extract(source)
+                self.assertEqual([(r[1], r[2], r[3]) for r in rows], expected)
+                self.assertEqual(actual_unread, unread)
+
+    def test_lenis_literal_zero_turns_its_mode_off(self):
+        cases = {
+            "new Lenis({lerp:.12,duration:0})": ([("lerp", 0.12, "number")], 1),
+            "new Lenis({lerp:0})": ([], 1),
+            "new Lenis({duration:0})": ([], 1),
+            "new Lenis({lerp:.12})": ([("lerp", 0.12, "number")], 0),
+            "new Lenis({lerp:.12,duration:1.2})": ([("duration", 1.2, "s")], 1),
         }
         for source, (expected, unread) in cases.items():
             with self.subTest(source=source):
