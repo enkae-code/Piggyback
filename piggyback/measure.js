@@ -290,17 +290,26 @@
     }
     return steps.length > 32 ? `#cut>${steps.slice(-31).join(">")}` : steps.join(">");
   };
+  // The text fingerprint.page_text() keeps: control, format and invisible characters become
+  // spaces, whitespace collapses. The anchor digest hashes that text, so the repeat check
+  // compares it too. ponytail: \p{C} follows the browser's Unicode version, not Python's.
+  const HIDDEN =
+    /[\p{C}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u034f\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800]/gu;
+  const keptText = (el) => seenTextOf(el).replace(HIDDEN, " ").replace(/\s+/g, " ").trim();
+  // Another element with the same tag and kept text. Tags compare as names, never as CSS
+  // selectors: "x:nav" is a valid tag name and an invalid selector.
+  const repeatedAnchor = (el) => {
+    const text = keptText(el);
+    return [...document.getElementsByTagName("*")].some(
+      (other) => other !== el && other.tagName === el.tagName && keptText(other) === text,
+    );
+  };
   const describe = (b, ink = false) =>
     b && {
       tag: b.tag.toLowerCase(),
       path: pathOf(b.el),
       text: seenTextOf(b.el),
-      ...(document.querySelectorAll(b.tag.toLowerCase()).length > 1 &&
-      [...document.querySelectorAll(b.tag.toLowerCase())].some(
-        (el) => el !== b.el && seenTextOf(el) === seenTextOf(b.el),
-      )
-        ? { repeated: true }
-        : {}),
+      ...(repeatedAnchor(b.el) ? { repeated: true } : {}),
       font_size: b.cs.fontSize,
       line_height: b.cs.lineHeight,
       letter_spacing: b.cs.letterSpacing,
