@@ -45,6 +45,7 @@ class El:
     boxes: list = field(default_factory=list)  # boxes of the text under this element
     shadow: bool = False  # shadow-tree element: transparent to walks, never a candidate
     selection: dict | None = None
+    tag_id: int | None = None
 
 
 class Snapshot:
@@ -75,6 +76,20 @@ class Snapshot:
                 if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
             }
             if isinstance(raw_class_keys, dict)
+            else None
+        )
+        raw_tag_ids = evidence.get("tag_ids")
+        self.tag_id_record = (
+            {
+                key: value
+                for key, value in raw_tag_ids.items()
+                if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
+            }
+            if isinstance(raw_tag_ids, dict)
+            and all(
+                isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
+                for key, value in raw_tag_ids.items()
+            )
             else None
         )
         raw_selection = evidence.get("selection_attrs")
@@ -172,6 +187,7 @@ class Snapshot:
                 selection=self.selection_attrs.get(backend, {})
                 if self.selection_attrs is not None
                 else None,
+                tag_id=self.tag_id_record.get(backend) if self.tag_id_record is not None else None,
             )
         return els
 

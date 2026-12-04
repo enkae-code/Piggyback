@@ -689,6 +689,17 @@ def _raw_tags(snapshot):
     return result
 
 
+def _raw_tag_ids(snapshot):
+    """Opaque equality ids for raw node names, keyed by backend node id."""
+    strings, nodes = snapshot["strings"], snapshot["documents"][0]["nodes"]
+    ids, result = {}, {}
+    for idx, kind in enumerate(nodes["nodeType"]):
+        if kind == 1:
+            name = strings[nodes["nodeName"][idx]]
+            result[str(nodes["backendNodeId"][idx])] = ids.setdefault(name, len(ids))
+    return result
+
+
 def _save_evidence(page, path):
     """DOM snapshot with computed styles and rects, from the same session, to a JSON file."""
     refuse_links(path)
@@ -709,6 +720,7 @@ def _save_evidence(page, path):
     class_key = _raw_class_keys(snapshot)
     selection_attrs = _raw_selection_attrs(snapshot)
     tags = _raw_tags(snapshot)
+    tag_ids = _raw_tag_ids(snapshot)
     publish_json(
         path,
         {
@@ -730,6 +742,7 @@ def _save_evidence(page, path):
             "class_key": class_key,
             "selection_attrs": selection_attrs,
             "tags": tags,
+            "tag_ids": tag_ids,
             "raw_text_kept": _raw_text_kept(snapshot),
             **snapshot,
             "strings": [page_text(s, 4000) for s in snapshot["strings"]],
