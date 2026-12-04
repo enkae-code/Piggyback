@@ -851,21 +851,32 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def member_dot(self, i):
+        return self.w[i] == "." or (
+            self.w[i] == "?" and i + 1 < len(self.w) and self.w[i + 1] == "."
+        )
+
     def browser_global_scrolltrigger(self, i):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        dot = trigger - 1
+        receiver = dot - (2 if self.w[dot - 1] == "?" else 1)
         return (
-            i >= 4
-            and self.w[i - 4] in {"window", "globalThis", "self"}
-            and (i < 5 or self.w[i - 5] != ".")
+            receiver >= 0
+            and self.w[receiver] in {"window", "globalThis", "self"}
+            and (receiver == 0 or not self.member_dot(receiver - 1))
+            and self.member_dot(dot)
         )
 
     def bundled_scrolltrigger(self, i, args):
         """A qualified two-argument call is GSAP's own bundled code (round 8), unless the
         qualifier is a browser global."""
-        qualified = i >= 3 and self.w[i - 3] == "."
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        qualified = trigger >= 2 and self.member_dot(trigger - 1)
         return len(args) == 2 and qualified and not self.browser_global_scrolltrigger(i)
 
     def unread_scroll_options(self, i, args):
-        if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        if trigger < 0 or self.w[trigger] != "ScrollTrigger" or not self.member_dot(trigger + 1):
             return None
         if len(args) not in (1, 2) or self.bundled_scrolltrigger(i, args):
             return None
@@ -938,13 +949,17 @@ class _Scan:
         else:
             self.missed += 1
 
+    def is_scrolltrigger_create(self, i):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
+
     def is_call(self, i, name):
         if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
         if name == "create":
-            return self.w[max(0, i - 2) : i] == ["ScrollTrigger", "."]
+            return self.is_scrolltrigger_create(i)
         if name == "animate":
             return True
         return i > 0 and self.w[i - 1] == "new"
