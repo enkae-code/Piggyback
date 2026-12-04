@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from piggyback import __version__
+from piggyback import kit as kit_mod
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "clean_install.py"
 
@@ -1297,6 +1298,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         image_fault=None,
         expect_no_cold_manifest=False,
         absent_failure=None,
+        kit_root_link=False,
     ):
         import json
         import sys
@@ -1312,7 +1314,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             wheel.touch()
             out = root / "out"
             calls = []
+            reads = []
+            original_read_plain = kit_mod.read_plain
             doctor_calls = 0
+
+            def read_plain(path, *args, **kwargs):
+                reads.append(Path(path).name)
+                return original_read_plain(path, *args, **kwargs)
 
             def run(argv, **kwargs):
                 nonlocal doctor_calls
@@ -1361,6 +1369,10 @@ class CleanInstallParsingTests(unittest.TestCase):
                     (kit / "kit.json").write_text(
                         json.dumps({"piggyback": __version__, "stages": {}, "artifacts": artifacts})
                     )
+                    if kit_root_link:
+                        real_kit = kit.with_name(f"{kit.name}-real")
+                        kit.rename(real_kit)
+                        kit.symlink_to(real_kit, target_is_directory=True)
                 return SimpleNamespace(returncode=0, stdout=output)
 
             with (
@@ -1368,6 +1380,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     clean_install.shutil, "which", side_effect=lambda name, **_kw: f"/stub/{name}"
                 ),
                 patch.object(clean_install.subprocess, "run", side_effect=run),
+                patch.object(kit_mod, "read_plain", side_effect=read_plain),
                 patch.object(clean_install.platform, "platform", return_value="stub"),
                 patch.object(
                     sys,
@@ -1388,9 +1401,16 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertEqual(status, expected_status)
             engine = f"piggyback-design[measure] @ {wheel.as_uri()}"
             engine_calls = [argv for argv in calls if argv[0] == "uvx" and "piggyback" in argv]
+            if kit_root_link:
+                self.assertEqual(reads, [])
+                self.assertFalse((out / "CHECK.md").exists())
+                self.assertFalse((out / "kit.json").exists())
             self.assertTrue(any("doctor" in argv for argv in engine_calls))
             self.assertTrue(any("kit" in argv and "check" not in argv for argv in engine_calls))
-            self.assertTrue(any("kit" in argv and "check" in argv for argv in engine_calls))
+            self.assertEqual(
+                any("kit" in argv and "check" in argv for argv in engine_calls),
+                not kit_root_link,
+            )
             for argv in engine_calls:
                 self.assertEqual(argv[argv.index("--from") + 1], engine)
             browser = next(argv for argv in calls if "playwright" in argv and "install" in argv)
@@ -1415,6 +1435,17 @@ class CleanInstallParsingTests(unittest.TestCase):
                 self.assertNotIn(absent_failure, summary["failures"])
             if expect_no_cold_manifest:
                 self.assertFalse((out / "kit.json").exists())
+
+    @unittest.skipIf(os.name == "nt", "directory symlinks require privileges on Windows")
+    def test_main_rejects_kit_root_symlink_before_reading_or_archiving(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            expected_status=1,
+            expected_failure="kit-cold-validation",
+            kit_root_link=True,
+        )
 
     def test_main_reports_a_cold_browser_started_after_install(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
@@ -1549,7 +1580,6 @@ class CleanInstallParsingTests(unittest.TestCase):
                         side_effect=lambda name, **_kw: f"/stub/{name}",
                     ),
                     patch.object(clean_install.subprocess, "run", side_effect=run),
-                    # On macOS, platform.platform() runs `file` through the stubbed run.
                     patch.object(clean_install.platform, "platform", return_value="stub"),
                     patch.object(
                         sys,
