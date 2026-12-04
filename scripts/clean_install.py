@@ -183,26 +183,23 @@ def doctor_plug_findings(output, root, pins, windows):
     return failed
 
 
+def plain_directory(path):
+    try:
+        info = Path(path).lstat()
+    except OSError:
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and not getattr(info, "st_reparse_tag", 0)
+        and not getattr(info, "st_file_attributes", 0) & reparse
+    )
+
+
 def required_image_findings(kit, artifacts):
     required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
     failures = []
-    try:
-        kit_info = kit.lstat()
-        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-        if (
-            not stat.S_ISDIR(kit_info.st_mode)
-            or getattr(kit_info, "st_reparse_tag", 0)
-            or getattr(kit_info, "st_file_attributes", 0) & reparse
-        ):
-            return list(required)
-        scroll_info = (kit / "scroll").lstat()
-        if (
-            not stat.S_ISDIR(scroll_info.st_mode)
-            or getattr(scroll_info, "st_reparse_tag", 0)
-            or getattr(scroll_info, "st_file_attributes", 0) & reparse
-        ):
-            return list(required)
-    except OSError:
+    if not plain_directory(kit) or not plain_directory(kit / "scroll"):
         return list(required)
     if not isinstance(artifacts, dict):
         return list(required)
@@ -618,6 +615,8 @@ def _main():
         manifest_snapshot = None
         stages_passed = False
         try:
+            if not plain_directory(kit):
+                raise ValueError("kit root is not a plain directory")
             raw_manifest = kit_mod.read_plain(kit / "kit.json", kit_mod.KIT_JSON_MAX)
             if raw_manifest is None:
                 raise ValueError("kit.json is not a plain file")
@@ -658,12 +657,18 @@ def _main():
                 "--workspace",
                 str(root / "site"),
             ]
-            if spec
+            if spec and plain_directory(kit)
             else None
         )
+        if spec and check_cmd is None:
+            failures.append(f"kit-{label}-validation")
         step(f"check-{label}", check_cmd, timeout=600) if check_cmd else None
         try:
-            check_snapshot = kit_mod.read_plain(kit / "CHECK.md", kit_mod.CHECK_MAX)
+            check_snapshot = (
+                kit_mod.read_plain(kit / "CHECK.md", kit_mod.CHECK_MAX)
+                if plain_directory(kit)
+                else None
+            )
         except (OSError, ValueError):
             check_snapshot = None
         check_valid = check_snapshot is not None and not check_validation_findings(
