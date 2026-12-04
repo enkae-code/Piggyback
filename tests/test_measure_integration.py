@@ -16,6 +16,7 @@ from unittest import mock
 if importlib.util.find_spec("playwright") is None:
     raise unittest.SkipTest("playwright not installed; run with the measure extra")
 
+from bench.c1.targets import lock_targets  # noqa: E402
 from piggyback.browser import ARGS  # noqa: E402
 from piggyback.cli import main  # noqa: E402
 from piggyback.kit import _anchor_digests, ref_viewport  # noqa: E402
@@ -247,6 +248,20 @@ class MeasureIntegration(unittest.TestCase):
             result["capture"]["effective_viewport"]["window"][0],
             result["capture"]["viewport"]["width"],
         )
+
+    def test_quirks_layout_width_in_saved_c1_evidence_locks_the_live_anchor(self):
+        url = f"{self.base}/quirks-root-wide-anchors.html"
+        live = measure(url, allow_loopback=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence_path = Path(tmp) / "evidence.json"
+            measure(url, allow_loopback=True, evidence=evidence_path)
+            saved = json.loads(evidence_path.read_text(encoding="utf-8"))
+
+        self.assertNotEqual(saved["page"]["layout"][0], saved["page"]["viewport"][0])
+        locked = lock_targets(saved)["heading"]
+        live_heading = live["anchors"]["heading"]
+        self.assertEqual(locked["tag"], live_heading["tag"])
+        self.assertEqual(locked["text"], live_heading["text"])
 
     def test_quirks_root_past_the_window_limit_is_captured_and_recorded(self):
         # The 3,840 px limit is for the window Piggyback asks for, not the page's own layout.
