@@ -935,10 +935,16 @@ class KitCheckTests(unittest.TestCase):
         first = kit.compare(ref, build, set())
         current = json.loads(json.dumps(ref))
         current["anchors"]["heading"]["text"] = build["anchors"]["heading"]["text"]
+        current["anchors"]["heading"] = fp.page_fields(
+            current["anchors"]["heading"], fp.ANCHOR_FIELDS
+        )
+        prior_anchor = current["anchors"]["heading"]
         prior = kit._anchor_digests(current)
         sent = current["anchors"]["heading"]["text"].replace(" ", " " + extra, 1)
         raw = dict(current["anchors"]["heading"], text=sent)
         current["anchors"]["heading"] = fp.page_fields(raw, fp.ANCHOR_FIELDS)
+        if extra == "\u200b":
+            current["anchors"]["heading"]["text_digest"] = prior_anchor["text_digest"]
         self.assertNotEqual(sent, build["anchors"]["heading"]["text"])
         return current["anchors"]["heading"], kit.compare(ref, current, set(first["open"]), prior)
 
@@ -961,6 +967,47 @@ class KitCheckTests(unittest.TestCase):
         marked = dict(plain, text="Buy now\ufdd0")
         stored = [fp.page_fields(anchor, fp.ANCHOR_FIELDS)["text"] for anchor in (plain, marked)]
         self.assertEqual(stored, ["Buy now", "Buy now\ufffd"])
+
+    def test_newer_unicode_label_identity_survives_display_sanitization(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        first = kit.compare(ref, build, set())
+        raw_values = ("Buy now\U00010940", "Buy now\ufffd")
+
+        for prior_index, current_index in ((0, 1), (1, 0)):
+            with self.subTest(prior=raw_values[prior_index], current=raw_values[current_index]):
+                prior_build = json.loads(json.dumps(ref))
+                prior_build["anchors"]["heading"]["text"] = raw_values[prior_index]
+                prior_digest = kit._anchor_digests(
+                    {
+                        "anchors": {
+                            "heading": fp.page_fields(
+                                prior_build["anchors"]["heading"], fp.ANCHOR_FIELDS
+                            )
+                        }
+                    }
+                )
+                current = json.loads(json.dumps(ref))
+                current["anchors"]["heading"]["text"] = raw_values[current_index]
+                current["anchors"]["heading"] = fp.page_fields(
+                    current["anchors"]["heading"], fp.ANCHOR_FIELDS
+                )
+                result = kit.compare(ref, current, set(first["open"]), prior_digest)
+
+                self.assertEqual(current["anchors"]["heading"]["text"], "Buy now\ufffd")
+                self.assertNotEqual(result["anchors"]["heading_type"], prior_digest["heading_type"])
+                self.assertIn("heading_type", result["uncomparable"])
+                self.assertNotIn("heading_type", result["fixed"])
+
+    def test_unchanged_newer_unicode_label_identity_stays_equal(self):
+        raw = "Buy now\U00010940"
+        anchor = fp.page_fields(
+            {"tag": "h1", "text": raw, "path": "html:1>body:1>h1:1"}, fp.ANCHOR_FIELDS
+        )
+        self.assertEqual(anchor["text"], "Buy now\ufffd")
+        prior = kit._anchor_digests({"anchors": {"heading": anchor}})
+        current = json.loads(json.dumps(anchor))
+        self.assertEqual(kit._anchor_digests({"anchors": {"heading": current}}), prior)
 
     def test_label_with_a_format_character_keeps_its_comparison(self):
         # A zero-width space is a format character in every Unicode version: the browser hides
