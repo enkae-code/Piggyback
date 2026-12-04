@@ -945,6 +945,12 @@ def _anchor_digests(build):
         concept: hashlib.sha256(
             (
                 f"{anchor.get('tag', '')}\0{anchor.get('text', '')}"
+                + (
+                    f"\0{anchor['text_digest']}"
+                    if isinstance(anchor.get("text_digest"), str)
+                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
+                    else ""
+                )
                 + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
                 + ("\0repeated" if anchor.get("repeated") is True else "")
             ).encode("utf-8")

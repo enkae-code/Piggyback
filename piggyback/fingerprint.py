@@ -1,5 +1,6 @@
 """Read `piggyback measure` fingerprints. Every value is untrusted page data."""
 
+import hashlib
 import json
 import math
 import re
@@ -223,9 +224,9 @@ def _page_object(value, fields):
     if fields is CAPTURE_FIELDS["motion"][0] and _motion_projection_is_lossy(value, projected):
         projected["lossy"] = True
     if fields is ANCHOR_FIELDS and isinstance(value.get("text"), str):
-        # measure.js hides \p{C} by the browser's Unicode version, page_text by Python's. A
-        # character this Python reads as unassigned may be one the browser kept, telling two
-        # labels apart in its repeat check: keep them apart here too, as U+FFFD.
+        projected["text_digest"] = hashlib.sha256(value["text"][:80].encode("utf-8")).hexdigest()[
+            :16
+        ]
         marked = "".join("\ufffd" if unicodedata.category(c) == "Cn" else c for c in value["text"])
         projected["text"] = page_fields(marked, fields["text"])
     return projected
