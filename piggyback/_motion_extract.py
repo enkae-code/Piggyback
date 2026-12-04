@@ -370,6 +370,26 @@ class _Lexer:
         self.offsets.append(start)
 
 
+_UNICODE_ESCAPE = re.compile(r"\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})")
+
+
+def _decode_key(word):
+    out = []
+    end = 0
+    for match in _UNICODE_ESCAPE.finditer(word):
+        if "\\u" in word[end : match.start()]:
+            return None
+        codepoint = int(match.group(1) or match.group(2), 16)
+        if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return None
+        out.extend((word[end : match.start()], chr(codepoint)))
+        end = match.end()
+    if "\\u" in word[end:]:
+        return None
+    out.append(word[end:])
+    return "".join(out)
+
+
 def _string(word):
     return word[1:-1] if word.startswith(('"', "'")) else None
 
@@ -577,7 +597,7 @@ class _Scan:
         return {"duration", "delay", "ease"}
 
     def motion_override(self, items, animated_keys=()):
-        return any(
+        return "?" in animated_keys or any(
             key == "default"
             or key in animated_keys
             or self.object(a, b)
@@ -798,10 +818,15 @@ class _Scan:
     def field_key(self, start, end):
         """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
         word = self.w[start]
-        if end == start + 1:
-            return word if word.isidentifier() else None
-        key = _string(word) or word
-        return key if self.w[start + 1] == ":" and key.isidentifier() else None
+        raw = _string(word)
+        key = raw if raw is not None else word
+        if "\\u" in key:
+            key = _decode_key(key)
+            if key is None:
+                return "?"
+        if not key.isidentifier():
+            return None
+        return key if end == start + 1 or self.w[start + 1] == ":" else None
 
     def motion_keyframe_keys(self, arg):
         a, b = self.unwrap_parens(*arg)
@@ -826,21 +851,32 @@ class _Scan:
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
+    def member_dot(self, i):
+        return self.w[i] == "." or (
+            self.w[i] == "?" and i + 1 < len(self.w) and self.w[i + 1] == "."
+        )
+
     def browser_global_scrolltrigger(self, i):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        dot = trigger - 1
+        receiver = dot - (2 if self.w[dot - 1] == "?" else 1)
         return (
-            i >= 4
-            and self.w[i - 4] in {"window", "globalThis", "self"}
-            and (i < 5 or self.w[i - 5] != ".")
+            receiver >= 0
+            and self.w[receiver] in {"window", "globalThis", "self"}
+            and (receiver == 0 or not self.member_dot(receiver - 1))
+            and self.member_dot(dot)
         )
 
     def bundled_scrolltrigger(self, i, args):
         """A qualified two-argument call is GSAP's own bundled code (round 8), unless the
         qualifier is a browser global."""
-        qualified = i >= 3 and self.w[i - 3] == "."
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        qualified = trigger >= 2 and self.member_dot(trigger - 1)
         return len(args) == 2 and qualified and not self.browser_global_scrolltrigger(i)
 
     def unread_scroll_options(self, i, args):
-        if not (i >= 2 and self.w[i - 2] == "ScrollTrigger" and self.w[i - 1] == "."):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        if trigger < 0 or self.w[trigger] != "ScrollTrigger" or not self.member_dot(trigger + 1):
             return None
         if len(args) not in (1, 2) or self.bundled_scrolltrigger(i, args):
             return None
@@ -913,13 +949,17 @@ class _Scan:
         else:
             self.missed += 1
 
+    def is_scrolltrigger_create(self, i):
+        trigger = i - 3 if self.w[i - 2] == "?" else i - 2
+        return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
+
     def is_call(self, i, name):
         if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
         if name == "create":
-            return self.w[max(0, i - 2) : i] == ["ScrollTrigger", "."]
+            return self.is_scrolltrigger_create(i)
         if name == "animate":
             return True
         return i > 0 and self.w[i - 1] == "new"
