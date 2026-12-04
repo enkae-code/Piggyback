@@ -370,6 +370,26 @@ class _Lexer:
         self.offsets.append(start)
 
 
+_UNICODE_ESCAPE = re.compile(r"\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})")
+
+
+def _decode_key(word):
+    out = []
+    end = 0
+    for match in _UNICODE_ESCAPE.finditer(word):
+        if "\\u" in word[end : match.start()]:
+            return None
+        codepoint = int(match.group(1) or match.group(2), 16)
+        if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return None
+        out.extend((word[end : match.start()], chr(codepoint)))
+        end = match.end()
+    if "\\u" in word[end:]:
+        return None
+    out.append(word[end:])
+    return "".join(out)
+
+
 def _string(word):
     return word[1:-1] if word.startswith(('"', "'")) else None
 
@@ -577,7 +597,7 @@ class _Scan:
         return {"duration", "delay", "ease"}
 
     def motion_override(self, items, animated_keys=()):
-        return any(
+        return "?" in animated_keys or any(
             key == "default"
             or key in animated_keys
             or self.object(a, b)
@@ -798,10 +818,15 @@ class _Scan:
     def field_key(self, start, end):
         """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
         word = self.w[start]
-        if end == start + 1:
-            return word if word.isidentifier() else None
-        key = _string(word) or word
-        return key if self.w[start + 1] == ":" and key.isidentifier() else None
+        raw = _string(word)
+        key = raw if raw is not None else word
+        if "\\u" in key:
+            key = _decode_key(key)
+            if key is None:
+                return "?"
+        if not key.isidentifier():
+            return None
+        return key if end == start + 1 or self.w[start + 1] == ":" else None
 
     def motion_keyframe_keys(self, arg):
         a, b = self.unwrap_parens(*arg)

@@ -552,6 +552,33 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_decodes_escaped_motion_keyframes_before_option_collision(self):
+        slash = chr(92)
+        cases = (
+            (f"animate(el,{{{slash}u0064uration:[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{{slash}u{{64}}uration:[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{'d{slash}u0075ration':[0,1]}},{{duration:2}})", True),
+            ("const duration=[0,1];animate(el,{duration},{duration:2})", True),
+            ("animate(el,{opacity:[0,1]},{duration:2})", False),
+            (f"animate(el,{{{slash}u0064urationX:[0,1]}},{{duration:2}})", False),
+        )
+        for source, collides in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                durations = [row for row in result["values"] if row["property"] == "duration"]
+                self.assertEqual(bool(durations), not collides)
+                if collides:
+                    self.assertEqual(result["unvalidated"], 1)
+                else:
+                    self.assertEqual(durations[0]["value"], 2.0)
+                    self.assertEqual(result["unvalidated"], 0)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_numeric_transition_key_on_other_value_keeps_duration(self):
         source = "animate('.box',{x:100},{duration:1.5,repeat:2});gsap.to('.box',{duration:.8})"
         result = recon.recover([source], CAPTURE)
