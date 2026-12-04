@@ -361,6 +361,60 @@ class TargetRules(unittest.TestCase):
         )
         self.assertEqual(t["tag"], "div")
 
+    def test_distinct_non_ascii_tag_names_do_not_form_a_card_group(self):
+        parent = el("div", box=(0, 0, 900, 200))
+        cards = [
+            el(tag, parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": "card"})
+            for i, tag in enumerate(("x-é", "x-ü", "x-ö"))
+        ]
+        data = evidence([parent, *cards])
+        data["tags"] = {str(i * 2 + 2): None for i in range(3)}
+        data["tag_ids"] = {str(i * 2 + 2): i for i in range(3)}
+        self.assertEqual(targets.lock_targets(data)["card"], {"absent": True})
+
+    def test_same_non_ascii_tag_names_and_divs_still_form_card_groups(self):
+        for tag in ("x-é", "div"):
+            with self.subTest(tag=tag):
+                parent = el("div", box=(0, 0, 900, 200))
+                cards = [
+                    el(
+                        tag,
+                        parent=0,
+                        box=(i * 210, 0, 200, 120),
+                        text=f"c{i}",
+                        attrs={"class": "card"},
+                    )
+                    for i in range(3)
+                ]
+                data = evidence([parent, *cards])
+                data["tags"] = {str(i * 2 + 2): None for i in range(3)}
+                data["tag_ids"] = {str(i * 2 + 2): 0 for i in range(3)}
+                self.assertEqual(targets.lock_targets(data)["card"]["count"], 3)
+
+    def test_card_grouping_without_tag_ids_keeps_legacy_behavior(self):
+        cards = [
+            el("x-é", parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": "card"})
+            for i in range(3)
+        ]
+        self.assertEqual(
+            targets.lock_targets(evidence([el("div", box=(0, 0, 900, 200)), *cards]))["card"][
+                "count"
+            ],
+            3,
+        )
+
+    def test_malformed_tag_ids_are_ignored(self):
+        cards = [
+            el("x-é", parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": "card"})
+            for i in range(3)
+        ]
+        for malformed in ([0, 0, 0], {"2": "0"}):
+            with self.subTest(malformed=malformed):
+                data = evidence([el("div", box=(0, 0, 900, 200)), *cards])
+                data["tags"] = {str(i * 2 + 2): None for i in range(3)}
+                data["tag_ids"] = malformed
+                self.assertEqual(targets.lock_targets(data)["card"]["count"], 3)
+
     def test_card_needs_three_qualifying_siblings(self):
         card = dict(box=(0, 0, 200, 120), attrs={"class": "c"}, parent=0)
         two = [
