@@ -975,14 +975,18 @@ class _Scan:
             and self.w[i - 1 : i + 3] == [".", "useScroll", ")", "("]
         )
 
+    def call_paren(self, i):
+        """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
+        if self.w[i + 1] == "(":
+            return i + 1
+        return i + 3 if self.w[i + 1 : i + 4] == ["?", ".", "("] else None
+
     def run(self):
         for i, word in enumerate(self.w[:-1]):
             key = _string(word) or word
-            optional_call = self.w[i + 1 : i + 4] == ["?", ".", "("]
-            if optional_call and self.is_call(i, word):
-                self.call(i, word, i + 3)
-            elif self.w[i + 1] == "(" and self.is_call(i, word):
-                self.call(i, word, i + 1)
+            paren = self.call_paren(i)
+            if paren is not None and self.is_call(i, word):
+                self.call(i, word, paren)
             elif self.indirect_scroll(i, word):
                 self.call(i, word, i + 2)
             elif (
