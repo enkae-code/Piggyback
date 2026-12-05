@@ -31,6 +31,11 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
+        if self.path == "/cta-surrogate-cut":
+            self.wfile.write(
+                ("<!doctype html><body><button>" + "a" * 79 + "😀</button></body>").encode()
+            )
+            return
         selection_pages = {
             "/body-padded": '<div role=" dialog "><p>{lead}</p></div><p>{next}</p>',
             "/body-newline": '<div role="dialog&#10;"><p>{lead}</p></div><p>{next}</p>',
@@ -301,6 +306,10 @@ class EvidenceHook(unittest.TestCase):
                         oracle["box"],
                         [anchor["box"][key] for key in ("x", "y", "width", "height")],
                     )
+
+    def test_cta_text_cut_does_not_leave_half_surrogate(self):
+        measured = measure(self.url + "cta-surrogate-cut", allow_loopback=True)
+        self.assertEqual(measured["anchors"]["cta"]["text"], "a" * 79)
 
 
 if __name__ == "__main__":

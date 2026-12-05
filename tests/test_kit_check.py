@@ -948,6 +948,21 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotEqual(sent, build["anchors"]["heading"]["text"])
         return current["anchors"]["heading"], kit.compare(ref, current, set(first["open"]), prior)
 
+    def test_anchor_digest_accepts_lone_surrogate_and_publishes_json(self):
+        import tempfile
+
+        from piggyback.measure import publish_json
+
+        anchor = {"text": "before\ud83dafter"}
+        projected = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        self.assertRegex(projected["text_digest"], r"^[0-9a-f]{16}$")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fingerprint.json"
+            publish_json(path, {"anchors": {"heading": projected}})
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")), {"anchors": {"heading": projected}}
+            )
+
     def test_label_with_a_character_python_reads_as_unassigned_stays_a_different_label(self):
         # The browser's repeat check hides characters by its own Unicode version. One it kept and
         # this Python reads as unassigned must keep the two labels apart here too, so it becomes

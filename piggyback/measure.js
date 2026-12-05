@@ -68,7 +68,7 @@
     }
     return out;
   };
-  const seenTextOf = (el) => seenText(el).replace(/\s+/g, " ").trim().slice(0, 80);
+  const seenTextOf = (el) => seenText(el).replace(/\s+/g, " ").trim().slice(0, 80).replace(/[\uD800-\uDBFF]$/, "");
   const best = (list, score) =>
     list.reduce((top, b) => (top === null || score(b) > score(top) ? b : top), null);
   // Fully inside the first screen: the only place a pin shows on both sides.
