@@ -281,15 +281,11 @@ def _sibling_groups(snap, els):
         cls = el.attrs.get("class")
         parent = snap.light_parent(el.idx)
         has_key_evidence = snap.class_key_record is not None
-        if snap.tag_id_record is not None:
-            key = snap.tag_id_record.get(str(snap.backend[el.idx]))
-        elif has_key_evidence:
+        if has_key_evidence:
             key = snap.class_key_record.get(str(snap.backend[el.idx]))
         else:
             key = cls
-        if (
-            key is None if has_key_evidence or snap.tag_id_record is not None else not cls
-        ) or parent < 0:
+        if (key is None if has_key_evidence else not cls) or parent < 0:
             continue
         signature = (el.tag_id if snap.tag_id_record is not None else el.tag, key)
         by_parent.setdefault(parent, {}).setdefault(signature, []).append(el)

@@ -391,6 +391,18 @@ class TargetRules(unittest.TestCase):
                 data["tag_ids"] = {str(i * 2 + 2): 0 for i in range(3)}
                 self.assertEqual(targets.lock_targets(data)["card"]["count"], 3)
 
+    def test_tag_ids_do_not_replace_distinct_class_keys(self):
+        parent = el("div", box=(0, 0, 900, 200))
+        cards = [
+            el("div", parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": cls})
+            for i, cls in enumerate(("card grid", "card  grid", "card\tgrid"))
+        ]
+        data = evidence([parent, *cards])
+        data["tags"] = {str(i * 2 + 2): None for i in range(3)}
+        data["tag_ids"] = {str(i * 2 + 2): 0 for i in range(3)}
+        data["class_key"] = {str(i * 2 + 2): i for i in range(3)}
+        self.assertEqual(targets.lock_targets(data)["card"], {"absent": True})
+
     def test_card_grouping_without_tag_ids_keeps_legacy_behavior(self):
         cards = [
             el("x-é", parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": "card"})
