@@ -427,6 +427,19 @@ def _frozen(kit_data, files):
             raise ValueError(f"{name} changed since the kit was made: this kit can't be checked")
 
 
+def plain_directory(path):
+    try:
+        info = Path(path).lstat()
+    except OSError:
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and not getattr(info, "st_reparse_tag", 0)
+        and not getattr(info, "st_file_attributes", 0) & reparse
+    )
+
+
 def verified(kit_dir, names):
     """{name: bytes} for names, plus kit.json's bytes, each checked against kit.json's digests.
 
@@ -434,11 +447,7 @@ def verified(kit_dir, names):
     checks again.
     """
     folder = Path(kit_dir)
-    try:
-        is_dir = stat.S_ISDIR(os.lstat(folder).st_mode)
-    except OSError:
-        raise ValueError("the kit folder can't be read: this kit can't be checked") from None
-    if not is_dir:
+    if not plain_directory(folder):
         raise ValueError("the kit must be a real folder, not a link")
     files = {name: _read(folder, name, FROZEN_MAX[name]) for name in names}
     kit_raw = _read(folder, "kit.json", KIT_JSON_MAX)

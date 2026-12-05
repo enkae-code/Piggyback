@@ -21,6 +21,7 @@ from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import kit as kit_mod  # noqa: E402
+from piggyback.kit import plain_directory  # noqa: E402
 
 
 def pinned_spec(skill_text, version):
@@ -181,19 +182,6 @@ def doctor_plug_findings(output, root, pins, windows):
         ):
             failed.append(f"doctor-after-{name}")
     return failed
-
-
-def plain_directory(path):
-    try:
-        info = Path(path).lstat()
-    except OSError:
-        return False
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return (
-        stat.S_ISDIR(info.st_mode)
-        and not getattr(info, "st_reparse_tag", 0)
-        and not getattr(info, "st_file_attributes", 0) & reparse
-    )
 
 
 def required_image_findings(kit, artifacts):
