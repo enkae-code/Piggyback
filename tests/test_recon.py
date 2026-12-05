@@ -733,6 +733,14 @@ class ReconTests(unittest.TestCase):
             [(row["target"], row["property"], row["value"]) for row in result["values"]],
         )
         self.assertEqual(result["unvalidated"], 0)
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
         for source in (
             "window.ScrollTrigger.create('.pin',animation)",
             "Mt.ScrollTrigger.create(t,e)",
@@ -763,9 +771,18 @@ class ReconTests(unittest.TestCase):
                     [(row["target"], row["property"], row["value"]) for row in result["values"]],
                 )
                 self.assertEqual(result["unvalidated"], 0)
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
         for source in (
             "a?.window.ScrollTrigger.create(x,{scrub:.5})",
             "Mt.ScrollTrigger.create(x,{scrub:.5})",
+            "Mt?.ScrollTrigger.create(x,{scrub:.5})",
         ):
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
@@ -773,6 +790,38 @@ class ReconTests(unittest.TestCase):
                     (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
                     ([], 0, 0),
                 )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_scrolltrigger_optional_call_options(self):
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create?.(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
+        result = recon.recover(["foo?.bar(x)"], CAPTURE)
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 0, 0),
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_animate_optional_call_options(self):
+        result = recon.recover(["animate?.(el,{opacity:[0,1]},{duration:2})"], CAPTURE)
+        self.assertIn(
+            ("unknown", "duration", 2.0),
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+        )
 
     @unittest.skipIf(
         sys.platform == "win32",

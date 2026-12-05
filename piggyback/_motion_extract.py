@@ -978,7 +978,10 @@ class _Scan:
     def run(self):
         for i, word in enumerate(self.w[:-1]):
             key = _string(word) or word
-            if self.w[i + 1] == "(" and self.is_call(i, word):
+            optional_call = self.w[i + 1 : i + 4] == ["?", ".", "("]
+            if optional_call and self.is_call(i, word):
+                self.call(i, word, i + 3)
+            elif self.w[i + 1] == "(" and self.is_call(i, word):
                 self.call(i, word, i + 1)
             elif self.indirect_scroll(i, word):
                 self.call(i, word, i + 2)
