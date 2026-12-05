@@ -824,6 +824,8 @@ class _Scan:
             key = _decode_key(key)
             if key is None:
                 return "?"
+        if raw is not None and "\\" in key:
+            return "?"
         if not key.isidentifier():
             return None
         return key if end == start + 1 or self.w[start + 1] == ":" else None
