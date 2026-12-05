@@ -944,7 +944,13 @@ def _anchor_digests(build):
     return {
         concept: hashlib.sha256(
             (
-                f"{anchor.get('tag', '')}\0{anchor.get('text', '')}"
+                f"{anchor.get('tag', '')}\0"
+                + (
+                    ""
+                    if isinstance(anchor.get("text_digest"), str)
+                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
+                    else str(anchor.get("text", ""))
+                )
                 + (
                     f"\0{anchor['text_digest']}"
                     if isinstance(anchor.get("text_digest"), str)

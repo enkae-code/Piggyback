@@ -68,7 +68,7 @@
     }
     return out;
   };
-  const seenTextOf = (el) => seenText(el).replace(/\s+/g, " ").trim().slice(0, 80).replace(/[\uD800-\uDBFF]$/, "");
+  const seenTextOf = (el) => Array.from(seenText(el).replace(/\s+/g, " ").trim()).slice(0, 80).join("");
   const best = (list, score) =>
     list.reduce((top, b) => (top === null || score(b) > score(top) ? b : top), null);
   // Fully inside the first screen: the only place a pin shows on both sides.
@@ -310,6 +310,7 @@
       tag: b.tag.toLowerCase(),
       path: pathOf(b.el),
       text: seenTextOf(b.el),
+      kept: keptText(b.el),
       ...(repeatedAnchor(b.el) ? { repeated: true } : {}),
       font_size: b.cs.fontSize,
       line_height: b.cs.lineHeight,
