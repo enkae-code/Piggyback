@@ -12,11 +12,13 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -212,12 +214,24 @@ def required_image_findings(kit, artifacts):
                 continue
             digest = hashlib.sha256()
             size = 0
+            header = bytearray()
             with os.fdopen(descriptor, "rb") as image:
                 descriptor = None
                 while chunk := image.read(1024 * 1024):
                     size += len(chunk)
                     digest.update(chunk)
-            if not size or digest.hexdigest() != expected:
+                    if len(header) < 33:
+                        header.extend(chunk[: 33 - len(header)])
+            png = bytes(header)
+            valid_png = (
+                len(png) >= 33
+                and png[:8] == b"\x89PNG\r\n\x1a\n"
+                and struct.unpack(">I", png[8:12])[0] == 13
+                and png[12:16] == b"IHDR"
+                and zlib.crc32(png[12:29]) == struct.unpack(">I", png[29:33])[0]
+                and all(struct.unpack(">II", png[16:24]))
+            )
+            if not size or digest.hexdigest() != expected or not valid_png:
                 failures.append(name)
         except OSError:
             failures.append(name)
@@ -261,14 +275,24 @@ def check_validation_findings(raw, url, windows, *, plugs):
     # The attempt numbering rule lives in _attempts.
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
         return ["check-validation"]
-    if not plugs:
-        return []
-    expected = (
-        "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet"
-        if windows
-        else "Impeccable's own findings"
+    differences = next(
+        (index for index, line in enumerate(lines) if line.startswith("## Differences")), None
     )
-    return [] if any(line.startswith(expected) for line in lines) else ["check-validation"]
+    impeccable = next(
+        (index for index, line in enumerate(lines) if line == "## Impeccable detect"), None
+    )
+    if differences is None or impeccable is None or differences >= impeccable:
+        return ["check-validation"]
+    section = lines[
+        impeccable + 1 : next(i for i, line in enumerate(lines) if line.startswith(kit_mod.MARKER))
+    ]
+    if windows:
+        complete = any(line.startswith("Impeccable: skipped:") for line in section)
+    else:
+        complete = any(re.search(r"\b\d+ of \d+ listed\b", line) for line in section)
+    if not complete:
+        return ["check-validation"]
+    return []
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

@@ -3,7 +3,9 @@ import importlib.util
 import os
 import re
 import stat
+import struct
 import unittest
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +16,50 @@ from piggyback import kit as kit_mod
 SCRIPT = Path(__file__).parents[1] / "scripts" / "clean_install.py"
 
 
+def _png(width=1, height=1, bad_crc=False):
+    def chunk(kind, payload):
+        body = kind + payload
+        return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0)
+    ihdr = chunk(b"IHDR", header)
+    if bad_crc:
+        ihdr = ihdr[:-1] + bytes([ihdr[-1] ^ 1])
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + ihdr
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _check_report(url, body):
+    import json
+
+    state = {
+        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+        "attempts": [{"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 0}],
+    }
+    return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
+
+
+def _valid_check(url, impeccable="Impeccable's own findings: 0 of 0 listed.", attempt=None):
+    body = (
+        "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
+        "Uncomparable: none\n\n## Differences (build → reference)\n\n"
+        "No differences above the thresholds.\n\n## Impeccable detect\n\n" + impeccable
+    )
+    state = {
+        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+        "attempts": [
+            attempt or {"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 0}
+        ],
+    }
+    import json
+
+    return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
+
+
 def _kit_images(kit, fault=None):
     """Write the screenshot and six scroll frames a kit carries; return kit.json's artifacts."""
     artifacts = {}
@@ -22,7 +68,13 @@ def _kit_images(kit, fault=None):
             continue
         image = kit / name
         image.parent.mkdir(parents=True, exist_ok=True)
-        data = b"" if fault == (kit.name, name, "empty") else b"fixture image: " + name.encode()
+        data = _png() if fault != (kit.name, name, "non-png") else b"fixture image: screenshot.png"
+        if fault == (kit.name, name, "bad-crc"):
+            data = _png(bad_crc=True)
+        elif fault == (kit.name, name, "zero-width"):
+            data = _png(width=0)
+        if fault == (kit.name, name, "empty"):
+            data = b""
         if fault == (kit.name, name, "directory"):
             image.mkdir()
             artifacts[name] = hashlib.sha256(data).hexdigest()
@@ -572,7 +624,11 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
             endings = [record_line] if footer_lines is None else footer_lines
             return (
-                "# Check\n\n" + heading + "\n\nImpeccable's own findings: 0\n" + "\n".join(endings)
+                "# Check\n\n" + heading + "\n\nFixed: none\nStill open: none\n"
+                "Uncomparable: none\n\n## Differences (build → reference)\n\n"
+                "No differences above the thresholds.\n"
+                "## Impeccable detect\n\nImpeccable's own findings, a separate tool "
+                "from Piggyback's reference check. 0 of 0 listed.\n" + "\n".join(endings)
             )
 
         self.assertEqual(
@@ -639,14 +695,24 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         for pass_name in ("cold", "warm"):
             for windows, line in (
-                (False, "Impeccable's own findings: 0"),
+                (
+                    False,
+                    "Impeccable's own findings, a separate tool from Piggyback's "
+                    "reference check. 0 of 0 listed.",
+                ),
                 (
                     True,
                     "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet",
                 ),
             ):
                 with self.subTest(pass_name=pass_name, windows=windows):
-                    text = "# Check\n\n## Attempt 1\n" + line + "\n" + footer
+                    text = (
+                        "# Check\n\n## Attempt 1\n\n## Differences (build → reference)\n"
+                        "\nNo differences above the thresholds.\n## Impeccable detect\n"
+                        + line
+                        + "\n"
+                        + footer
+                    )
                     self.assertEqual(
                         clean_install.check_validation_findings(
                             self.check_folder(text), url, windows=windows, plugs=True
@@ -676,7 +742,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             '"uncomparable": [], "warnings": 1, "anchors": '
             '{"nav_type": "378116d1e2e3b702"}}]} -->'
         )
-        text = "# Check\n\n## Attempt 1\n" + footer
+        text = (
+            "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
+            "Uncomparable: none\n\n## Differences (build → reference)\n\n"
+            "No differences above the thresholds.\n## Impeccable detect\n\n"
+            "Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            "0 of 0 listed.\n" + footer
+        )
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, windows=False, plugs=False
@@ -719,7 +791,6 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     @unittest.skipIf(__import__("os").name == "nt", "symlinks require Windows privileges")
     def test_main_rejects_linked_artifacts_without_archiving_them(self):
-        import hashlib
         import json
         import sys
         import tempfile
@@ -762,26 +833,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                     kit = Path(argv[argv.index("--kit") + 1])
                     url = argv[argv.index("--build") + 1]
                     check_urls[kit.name] = url
-                    state = {
-                        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
-                        "attempts": [
-                            {
-                                "n": 1,
-                                "open": [],
-                                "fixed": [],
-                                "uncomparable": [],
-                                "warnings": 0,
-                                "anchors": {},
-                            }
-                        ],
-                    }
                     # A valid record for this build, so only the link can keep it out.
                     target = root / f"check-sentinel-{kit.name}"
-                    target.write_text(
-                        f"# Check\n\n## Attempt 1\n{check_marker}\n"
-                        f"<!-- piggyback-check {json.dumps(state)} -->\n",
-                        encoding="utf-8",
-                    )
+                    target.write_text(_valid_check(url), encoding="utf-8")
                     (kit / "CHECK.md").symlink_to(target)
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
@@ -912,7 +966,6 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertFalse((out / "kit.json").exists())
 
     def test_main_does_not_archive_cold_artifact_when_step_or_stage_fails(self):
-        import hashlib
         import json
         import sys
         import tempfile
@@ -953,32 +1006,16 @@ class CleanInstallParsingTests(unittest.TestCase):
                             if doctor_calls == 1
                             else "browser: starts with sandbox (bundled chromium)"
                         )
-                    elif "kit" in argv and "check" in argv:
+                    if "kit" in argv and "check" in argv:
                         kit = Path(argv[argv.index("--kit") + 1])
                         url = argv[argv.index("--build") + 1]
-                        state = {
-                            "build": hashlib.sha256(url.encode()).hexdigest(),
-                            "attempts": [
-                                {
-                                    "n": 1,
-                                    "open": [],
-                                    "fixed": [],
-                                    "uncomparable": [],
-                                    "warnings": 0,
-                                    "anchors": {},
-                                }
-                            ],
-                        }
                         impeccable = (
                             f"Impeccable: skipped: {unverified}"
                             if windows
-                            else "Impeccable's own findings: 0"
+                            else "Impeccable's own findings: 0 of 0 listed."
                         )
                         (kit / "CHECK.md").write_text(
-                            f"# Check\n\n## Attempt 1\n{impeccable}\n<!-- piggyback-check "
-                            + json.dumps(state)
-                            + " -->\n",
-                            encoding="utf-8",
+                            _valid_check(url, impeccable), encoding="utf-8"
                         )
                         return SimpleNamespace(
                             returncode=1 if _failed_step == "check" and kit.name == "kit-1" else 0,
@@ -1361,25 +1398,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         kit.rename(real_kit)
                         kit.symlink_to(real_kit, target_is_directory=True)
                     url = argv[argv.index("--build") + 1]
-                    state = {
-                        "build": hashlib.sha256(url.encode()).hexdigest(),
-                        "attempts": [
-                            {
-                                "n": 1,
-                                "open": [],
-                                "fixed": [],
-                                "uncomparable": [],
-                                "warnings": 0,
-                                "anchors": {},
-                            }
-                        ],
-                    }
-                    (kit / "CHECK.md").write_text(
-                        "# Check\n\n## Attempt 1\n<!-- piggyback-check "
-                        + json.dumps(state)
-                        + " -->\n",
-                        encoding="utf-8",
-                    )
+                    (kit / "CHECK.md").write_text(_valid_check(url), encoding="utf-8")
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
                     kit.mkdir()
@@ -1521,7 +1540,6 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
 
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
-        import hashlib
         import json
         import sys
         import tempfile
@@ -1530,6 +1548,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         scenarios = (
             ("both", "placeholder", {"check-cold-validation", "check-warm-validation"}),
             ("both", "incomplete", {"check-cold-validation", "check-warm-validation"}),
+            ("warm", "missing-differences", {"check-warm-validation"}),
             ("warm", "attempt-two", {"check-warm-validation"}),
             ("both", "valid", set()),
         )
@@ -1580,6 +1599,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                         target_record = _pass_name == "both" or kit.name == target_pass
                         if _record_kind == "placeholder" and target_record:
                             text = "# Check\n\nNot run.\n"
+                        elif _record_kind == "missing-differences" and target_record:
+                            text = _valid_check(url).replace(
+                                "## Differences (build → reference)\n\n"
+                                "No differences above the thresholds.\n\n",
+                                "",
+                            )
                         else:
                             attempt = {
                                 "n": 1,
@@ -1593,15 +1618,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                                 attempt = {"n": 1}
                             if _record_kind == "attempt-two" and target_record:
                                 attempt["n"] = 2
-                            state = {
-                                "build": hashlib.sha256(url.encode()).hexdigest(),
-                                "attempts": [attempt],
-                            }
-                            text = (
-                                "# Check\n\n## Attempt 1\n<!-- piggyback-check "
-                                + json.dumps(state)
-                                + " -->\n"
-                            )
+                            text = _valid_check(url, attempt=attempt)
                         (kit / "CHECK.md").write_text(text, encoding="utf-8")
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["CHECK.md"] = (kit / "CHECK.md").read_bytes()
@@ -1904,3 +1921,68 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertEqual(findings, ["screenshot.png"])
             self.assertEqual(closed, opened[:1])
             self.assertEqual(len(fdopened), len(opened) - 1)
+
+    def test_check_validation_rejects_missing_differences_section(self):
+        url = "http://127.0.0.1:41827/"
+        text = _check_report(
+            url,
+            "# Check\n\n## Attempt 1\n\n## Impeccable detect\n"
+            "Impeccable's own findings: All 0 listed.\n",
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_validation_requires_differences_before_impeccable(self):
+        url = "http://127.0.0.1:41827/"
+        text = _check_report(
+            url,
+            "# Check\n\n## Attempt 1\n\n## Impeccable detect\n"
+            "Impeccable's own findings: All 0 listed.\n## Differences\n",
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_validation_requires_impeccable_count_or_skip(self):
+        url = "http://127.0.0.1:41827/"
+        text = _check_report(
+            url,
+            "# Check\n\n## Attempt 1\n\n## Differences\n- none\n"
+            "## Impeccable detect\nImpeccable's own findings.\n",
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
+    def test_required_images_reject_matching_digest_non_png(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp) / "kit"
+            kit.mkdir()
+            artifacts = _kit_images(kit, ("kit", "screenshot.png", "non-png"))
+            self.assertEqual(
+                clean_install.required_image_findings(kit, artifacts), ["screenshot.png"]
+            )
+
+    def test_required_images_reject_invalid_png_headers(self):
+        import tempfile
+
+        for fault in ("bad-crc", "zero-width"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
+                kit = Path(temp) / "kit"
+                kit.mkdir()
+                artifacts = _kit_images(kit, ("kit", "screenshot.png", fault))
+                self.assertEqual(
+                    clean_install.required_image_findings(kit, artifacts), ["screenshot.png"]
+                )
