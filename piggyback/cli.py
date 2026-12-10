@@ -238,10 +238,7 @@ def _unwind_on_stop():
 
 
 def _doctor_tool(name, env):
-    supported = tools.platform_supports(name)
-    unsupported_reason = (
-        tools.WINDOWS_UNVERIFIED if sys.platform == "win32" else "no pinned build for this platform"
-    )
+    supported, unsupported_reason = tools.platform_support(name)
     found = tools.find(env, name)
     if found:
         if not supported:
@@ -259,9 +256,6 @@ def _doctor_tool(name, env):
         identity, reason, _ = tools.tool_identity(name, found)
         if identity:
             print(f"{name}: found at {found}, verified ({identity['version']})")
-            return
-        if reason == tools.WINDOWS_UNVERIFIED:
-            print(f"{name}: found at {found}, unverified: {reason}; Piggyback won't run it.")
             return
         install = tools.PINS[name]["install"]
         print(

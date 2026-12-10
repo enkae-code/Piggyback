@@ -807,6 +807,16 @@ class PlatformSupportTests(unittest.TestCase):
         with mock.patch.object(tools.sys, "platform", "win32"):
             self.assertFalse(tools.platform_supports("impeccable"))
 
+    def test_platform_support_returns_the_pin_table_reason(self):
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="aarch64"),
+        ):
+            self.assertEqual(
+                tools.platform_support("craft-anything-cli"),
+                (False, "no pinned build for this platform"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

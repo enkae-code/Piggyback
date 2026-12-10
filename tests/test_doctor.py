@@ -202,6 +202,22 @@ print(out.getvalue())
             output,
         )
 
+    def test_doctor_uses_pin_table_reason_for_linux_arm64(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("piggyback.cli.sys.platform", "linux"),
+            patch("piggyback.tools.sys.platform", "linux"),
+            patch("piggyback.tools.platform.machine", return_value="aarch64"),
+        ):
+            code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "craft-anything-cli: missing (optional stage); not supported here: "
+            "no pinned build for this platform",
+            output,
+        )
+
     def test_craft_is_not_recommended_on_linux_arm64_when_missing_or_unverified(self):
         with tempfile.TemporaryDirectory() as tmp:
             executable = Path(tmp) / "craft-anything-cli"

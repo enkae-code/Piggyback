@@ -144,6 +144,9 @@ def _digest(path):
 def _craft_stage(folder, host, samples):
     """Craft compares each stop's arrival and late frames. A failure is a stage, not a crash: its
     folder is removed and the stage says why."""
+    supported, reason = tools.platform_support("craft-anything-cli")
+    if not supported:
+        return {"state": "skipped", "reason": reason}
     binary = tools.find("PIGGYBACK_CRAFT", "craft-anything-cli")
     if binary is None:
         return {"state": "missing"}
@@ -199,6 +202,9 @@ def _rea_stage(folder, rea):
 
 
 def _impeccable_stage():
+    supported, reason = tools.platform_support("impeccable")
+    if not supported:
+        return {"state": "skipped", "reason": reason}
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is not None:
         identity, reason, _ = tools.tool_identity("impeccable", binary)
@@ -219,6 +225,7 @@ def _impeccable_stage():
 
 
 def _rea_reference(url, folder, allow_loopback, rea_binary):
+    supported, unsupported_reason = tools.platform_support("rea")
     rea_identity, rea_reason, rea_launch = (
         tools.tool_identity("rea", rea_binary) if rea_binary else (None, None, None)
     )
@@ -230,6 +237,10 @@ def _rea_reference(url, folder, allow_loopback, rea_binary):
         rea_binary=rea_launch if rea_identity else None,
     )
     fp = fingerprints.load(folder / "fingerprint.json")
+    if not supported:
+        fp["rea"] = {"tool": "rea", "state": "skipped", "reason": unsupported_reason}
+        publish_json(folder / "fingerprint.json", fp)
+        return fp, None
     if rea_binary and not rea_identity:
         digests = (
             tools.mismatch_digests("rea", rea_binary)

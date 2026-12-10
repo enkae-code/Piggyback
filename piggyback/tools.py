@@ -177,6 +177,12 @@ def platform_supports(name):
     return _platform_key(name)[0] is not None
 
 
+def platform_support(name):
+    """Return whether a pinned build is supported and the pin table's reason otherwise."""
+    key, reason = _platform_key(name)
+    return key is not None, reason
+
+
 def tool_identity(name, executable):
     """Return (identity, reason, launch); never invoke the executable to discover its identity."""
     platform_key, reason = _platform_key(name)
@@ -202,11 +208,10 @@ def tool_identity(name, executable):
 
 def mismatch_digests(name, executable):
     """Digests for a pin mismatch only; never invoke the executable."""
-    key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
-    machine = platform.machine().lower()
-    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
-    if sys.platform == "win32" or key is None or arch is None:
+    platform_key, _ = _platform_key(name)
+    if platform_key is None:
         return None
+    key, arch = platform_key
     path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
         expected, file_to_hash = _pinned_file(name, path, pin, key, arch)
