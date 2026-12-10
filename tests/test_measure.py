@@ -511,6 +511,67 @@ class ScreenshotPublishTests(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
 
+class ScrollPublishTests(unittest.TestCase):
+    def capture_scroll(self, frames_dir):
+        page = mock.Mock(url=URL)
+        page.goto.return_value = types.SimpleNamespace(status=200)
+        page.evaluate.return_value = 900
+        ctx = mock.Mock()
+        ctx.new_page.return_value = page
+        req = {"scroll_dir": str(frames_dir), "viewport": (100, 100), "url": URL}
+
+        def screenshot(path, **_):
+            Path(path).write_bytes(b"PNG")
+
+        page.screenshot.side_effect = screenshot
+        with (
+            mock.patch.object(measure_mod, "SCROLL_STEPS", 1),
+            mock.patch.object(measure_mod, "DENSE_MS", (0,)),
+            mock.patch.object(measure_mod, "_document_origin", return_value="origin"),
+            mock.patch.object(measure_mod, "_refuse_if_replaced"),
+            mock.patch.object(measure_mod, "_replaced", return_value=False),
+            mock.patch.object(measure_mod, "_scroll_to", return_value=0),
+            mock.patch.object(
+                measure_mod,
+                "_dense_samples",
+                side_effect=lambda _page, _origin, path: Path(path).write_bytes(b"PNG") or [],
+            ),
+            mock.patch.object(measure_mod, "_sample", return_value={"scroll_y": 0}),
+        ):
+            return measure_mod._capture_scroll(ctx, req, mock.Mock())
+
+    def test_a_failed_frame_publish_reports_output_folder_through_worker_and_cleans_temps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp) / "scroll"
+            frames.mkdir()
+            (frames / "frame-0.png").mkdir()
+            out = io.StringIO()
+            with (
+                mock.patch.object(sys, "stdin", io.StringIO("{}")),
+                mock.patch.object(sys, "stdout", out),
+                mock.patch.object(measure_mod.signal, "signal"),
+                mock.patch.object(
+                    measure_mod, "_capture", side_effect=lambda _req: self.capture_scroll(frames)
+                ),
+            ):
+                self.assertEqual(measure_mod._worker(), 1)
+            self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE)
+            self.assertEqual(
+                sorted(path.name for path in frames.iterdir()),
+                ["frame-0-arrival.png", "frame-0.png"],
+            )
+
+    def test_a_writable_destination_publishes_every_scroll_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp) / "scroll"
+            frames.mkdir()
+            self.capture_scroll(frames)
+            self.assertEqual(
+                sorted(path.name for path in frames.iterdir()),
+                sorted(f"frame-{i}{suffix}.png" for i in range(2) for suffix in ("", "-arrival")),
+            )
+
+
 @unittest.skipUnless(
     os.name == "posix", "Windows keeps only a read-only bit, so POSIX modes can't be checked"
 )

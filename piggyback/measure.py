@@ -1243,7 +1243,10 @@ def _capture_scroll(ctx, req, first_page):
         scrollable_end = page.evaluate("document.documentElement.scrollHeight - innerHeight")
         _refuse_if_replaced(page, origin, navigations, status, req)
         for tmp, final in pending:
-            os.replace(tmp, final)
+            try:
+                os.replace(tmp, final)
+            except OSError:
+                raise MeasureError(OUTPUT_UNWRITABLE) from None
     except Exception as exc:
         # A navigation mid-step usually breaks the next evaluate before its event arrives.
         if not isinstance(exc, MeasureError):

@@ -102,8 +102,8 @@ def _font_names(rows):
 def _fonts(rows, page_blocks):
     names = _font_names(rows)
     if names and page_blocks:
-        return "\n" + fp.page_data(", ".join(names), 200)
-    return ", ".join(fp.clean(name, 64) for name in names)
+        return "\n" + fp.page_data(", ".join(names), 200, preserve_spaces=True)
+    return ", ".join(fp.clean(name, 64, preserve_spaces=True) for name in names)
 
 
 def _accent(ref):

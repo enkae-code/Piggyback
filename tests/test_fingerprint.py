@@ -193,6 +193,14 @@ class FontTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(fp.font_names(name), [])
 
+    def test_font_page_text_preserves_spaces_but_removes_hidden_and_line_break_chars(self):
+        value = "Source  Sans\tLine\nBreak\u200b"
+        self.assertIn("Source  Sans", fp.page_data(value, preserve_spaces=True))
+        self.assertIn("Line Break", fp.page_data(value, preserve_spaces=True))
+        self.assertNotIn("\t", fp.page_data(value, preserve_spaces=True))
+        self.assertNotIn("\nBreak", fp.page_data(value, preserve_spaces=True))
+        self.assertNotIn("\u200b", fp.page_data(value, preserve_spaces=True))
+
 
 class AnchorPathTests(unittest.TestCase):
     def anchor(self, path):

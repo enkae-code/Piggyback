@@ -191,6 +191,59 @@ print(out.getvalue())
             output,
         )
 
+    def test_craft_is_not_recommended_on_linux_arm64_when_missing_or_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            executable = Path(tmp) / "craft-anything-cli"
+            executable.write_text("unverified", encoding="utf-8")
+            with (
+                patch("piggyback.cli.sys.platform", "linux"),
+                patch("piggyback.tools.platform.machine", return_value="aarch64"),
+                patch(
+                    "piggyback.cli.tools.find",
+                    side_effect=[None, None, None, None, None, str(executable)],
+                ),
+            ):
+                missing_code, missing = self.run_doctor(tmp)
+                present_code, present = self.run_doctor(
+                    tmp, env={"PIGGYBACK_CRAFT": str(executable)}
+                )
+
+        for code in (missing_code, present_code):
+            self.assertEqual(code, 0)
+        self.assertIn("not supported here: no pinned build for this platform", missing)
+        self.assertIn("found at", present)
+        self.assertIn("no pinned build for this platform", present)
+        for output in (missing, present):
+            self.assertNotIn("github.com/storytold/craft-anything/releases", output)
+
+    def test_linux_x64_still_recommends_missing_craft(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("piggyback.cli.sys.platform", "linux"),
+            patch("piggyback.tools.platform.machine", return_value="x86_64"),
+        ):
+            code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        self.assertIn("craft-anything-cli: missing (optional stage); install with:", output)
+        self.assertIn("https://github.com/storytold/craft-anything/releases/tag/v0.6.1", output)
+
+    def test_doctor_does_not_probe_identity_with_an_empty_path(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("piggyback.cli.sys.platform", "linux"):
+            real_identity = tools.tool_identity
+            with patch(
+                "piggyback.cli.tools.tool_identity",
+                side_effect=lambda name, path: (
+                    self.fail("doctor probed identity with an empty path")
+                    if path == ""
+                    else real_identity(name, path)
+                ),
+            ):
+                code, output = self.run_doctor(tmp)
+
+        self.assertEqual(code, 0)
+        self.assertIn("craft-anything-cli: missing", output)
+
     def test_deeply_nested_package_metadata_keeps_doctor_and_kit_creation_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

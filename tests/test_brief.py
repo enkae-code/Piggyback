@@ -334,6 +334,22 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("13.3px, 13.3px", brief_mod.brief([ref]))
         self.assertEqual(brief_mod.design_md(ref).count('"13.3": '), 1)
 
+    def test_font_names_keep_distinct_internal_spaces_in_brief_and_design(self):
+        ref = {
+            "type": {
+                "families": [
+                    {"value": "Source  Sans", "share": 0.6},
+                    {"value": "Source Sans", "share": 0.4},
+                ]
+            }
+        }
+        for text in (brief_mod.brief([ref]), brief_mod.design_md(ref)):
+            self.assertIn("Source  Sans", text)
+            self.assertIn("Source Sans", text)
+        self.assertEqual(
+            dict(brief_mod.sections([ref])[0][1])["fonts"], "Source  Sans, Source Sans"
+        )
+
 
 class GapTests(unittest.TestCase):
     def test_glossary_keeps_only_concepts_the_engine_prints(self):

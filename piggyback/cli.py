@@ -238,8 +238,24 @@ def _unwind_on_stop():
 
 
 def _doctor_tool(name, env):
+    supported = tools.platform_supports(name)
+    unsupported_reason = (
+        tools.WINDOWS_UNVERIFIED if sys.platform == "win32" else "no pinned build for this platform"
+    )
     found = tools.find(env, name)
     if found:
+        if not supported:
+            if sys.platform == "win32":
+                print(
+                    f"{name}: found at {found}, unverified: {unsupported_reason}; "
+                    "Piggyback won't run it."
+                )
+            else:
+                print(
+                    f"{name}: found at {found}, unverified: {unsupported_reason}; "
+                    f"not supported here: {unsupported_reason}. Piggyback won't run it."
+                )
+            return
         identity, reason, _ = tools.tool_identity(name, found)
         if identity:
             print(f"{name}: found at {found}, verified ({identity['version']})")
@@ -253,9 +269,8 @@ def _doctor_tool(name, env):
             f"Piggyback won't run it. Install the pinned version with: {install}"
         )
         return
-    unsupported = tools.tool_identity(name, "")[1] == tools.WINDOWS_UNVERIFIED
-    if unsupported:
-        print(f"{name}: missing (optional stage); not supported here: {tools.WINDOWS_UNVERIFIED}")
+    if not supported:
+        print(f"{name}: missing (optional stage); not supported here: {unsupported_reason}")
     else:
         print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
 

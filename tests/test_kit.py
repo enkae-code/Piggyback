@@ -198,6 +198,29 @@ class PromptTests(unittest.TestCase):
 
 
 class KitFilesTests(KitCase):
+    def test_kit_brief_and_design_keep_font_family_spacing(self):
+        out = self.root / "font-spacing-kit"
+
+        def measured(url, folder, **kwargs):
+            result = fake_write_measure(url, folder, **kwargs)
+            path = Path(folder) / "fingerprint.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["type"] = {
+                "families": [
+                    {"value": "Source  Sans", "share": 0.6},
+                    {"value": "Source Sans", "share": 0.4},
+                ]
+            }
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return result
+
+        with mock.patch("piggyback.kit.write_measure", side_effect=measured):
+            kit.make(URL, out, "a landing page")
+        for name in ("BRIEF.md", "DESIGN.md"):
+            text = (out / name).read_text(encoding="utf-8")
+            self.assertIn("Source  Sans", text)
+            self.assertIn("Source Sans", text)
+
     def test_viewport_projection_records_requested_window_layout_and_dpr(self):
         capture = {
             "viewport": {"width": 1440, "height": 900},
