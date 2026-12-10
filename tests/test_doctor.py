@@ -52,7 +52,8 @@ class DoctorTests(unittest.TestCase):
         return code, out.getvalue()
 
     def test_missing_optional_plugs_print_pinned_commands_without_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # Install advice is for platforms that run add-ons; Windows is covered by the test below.
+        with tempfile.TemporaryDirectory() as tmp, patch("piggyback.cli.sys.platform", "linux"):
             code, output = self.run_doctor(tmp)
 
         self.assertEqual(code, 0)

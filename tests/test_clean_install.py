@@ -7,7 +7,7 @@ import stat
 import struct
 import unittest
 import zlib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -577,7 +577,8 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertEqual(clean_install.doctor_plug_findings(win, root, pins, windows=True), [])
 
     def test_windows_plug_install_argv_comes_from_pins_and_accepts_skip_output(self):
-        root = Path("C:/clean/home/.npm-global")
+        # A Windows path on every host: Python 3.11 drops the root when it converts a POSIX Path.
+        root = PureWindowsPath("C:/clean/home/.npm-global")
         pins = {"impeccable": "4.11.1", "rea": "6.10.1"}
         output = "\n".join(
             f"{name}: found at {root / name}, unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}; "
