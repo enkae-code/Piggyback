@@ -50,9 +50,12 @@ def hidden(char):
     return unicodedata.category(char)[0] == "C" or INVISIBLE.match(char) is not None
 
 
-def page_text(value, limit=MAX_TEXT):
+def page_text(value, limit=MAX_TEXT, *, preserve_spaces=False):
     """One bounded line of page data, without control, bidi or invisible characters."""
     flat = "".join(" " if hidden(char) else char for char in str(value))
+    if preserve_spaces:
+        flat = "".join(" " if char.isspace() and char != " " else char for char in flat)
+        return flat.strip(" ")[:limit]
     return " ".join(flat.split())[:limit]
 
 
@@ -269,18 +272,18 @@ def _bounded_items(value, item_spec, maximum):
     return found
 
 
-def page_data(value, limit=MAX_TEXT):
+def page_data(value, limit=MAX_TEXT, *, preserve_spaces=False):
     """A standalone CommonMark fence; only the renderer can introduce a line break."""
     rows = value if isinstance(value, list) else [value]
-    text = "\n".join(page_text(row, limit) for row in rows)
+    text = "\n".join(page_text(row, limit, preserve_spaces=preserve_spaces) for row in rows)
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}page-data\n{text}\n{fence}"
 
 
-def clean(text, limit=MAX_TEXT):
+def clean(text, limit=MAX_TEXT, *, preserve_spaces=False):
     """Escape page text for inline Markdown."""
-    return MARKDOWN.sub(r"\\\1", page_text(text, limit))
+    return MARKDOWN.sub(r"\\\1", page_text(text, limit, preserve_spaces=preserve_spaces))
 
 
 def get(data, *keys):
