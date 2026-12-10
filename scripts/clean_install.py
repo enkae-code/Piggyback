@@ -277,99 +277,135 @@ def kit_stage_findings(stages, windows):
 WINDOWS_IMPECCABLE_REASON = f"unverified: {tools.WINDOWS_UNVERIFIED}"  # as kit.py writes it
 
 
-def _page_data_finding_count(lines):
-    count = 0
-    index = 0
-    while index < len(lines):
-        match = re.fullmatch(r"(`{3,})page-data", lines[index])
-        if match is None:
-            index += 1
-            continue
-        fence = match.group(1)
-        if not any(line == fence for line in lines[index + 1 :]):
-            return None
-        if index == 0 or not lines[index - 1].startswith(
-            ("Borrow conflict:", "Possible borrow conflict:")
-        ):
-            count += 1
-        index = next(i for i in range(index + 1, len(lines)) if lines[i] == fence) + 1
-    return count
-
-
 def check_validation_findings(raw, url, windows, *, plugs):
+    invalid = ["check-validation"]
     if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
-        return ["check-validation"]
+        return invalid
     lines = raw.decode("utf-8", "replace").splitlines()
     attempts = kit_mod._attempts(state.get("attempts"))
     footers = [line for line in lines if line.startswith(kit_mod.MARKER)]
     if len(footers) != 1 or lines[-1] != footers[0]:
-        return ["check-validation"]
+        return invalid
     if not isinstance(attempts, list) or len(attempts) != 1:
-        return ["check-validation"]
+        return invalid
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
-        return ["check-validation"]
+        return invalid
+
     footer = lines.index(footers[0])
-    section_starts = [i for i, line in enumerate(lines[:footer]) if line.startswith("## ")]
+    structure = [True] * footer
+    fence = None
+    records = set()
+    for index, line in enumerate(lines[:footer]):
+        if fence is not None:
+            structure[index] = False
+            if line == fence:
+                fence = None
+            continue
+        opening = re.fullmatch(r"(`{3,})page-data", line)
+        if opening is None:
+            continue
+        fence = opening.group(1)
+        structure[index] = False
+        if index == 0 or not lines[index - 1].startswith(
+            ("Borrow conflict:", "Possible borrow conflict:")
+        ):
+            records.add(index)
+    if fence is not None:
+        return invalid
+
+    section_starts = [
+        i for i, line in enumerate(lines[:footer]) if structure[i] and line.startswith("## ")
+    ]
     sections = [
         (
             lines[start],
-            lines[start + 1 : section_starts[n + 1] if n + 1 < len(section_starts) else footer],
+            start + 1,
+            section_starts[n + 1] if n + 1 < len(section_starts) else footer,
         )
         for n, start in enumerate(section_starts)
     ]
-    attempt_sections = [
-        (heading, body) for heading, body in sections if heading.startswith("## Attempt")
-    ]
+    attempt_sections = [item for item in sections if item[0].startswith("## Attempt")]
     if len(attempt_sections) != 1 or attempt_sections[0][0] != "## Attempt 1":
-        return ["check-validation"]
+        return invalid
     try:
-        attempt_index = next(
-            i for i, (heading, _) in enumerate(sections) if heading == "## Attempt 1"
-        )
+        attempt_index = next(i for i, item in enumerate(sections) if item[0] == "## Attempt 1")
         differences_index = next(
-            i for i, (heading, _) in enumerate(sections) if heading == gap_mod.DIFFERENCES_HEADING
+            i for i, item in enumerate(sections) if item[0] == gap_mod.DIFFERENCES_HEADING
         )
         impeccable_index = next(
-            i for i, (heading, _) in enumerate(sections) if heading == "## Impeccable detect"
+            i for i, item in enumerate(sections) if item[0] == "## Impeccable detect"
         )
     except StopIteration:
-        return ["check-validation"]
+        return invalid
     if (differences_index, impeccable_index) != (attempt_index + 1, attempt_index + 2):
-        return ["check-validation"]
+        return invalid
     if len(sections) != impeccable_index + 1:
-        return ["check-validation"]
-    if not any(line.strip() for line in sections[differences_index][1]):
-        return ["check-validation"]
-    section = sections[impeccable_index][1]
+        return invalid
     if not any(
-        line.startswith("Impeccable:") or line.startswith("Impeccable's own findings")
-        for line in section
+        line.strip()
+        for line in lines[sections[differences_index][1] : sections[differences_index][2]]
     ):
-        return ["check-validation"]
+        return invalid
+
+    _, section_start, section_end = sections[impeccable_index]
+    if not any(
+        structure[i]
+        and (lines[i].startswith("Impeccable:") or lines[i].startswith("Impeccable's own findings"))
+        for i in range(section_start, section_end)
+    ):
+        return invalid
     if not plugs:
         return []
     if windows:
         return (
             []
-            if f"Impeccable: skipped: {WINDOWS_IMPECCABLE_REASON}" in section
-            else ["check-validation"]
+            if any(
+                structure[i] and lines[i] == f"Impeccable: skipped: {WINDOWS_IMPECCABLE_REASON}"
+                for i in range(section_start, section_end)
+            )
+            else invalid
         )
-    count_line = next(
-        (line for line in section if line.startswith("Impeccable's own findings")), None
+
+    count_index = next(
+        (
+            i
+            for i in range(section_start, section_end)
+            if structure[i] and lines[i].startswith("Impeccable's own findings")
+        ),
+        None,
     )
-    match = re.search(r"(?:All (\d+)|(\d+) of (\d+)) listed\.$", count_line or "")
-    if match is None or not isinstance(attempts[0].get("warnings"), int):
-        return ["check-validation"]
+    match = re.search(
+        r"(?:All (\d+)|(\d+) of (\d+)) listed\.$",
+        lines[count_index] if count_index is not None else "",
+    )
+    final_index = next(
+        (
+            i
+            for i in range(section_end - 1, section_start - 1, -1)
+            if structure[i] and re.match(r"(?:Stop|Next):", lines[i])
+        ),
+        None,
+    )
+    if (
+        match is None
+        or count_index is None
+        or final_index is None
+        or count_index >= final_index
+        or not isinstance(attempts[0].get("warnings"), int)
+    ):
+        return invalid
+    finding_count = sum(count_index < index < final_index for index in records)
+    finding_count += sum(
+        count_index < i < final_index and structure[i] and lines[i] == "unreadable finding"
+        for i in range(section_start, section_end)
+    )
     total = attempts[0]["warnings"]
-    finding_count = _page_data_finding_count(section)
-    if finding_count is None:
-        return ["check-validation"]
     if match.group(1) is not None:
         valid_count = int(match.group(1)) == finding_count == total
     else:
         shown, recorded_total = int(match.group(2)), int(match.group(3))
         valid_count = shown == finding_count and shown <= recorded_total == total
-    return [] if valid_count else ["check-validation"]
+    return [] if valid_count else invalid
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
