@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import shlex
 import stat
 import struct
 import unittest
@@ -557,6 +558,25 @@ class CleanInstallParsingTests(unittest.TestCase):
             for name in pins
         )
         self.assertEqual(clean_install.doctor_plug_findings(win, root, pins, windows=True), [])
+
+    def test_windows_plug_install_argv_comes_from_pins_and_accepts_skip_output(self):
+        root = Path("C:/clean/home/.npm-global")
+        pins = {"impeccable": "4.11.1", "rea": "6.10.1"}
+        output = "\n".join(
+            f"{name}: found at {root / name}, unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}; "
+            "Piggyback won't run it."
+            for name in pins
+        )
+
+        for name in pins:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    clean_install.windows_plug_install_argv(name),
+                    shlex.split(kit_mod.tools.PINS[name]["install"]),
+                )
+        self.assertEqual(
+            clean_install.doctor_plug_findings(output, root.parent, pins, windows=True), []
+        )
 
     def test_doctor_accepts_verbatim_windows_unverified_plug_lines(self):
         root = r"C:\Users\RUNNER~1\AppData\Local\Temp\pb-clean-fxgq2sry"

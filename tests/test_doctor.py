@@ -71,6 +71,39 @@ class DoctorTests(unittest.TestCase):
             output,
         )
 
+    def test_windows_plugs_never_print_install_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp)
+            executable = bindir / "impeccable"
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o755)
+            with (
+                patch("piggyback.cli.sys.platform", "win32"),
+                patch(
+                    "piggyback.cli.tools.find",
+                    side_effect=[None, None, None, str(executable), None, None],
+                ),
+            ):
+                missing_code, missing = self.run_doctor(tmp)
+                found_code, found = self.run_doctor(
+                    tmp, env={"PIGGYBACK_IMPECCABLE": str(executable)}
+                )
+
+        self.assertEqual(missing_code, 0)
+        self.assertEqual(found_code, 0)
+        for output in (missing, found):
+            self.assertNotIn("install with:", output)
+            self.assertNotIn("Install the pinned version", output)
+        self.assertIn(
+            f"impeccable: missing (optional stage); not supported here: {tools.WINDOWS_UNVERIFIED}",
+            missing,
+        )
+        self.assertIn(
+            f"impeccable: found at {executable}, unverified: {tools.WINDOWS_UNVERIFIED}; "
+            "Piggyback won't run it.",
+            found,
+        )
+
     @unittest.skipIf(sys.platform == "win32", "add-on tools aren't verified on Windows yet")
     def test_found_optional_plugs_are_reported_from_isolated_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,6 +174,7 @@ print(out.getvalue())
                     side_effect=[
                         ({"version": "4.11.1", "sha256": "a" * 64}, None, "/verified/engine"),
                         (None, "wrong hash", None),
+                        (None, "platform isn't verified", None),
                     ],
                 ),
             ):

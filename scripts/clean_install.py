@@ -79,6 +79,16 @@ def plug_install_argv(line, pins):
     return argv
 
 
+def windows_plug_install_argv(name):
+    try:
+        argv = shlex.split(tools.PINS[name]["install"])
+    except (KeyError, ValueError):
+        raise ValueError("unexpected pinned plug install command") from None
+    if len(argv) != 5 or argv[:4] != ["npm", "install", "--global", "--ignore-scripts"]:
+        raise ValueError("unexpected pinned plug install command")
+    return argv
+
+
 def inherited_plug_findings(output, root):
     return [
         f"doctor-cold: {name} came from outside the clean HOME: {path}"
@@ -570,24 +580,29 @@ def _main():
             step("browser-install", argv, timeout=900)
     pins = npm_pins((repo / "piggyback/tools.py").read_text(encoding="utf-8"))
     if args.plugs:
-        for line in cold.splitlines():
-            if "missing (optional stage); install with:" not in line:
-                continue
-            if "craft-anything-cli" in line:
-                step(
-                    "plug-craft-anything-cli",
-                    input_text=(
-                        "not installed by the gate: doctor prints a release link, not a command"
-                    ),
-                )
-                continue
-            try:
-                argv = plug_install_argv(line, pins)
-            except ValueError as exc:
-                step("plug-invalid", input_text=str(exc), acceptable=())
-            else:  # Windows runs npm.cmd only by its full path
-                npm = shutil.which("npm", path=env["PATH"]) or "npm"
+        npm = shutil.which("npm", path=env["PATH"]) or "npm"
+        if os.name == "nt":
+            for name in ("impeccable", "rea"):
+                argv = windows_plug_install_argv(name)
                 step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
+        else:
+            for line in cold.splitlines():
+                if "missing (optional stage); install with:" not in line:
+                    continue
+                if "craft-anything-cli" in line:
+                    step(
+                        "plug-craft-anything-cli",
+                        input_text=(
+                            "not installed by the gate: doctor prints a release link, not a command"
+                        ),
+                    )
+                    continue
+                try:
+                    argv = plug_install_argv(line, pins)
+                except ValueError as exc:
+                    step("plug-invalid", input_text=str(exc), acceptable=())
+                else:
+                    step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
     after_line, after_label = browser_status(after)
     if not (

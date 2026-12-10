@@ -244,13 +244,20 @@ def _doctor_tool(name, env):
         if identity:
             print(f"{name}: found at {found}, verified ({identity['version']})")
             return
+        if reason == tools.WINDOWS_UNVERIFIED:
+            print(f"{name}: found at {found}, unverified: {reason}; Piggyback won't run it.")
+            return
         install = tools.PINS[name]["install"]
         print(
             f"{name}: found at {found}, unverified: {reason}; "
             f"Piggyback won't run it. Install the pinned version with: {install}"
         )
         return
-    print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
+    unsupported = tools.tool_identity(name, "")[1] == tools.WINDOWS_UNVERIFIED
+    if unsupported:
+        print(f"{name}: missing (optional stage); not supported here: {tools.WINDOWS_UNVERIFIED}")
+    else:
+        print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
 
 
 def doctor():
