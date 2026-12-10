@@ -94,7 +94,7 @@ _CONTEXTUAL = {"of", "await", "yield", "break", "continue", "debugger"}
 _PREFIX = set(
     "return throw case delete void typeof new in instanceof else do extends default".split()
 )
-_GROUP_PREFIX = set("return throw case delete void typeof in instanceof else do".split())
+_GROUP_PREFIX = set("return throw case delete void typeof in instanceof else do default".split())
 _OPERATOR = set("=,:([{;!?&|+-*/%^~<>") | {"", "${", "=>", "...", "<<", "<="}
 _OBJECT_PREFIX = _OPERATOR - {":", "", ";", "{"}
 
@@ -108,7 +108,11 @@ def _grouped_expression(words, index):
     member = index > 0 and (
         words[index - 1] in (".", "#") or words[index - 2 : index] == ["?", "."]
     )
-    return word in _GROUP_PREFIX and not member
+    return (
+        word in _GROUP_PREFIX
+        and not member
+        and (word != "default" or index > 0 and words[index - 1] == "export")
+    )
 
 
 def _finite(x):
@@ -1012,7 +1016,6 @@ class _Scan:
             word == "useScroll"
             and i >= 5
             and self.w[i - 5 : i - 2] == ["(", "0", ","]
-            and self.w[i - 2].isidentifier()
             and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
         ):
             return None

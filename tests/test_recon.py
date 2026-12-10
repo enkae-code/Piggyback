@@ -1045,7 +1045,44 @@ raise SystemExit(main())
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
                 self.assertNotIn("offset", [row["property"] for row in result["values"]])
-                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_publishes_dollar_prefixed_indirect_use_scroll(self):
+        result = recon.recover(
+            [';(0,$motion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+        self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_dollar_prefixed_indirect_factory_call(self):
+        result = recon.recover(
+            ['f(0,$motion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_publishes_export_default_indirect_use_scroll(self):
+        result = recon.recover(
+            ['export default(0,motion.useScroll)({offset:["start end","end start"]})'],
+            CAPTURE,
+        )
+        self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+        self.assertEqual(result["unvalidated"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -1071,4 +1108,14 @@ raise SystemExit(main())
 
         result = recon.recover(["if(true)" + call], CAPTURE)
         self.assertFalse(result["values"])
-        self.assertGreaterEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unvalidated"], 1)
+
+        for source in (
+            "default" + call,
+            "x.default" + call,
+            "x#default" + call,
+            "x?.default" + call,
+        ):
+            result = recon.recover([source], CAPTURE)
+            self.assertEqual(result["values"], [])
+            self.assertEqual(result["unvalidated"], 1)
