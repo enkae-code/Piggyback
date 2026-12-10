@@ -1388,11 +1388,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             def lstat(path, *args, **kwargs):
                 result = original_lstat(path, *args, **kwargs)
                 if Path(path) in kit_roots and kit_root_reparse:
-                    return SimpleNamespace(
-                        st_mode=stat.S_IFDIR | 0o755,
-                        st_reparse_tag=1 if kit_root_reparse == "tag" else 0,
-                        st_file_attributes=0x400 if kit_root_reparse == "attributes" else 0,
-                    )
+                    metadata = {
+                        "st_mode": stat.S_IFDIR | 0o755,
+                        "st_file_attributes": 0x400,
+                    }
+                    if kit_root_reparse == "tag":
+                        metadata["st_reparse_tag"] = 0xA0000003
+                    return SimpleNamespace(**metadata)
                 return result
 
             def run(argv, **kwargs):

@@ -179,7 +179,7 @@ class KitCheckTests(unittest.TestCase):
         def reparse_tag(path):
             info = original(path)
             if path == self.kit:
-                return type("Stat", (), {"st_mode": info.st_mode, "st_reparse_tag": 1})()
+                return type("Stat", (), {"st_mode": info.st_mode, "st_reparse_tag": 0xA0000003})()
             return info
 
         with mock.patch.object(Path, "lstat", reparse_tag):
@@ -202,6 +202,100 @@ class KitCheckTests(unittest.TestCase):
 
     def test_verified_accepts_plain_directory(self):
         self.assertIn("kit.json", kit.verified(self.kit, ()))
+
+    def test_verified_accepts_non_surrogate_reparse_tag(self):
+        original = Path.lstat
+
+        def cloud_tag(path):
+            info = original(path)
+            if path == self.kit:
+                return type(
+                    "Stat",
+                    (),
+                    {
+                        "st_mode": info.st_mode,
+                        "st_reparse_tag": 0x9000301A,
+                        "st_file_attributes": 0x400,
+                    },
+                )()
+            return info
+
+        with mock.patch.object(Path, "lstat", cloud_tag):
+            self.assertIn("kit.json", kit.verified(self.kit, ()))
+
+    def test_verified_reports_missing_kit_as_unreadable(self):
+        with mock.patch.object(Path, "lstat", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(
+                ValueError, "^the kit folder can't be read: this kit can't be checked$"
+            ):
+                kit.verified(self.kit, ())
+
+    def test_workspace_junction_root_is_refused(self):
+        original = Path.lstat
+
+        def junction(path):
+            info = original(path)
+            if path == self.workspace:
+                return type(
+                    "Stat",
+                    (),
+                    {
+                        "st_mode": info.st_mode,
+                        "st_reparse_tag": 0xA0000003,
+                        "st_file_attributes": 0x400,
+                    },
+                )()
+            return info
+
+        target = self.root / "stage"
+        target.mkdir()
+        with mock.patch.object(Path, "lstat", junction):
+            with self.assertRaisesRegex(
+                ValueError, "^the workspace must be a real folder, not a link$"
+            ):
+                kit._copy_tree(self.workspace, target)
+
+    def test_workspace_junction_child_is_skipped_and_counted(self):
+        child = self.workspace / "junction"
+        child.mkdir()
+        (child / "outside.txt").write_text("outside", encoding="utf-8")
+        original = Path.lstat
+
+        def junction(path):
+            info = original(path)
+            if path == child:
+                return type(
+                    "Stat",
+                    (),
+                    {
+                        "st_mode": info.st_mode,
+                        "st_reparse_tag": 0xA0000003,
+                        "st_file_attributes": 0x400,
+                    },
+                )()
+            return info
+
+        target = self.root / "stage"
+        target.mkdir()
+        with mock.patch.object(Path, "lstat", junction):
+            notes = kit._copy_tree(self.workspace, target)
+        self.assertEqual(notes, "1 workspace files skipped (links, special, unreadable).")
+        self.assertFalse((target / "junction" / "outside.txt").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows junction integration test")
+    def test_windows_workspace_junction_is_not_copied(self):
+        import _winapi
+
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "outside.txt").write_text("outside", encoding="utf-8")
+        junction = self.workspace / "junction"
+        _winapi.CreateJunction(str(outside), str(junction))
+        target = self.root / "stage"
+        target.mkdir()
+        notes = kit._copy_tree(self.workspace, target)
+        self.assertIn("1 workspace files skipped", notes)
+        self.assertFalse((target / "junction" / "outside.txt").exists())
 
     def test_check_runs_the_verified_engine_not_the_shim(self):
         self.check()
