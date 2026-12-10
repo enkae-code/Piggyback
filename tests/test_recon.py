@@ -1024,3 +1024,51 @@ raise SystemExit(main())
                 result = recon.recover([source], CAPTURE)
                 self.assertEqual([row["property"] for row in result["values"]], ["offset"])
                 self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_unvalidated_indirect_use_scroll_calls(self):
+        offset = '({offset:["start end","end start"]})'
+        sources = (
+            "const $factory=()=>()=>{};$factory(0,motion.useScroll)" + offset,
+            "const $factory=()=>()=>{};$factory(0,motion.useScroll)?." + offset,
+            "const of=()=>()=>{};of(0,motion.useScroll)" + offset,
+            "var await=()=>()=>{};await(0,motion.useScroll)" + offset,
+            "const obj={return:()=>()=>{}};obj.return(0,motion.useScroll)" + offset,
+            "t`x`(0,motion.useScroll)" + offset,
+            "if(0,motion.useScroll)" + offset,
+        )
+        for source in sources:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertNotIn("offset", [row["property"] for row in result["values"]])
+                self.assertGreaterEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_classifies_indirect_use_scroll_grouping_context(self):
+        offset = '({offset:["start end","end start"]})'
+        call = "(0,motion.useScroll)" + offset
+        controls = (
+            call,
+            "x();" + call,
+            "a=" + call,
+            "x&&" + call,
+            "function f(){return(0,motion.useScroll)" + offset + "}",
+            "(0,motion.useScroll)?." + offset,
+        )
+        for source in controls:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+                self.assertEqual(result["unvalidated"], 0)
+
+        result = recon.recover(["if(true)" + call], CAPTURE)
+        self.assertFalse(result["values"])
+        self.assertGreaterEqual(result["unvalidated"], 1)
