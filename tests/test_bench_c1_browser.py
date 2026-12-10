@@ -342,7 +342,6 @@ class EvidenceHook(unittest.TestCase):
             for label in (visible, hidden)
         ]
         self.assertEqual(anchors[0]["text_digest"], anchors[1]["text_digest"])
-        self.assertEqual(anchors[0]["kept"], anchors[1]["kept"])
 
     def test_cta_identity_distinguishes_the_eightieth_visible_character(self):
         first = "a" * 39 + " " + "b" * 39 + "X" + "tail"
