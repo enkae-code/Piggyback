@@ -23,6 +23,7 @@ from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import kit as kit_mod  # noqa: E402
+from piggyback import tools  # noqa: E402
 from piggyback.kit import plain_directory  # noqa: E402
 
 
@@ -262,48 +263,77 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
+WINDOWS_IMPECCABLE_REASON = f"unverified: {tools.WINDOWS_UNVERIFIED}"  # as kit.py writes it
+
+
 def check_validation_findings(raw, url, windows, *, plugs):
     if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
         return ["check-validation"]
     lines = raw.decode("utf-8", "replace").splitlines()
     attempts = kit_mod._attempts(state.get("attempts"))
     footers = [line for line in lines if line.startswith(kit_mod.MARKER)]
-    if "## Attempt 1" not in lines or len(footers) != 1 or lines[-1] != footers[0]:
+    if len(footers) != 1 or lines[-1] != footers[0]:
         return ["check-validation"]
     if not isinstance(attempts, list) or len(attempts) != 1:
         return ["check-validation"]
-    # The attempt numbering rule lives in _attempts.
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
         return ["check-validation"]
+    footer = lines.index(footers[0])
+    attempt = lines.index("## Attempt 1") if "## Attempt 1" in lines else footer
     differences = next(
-        (index for index, line in enumerate(lines) if line.startswith("## Differences")), None
+        (index for index, line in enumerate(lines) if line.startswith("## Differences")), footer
     )
     impeccable = next(
-        (index for index, line in enumerate(lines) if line == "## Impeccable detect"), None
+        (index for index, line in enumerate(lines) if line == "## Impeccable detect"), footer
     )
-    if differences is None or impeccable is None or differences >= impeccable:
+    if not attempt < differences < impeccable < footer:
         return ["check-validation"]
-    section = lines[
-        impeccable + 1 : next(i for i, line in enumerate(lines) if line.startswith(kit_mod.MARKER))
-    ]
+    if not any(
+        line.strip()
+        for line in lines[
+            differences + 1 : next(
+                (i for i in range(differences + 1, footer) if lines[i].startswith("## ")), footer
+            )
+        ]
+    ):
+        return ["check-validation"]
+    section = lines[impeccable + 1 : footer]
     if not any(
         line.startswith("Impeccable:") or line.startswith("Impeccable's own findings")
         for line in section
     ):
-        complete = False
-    elif not plugs:
-        complete = True
-    elif windows:
-        complete = any(line.startswith("Impeccable: skipped: unverified:") for line in section)
-    else:
-        complete = any(
-            line.startswith("Impeccable's own findings")
-            and re.search(r"(?:All \d+|\d+ of \d+) listed\.$", line)
-            for line in section
-        )
-    if not complete:
         return ["check-validation"]
-    return []
+    if not plugs:
+        return []
+    if windows:
+        return (
+            []
+            if f"Impeccable: skipped: {WINDOWS_IMPECCABLE_REASON}" in section
+            else ["check-validation"]
+        )
+    count_line = next(
+        (line for line in section if line.startswith("Impeccable's own findings")), None
+    )
+    match = re.search(r"(?:All (\d+)|(\d+) of (\d+)) listed\.$", count_line or "")
+    if match is None or not isinstance(attempts[0].get("warnings"), int):
+        return ["check-validation"]
+    total = attempts[0]["warnings"]
+    if match.group(1) is not None:
+        valid_count = int(match.group(1)) == total
+    else:
+        shown, recorded_total = int(match.group(2)), int(match.group(3))
+        listed = section[section.index(count_line) + 1 :]
+        visible = [
+            line
+            for line in listed[
+                : next(
+                    (i for i, line in enumerate(listed) if line.startswith("Stop:")), len(listed)
+                )
+            ]
+            if line.strip()
+        ]
+        valid_count = shown <= recorded_total == total and shown == len(visible)
+    return [] if valid_count else ["check-validation"]
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

@@ -431,13 +431,14 @@ def plain_directory(path):
     try:
         info = Path(path).lstat()
     except OSError:
-        return False
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return (
-        stat.S_ISDIR(info.st_mode)
-        and not getattr(info, "st_reparse_tag", 0)
-        and not getattr(info, "st_file_attributes", 0) & reparse
-    )
+        return None
+    tag = getattr(info, "st_reparse_tag", None)
+    if tag is None:
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        is_link = bool(getattr(info, "st_file_attributes", 0) & reparse)
+    else:
+        is_link = bool(tag & 0x20000000)
+    return stat.S_ISDIR(info.st_mode) and not is_link
 
 
 def verified(kit_dir, names):
@@ -447,7 +448,10 @@ def verified(kit_dir, names):
     checks again.
     """
     folder = Path(kit_dir)
-    if not plain_directory(folder):
+    plain = plain_directory(folder)
+    if plain is None:
+        raise ValueError("the kit folder can't be read: this kit can't be checked")
+    if not plain:
         raise ValueError("the kit must be a real folder, not a link")
     files = {name: _read(folder, name, FROZEN_MAX[name]) for name in names}
     kit_raw = _read(folder, "kit.json", KIT_JSON_MAX)
@@ -554,6 +558,9 @@ def _copy_entry(entry, rel, target, state, folders):
     if os.path.lexists(target / rel / entry.name):
         state["design"] = True
     elif entry.is_dir(follow_symlinks=False):
+        if not plain_directory(Path(entry.path)):
+            state["skipped"] += 1
+            return
         folders.append(rel / entry.name)
         (target / rel / entry.name).mkdir(exist_ok=True)
     else:
@@ -568,7 +575,7 @@ def _copy_tree(source, target):
     ponytail: a folder swapped for a link during the walk is not caught. Upgrade: os.fwalk with
     directory descriptors.
     """
-    if not stat.S_ISDIR(os.lstat(source).st_mode):
+    if not plain_directory(source):
         raise ValueError("the workspace must be a real folder, not a link")
     state = {"bytes": 0, "entries": 0, "skipped": 0, "design": False}
     folders = [Path()]

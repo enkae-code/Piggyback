@@ -154,13 +154,16 @@ def _pinned_file(name, path, pin, key, arch):
     return expected, file_to_hash.resolve()
 
 
+WINDOWS_UNVERIFIED = "add-on tools aren't verified on Windows yet"
+
+
 def tool_identity(name, executable):
     """Return (identity, reason, launch); never invoke the executable to discover its identity."""
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
     machine = platform.machine().lower()
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
     if sys.platform == "win32":
-        return None, "add-on tools aren't verified on Windows yet", None
+        return None, WINDOWS_UNVERIFIED, None
     if key is None or arch is None:
         return None, "platform isn't verified", None
     path, pin = Path(os.path.realpath(executable)), PINS[name]
