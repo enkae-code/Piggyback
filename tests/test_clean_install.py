@@ -1992,7 +1992,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         for windows in (False, True):
             for plugs in (False, True):
                 status = (
-                    "skipped: unverified: add-on tools aren't verified on Windows yet"
+                    f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
                     if windows and plugs
                     else "ran"
                 )

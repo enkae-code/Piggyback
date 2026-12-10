@@ -23,6 +23,7 @@ from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import kit as kit_mod  # noqa: E402
+from piggyback import tools  # noqa: E402
 from piggyback.kit import plain_directory  # noqa: E402
 
 
@@ -262,7 +263,7 @@ def kit_stage_findings(stages, windows):
     return [] if craft == "missing" else ["kit-stages"]
 
 
-WINDOWS_IMPECCABLE_REASON = "unverified: add-on tools aren't verified on Windows yet"  # kit.py:781
+WINDOWS_IMPECCABLE_REASON = f"unverified: {tools.WINDOWS_UNVERIFIED}"  # as kit.py writes it
 
 
 def check_validation_findings(raw, url, windows, *, plugs):
