@@ -1,6 +1,7 @@
 """Browser tests for the C1 evidence hook. Skipped without Playwright; Hermes runs them."""
 
 import contextlib
+import html
 import http.server
 import importlib.util
 import json
@@ -15,6 +16,7 @@ if importlib.util.find_spec("playwright") is None:
 
 from bench.c1.snapshot import Snapshot  # noqa: E402
 from bench.c1.targets import lock_targets  # noqa: E402
+from piggyback import kit  # noqa: E402
 from piggyback.measure import measure  # noqa: E402
 
 PAGE = b"""<!doctype html><html><head><title>C1 fixture</title></head><body>
@@ -29,6 +31,19 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if urlsplit(self.path).path == "/anchor-identity":
+            query = parse_qs(urlsplit(self.path).query)
+            text = html.escape(query.get("text", [""])[0])
+            font = html.escape(query.get("font", ["48"])[0])
+            duplicate = f"<h1>{text}</h1>" if query.get("duplicate") == ["1"] else ""
+            body = (
+                f'<!doctype html><body><h1 style="font-size:{font}px">{text}</h1>{duplicate}</body>'
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body.encode("utf-8"))
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -353,6 +368,67 @@ class EvidenceHook(unittest.TestCase):
             for label in (first.replace(" ", " \u200b", 1), second)
         ]
         self.assertNotEqual(anchors[0]["text_digest"], anchors[1]["text_digest"])
+
+    def test_real_capture_keeps_heading_fixable_after_hidden_only_edit(self):
+        label = "a" * 40 + " " + "b" * 40 + "tail"
+        captures = [
+            measure(
+                self.url + "anchor-identity?text=" + quote(text) + "&font=" + font,
+                allow_loopback=True,
+            )
+            for text, font in (
+                (label, "48"),
+                (label, "36"),
+                (label.replace(" ", " \u200b", 1), "48"),
+            )
+        ]
+        first = kit.compare(captures[0], captures[1], set())
+        self.assertIn("heading_type", first["open"])
+        result = kit.compare(
+            captures[0], captures[2], set(first["open"]), kit._anchor_digests(captures[1])
+        )
+        self.assertIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
+
+    def test_real_capture_makes_eightieth_visible_character_change_uncomparable(self):
+        first_label = "a" * 39 + " " + "b" * 39 + "X" + "tail"
+        changed_label = first_label.replace(" ", " \u200b", 1).replace("X", "Y", 1)
+        captures = [
+            measure(
+                self.url + "anchor-identity?text=" + quote(text) + "&font=" + font,
+                allow_loopback=True,
+            )
+            for text, font in ((first_label, "48"), (first_label, "36"), (changed_label, "48"))
+        ]
+        first = kit.compare(captures[0], captures[1], set())
+        self.assertIn("heading_type", first["open"])
+        result = kit.compare(
+            captures[0], captures[2], set(first["open"]), kit._anchor_digests(captures[1])
+        )
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+
+    def test_real_capture_keeps_duplicate_normalized_heading_uncomparable(self):
+        label = "a" * 40 + " " + "b" * 40 + "tail"
+        captures = [
+            measure(
+                self.url + "anchor-identity?text=" + quote(text) + "&font=" + font + suffix,
+                allow_loopback=True,
+            )
+            for text, font, suffix in (
+                (label, "48", ""),
+                (label, "36", ""),
+                (label.replace(" ", " \u200b", 1), "48", "&duplicate=1"),
+            )
+        ]
+        first = kit.compare(captures[0], captures[1], set())
+        self.assertIn("heading_type", first["open"])
+        self.assertTrue(captures[2]["anchors"]["heading"].get("repeated"))
+        result = kit.compare(
+            captures[0], captures[2], set(first["open"]), kit._anchor_digests(captures[1])
+        )
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
 
 
 if __name__ == "__main__":

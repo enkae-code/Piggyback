@@ -1055,26 +1055,57 @@ class KitCheckTests(unittest.TestCase):
     def test_normalized_eighty_code_point_label_keeps_repeat_comparable(self):
         label = "a" * 40 + " " + "b" * 40 + "tail"
         changed = label.replace(" ", " \u200b", 1)
-
-        def projected(value):
-            kept = " ".join(value.replace("\u200b", " ").split())[:80]
-            return fp.page_fields({"text": value, "kept": kept}, fp.ANCHOR_FIELDS)
-
-        after = projected(changed)
-        self.assertEqual(projected(label)["text_digest"], after["text_digest"])
         ref = fp.load(FIXTURES / "ref.json")
         build = fp.load(FIXTURES / "build.json")
-        ref["anchors"]["heading"] = dict(projected(label), tag="h1", path="html:1>body:1>h1:1")
+        visible = " ".join(label.split())[:80]
+        ref["anchors"]["heading"].update(text=label, kept=visible)
+        ref["anchors"]["heading"] = fp.page_fields(ref["anchors"]["heading"], fp.ANCHOR_FIELDS)
+        build["anchors"]["heading"].update(text=label, kept=visible)
+        build["anchors"]["heading"] = fp.page_fields(build["anchors"]["heading"], fp.ANCHOR_FIELDS)
         first = kit.compare(ref, build, set())
+        self.assertIn("heading_type", first["open"])
         current = json.loads(json.dumps(ref))
-        current["anchors"]["heading"] = dict(
-            after, tag="h1", path="html:1>body:1>h1:1", repeated=True
+        current["anchors"]["heading"].update(
+            text=changed, kept=" ".join(changed.replace("\u200b", " ").split())[:80]
         )
-        prior_build = json.loads(json.dumps(ref))
+        current["anchors"]["heading"]["repeated"] = True
+        current["anchors"]["heading"] = fp.page_fields(
+            current["anchors"]["heading"], fp.ANCHOR_FIELDS
+        )
+        prior = kit._anchor_digests(build)
+        result = kit.compare(ref, current, set(first["open"]), prior)
+        self.assertNotEqual(result["anchors"]["heading_type"], prior["heading_type"])
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
+        self.assertIn("same tag and text", result["diffs"])
 
-        result = kit.compare(ref, current, set(first["open"]), kit._anchor_digests(prior_build))
-
-        self.assertNotIn("heading_type", result["uncomparable"])
+    def test_normalized_label_digest_tracks_eightieth_visible_character(self):
+        first_label = "a" * 39 + " " + "b" * 39 + "X" + "tail"
+        changed_label = first_label.replace(" ", " \u200b", 1).replace("X", "Y", 1)
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        visible = " ".join(first_label.split())[:80]
+        ref["anchors"]["heading"].update(text=first_label, kept=visible)
+        ref["anchors"]["heading"] = fp.page_fields(ref["anchors"]["heading"], fp.ANCHOR_FIELDS)
+        build["anchors"]["heading"].update(text=first_label, kept=visible)
+        build["anchors"]["heading"] = fp.page_fields(build["anchors"]["heading"], fp.ANCHOR_FIELDS)
+        first = kit.compare(ref, build, set())
+        self.assertIn("heading_type", first["open"])
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"].update(
+            text=changed_label,
+            kept=" ".join(changed_label.replace("\u200b", " ").split())[:80],
+        )
+        current["anchors"]["heading"] = fp.page_fields(
+            current["anchors"]["heading"], fp.ANCHOR_FIELDS
+        )
+        result = kit.compare(ref, current, set(first["open"]), kit._anchor_digests(build))
+        self.assertNotEqual(
+            ref["anchors"]["heading"]["text_digest"],
+            current["anchors"]["heading"]["text_digest"],
+        )
+        self.assertNotIn("heading_type", result["fixed"])
+        self.assertIn("heading_type", result["uncomparable"])
 
     def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
         builds = [load("build.json")]
@@ -1098,16 +1129,6 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
-
-    def test_normalized_label_digest_tracks_eightieth_visible_character(self):
-        first = "a" * 39 + " " + "b" * 39 + "X" + "tail"
-        second = first.replace(" ", " \u200b", 1).replace("X", "Y", 1)
-
-        def digest(label):
-            kept = " ".join(label.replace("\u200b", " ").split())[:80]
-            return fp.page_fields({"text": label, "kept": kept}, fp.ANCHOR_FIELDS)["text_digest"]
-
-        self.assertNotEqual(digest(first), digest(second))
 
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its
