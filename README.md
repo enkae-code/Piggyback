@@ -86,7 +86,7 @@ Run the doctor command from the skill when you want to check prerequisites:
 uvx --from "piggyback-design[measure]==0.2.1" piggyback doctor
 ```
 
-`doctor` names each missing piece with its pinned install command. It has no `--fix` option. Its add-on tool install entries are:
+`doctor` names each missing piece with its pinned install command where that add-on has a pinned build for your platform. It has no `--fix` option. On Linux x64 and macOS, its add-on tool install entries are:
 
 ```sh
 npm install --global --ignore-scripts impeccable@4.11.1
@@ -95,9 +95,11 @@ npm install --global --ignore-scripts rea-agents@6.10.1
 
 rea-agents@6.10.1 needs a newer Node.js: 22.23.4 or newer on 22, 24.22.1 or newer on 24, or 26.12.1 or newer.
 
-Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command. Linux and macOS are supported in full, except the Craft plug, which is verified only on Linux x64 and macOS: on Linux arm64 its stage is `skipped`.
+Craft Anything's `doctor` entry points to the [v0.6.1 release](https://github.com/storytold/craft-anything/releases/tag/v0.6.1), not an install command, on Linux x64 and macOS. Linux arm64 also has a pinned Impeccable and REA build, but no Craft build; its Craft stage is `skipped`.
 
-On Ubuntu 26.04, AppArmor lets Playwright's bundled browser use its sandbox only from its default folder, `~/.cache/ms-playwright` under `/home`: with `PLAYWRIGHT_BROWSERS_PATH` set elsewhere, or a home folder outside `/home`, it stops with "No usable sandbox". An installed Google Chrome is used first and isn't affected. Windows runs the core kit; add-on tools are skipped because their identities aren't verified on Windows yet.
+Where an add-on has no pinned build, `doctor` says it isn't supported here and gives no install command or release link. This applies to all three add-ons on Windows, and to Craft on Linux arm64. The core kit runs without these add-ons.
+
+On Ubuntu 26.04, AppArmor lets Playwright's bundled browser use its sandbox only from its default folder, `~/.cache/ms-playwright` under `/home`: with `PLAYWRIGHT_BROWSERS_PATH` set elsewhere, or a home folder outside `/home`, it stops with "No usable sandbox". An installed Google Chrome is used first and isn't affected.
 
 Without an agent, `piggyback` opens the local screen. With pip, install the pinned spec and Playwright's Chromium:
 
