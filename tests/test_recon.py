@@ -903,3 +903,49 @@ raise SystemExit(main())
                     [(row["property"], row["value"], row["unit"]) for row in result["values"]],
                 )
                 self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_gsap_options_through_optional_receivers(self):
+        pairs = (
+            ("gsap.to('.box', options)", "gsap?.to('.box', options)"),
+            ("gsap.timeline(opts)", "gsap?.timeline(opts)"),
+            ("gsap.to('.box', opts)", "gsap?.to?.('.box', opts)"),
+            (
+                "TweenMax.to('.box', 1, {x: 100, duration: 2})",
+                "TweenMax?.to('.box', 1, {x: 100, duration: 2})",
+            ),
+        )
+        for plain, optional in pairs:
+            with self.subTest(source=optional):
+                control = recon.recover([plain], CAPTURE)
+                result = recon.recover([optional], CAPTURE)
+                self.assertEqual(control["unvalidated"], 1)
+                self.assertEqual(result["unvalidated"], control["unvalidated"])
+                self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
+        for source in ("foo.to('.box', opts)", "foo?.to('.box', opts)"):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_optional_indirect_use_scroll_call_with_receipt(self):
+        plain = '(0,motion.useScroll)({offset:["start end","end start"]})'
+        optional = '(0,motion.useScroll)?.({offset:["start end","end start"]})'
+        control = recon.recover([plain], CAPTURE)
+        result = recon.recover([optional], CAPTURE)
+        self.assertEqual(len(control["values"]), 1)
+        self.assertEqual(len(result["values"]), 1)
+        self.assertEqual(
+            (result["values"][0]["property"], result["values"][0]["value"]),
+            (control["values"][0]["property"], control["values"][0]["value"]),
+        )
+        shifted_span = [x + 2 for x in control["values"][0]["span"]]
+        self.assertEqual(result["values"][0]["span"], shifted_span)

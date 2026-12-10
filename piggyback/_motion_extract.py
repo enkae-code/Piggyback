@@ -722,10 +722,15 @@ class _Scan:
             or self.modern_position_from_to(args)
         )
 
+    def receiver(self, i):
+        if i >= 3 and self.w[i - 2] == "?":
+            return self.w[i - 3]
+        return self.w[i - 2] if i >= 2 else ""
+
     def legacy_timeline_form(self, i, args, method, arity):
         if len(args) != arity + 2 or not self.numeric_argument(args[1]):
             return False
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         if method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}:
             self.missed += 1
         return True
@@ -740,7 +745,7 @@ class _Scan:
 
     def tween_options(self, i, args, method, arity):
         # ponytail: renamed receivers hide variable options; add resolution if misses matter.
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         clearly_gsap = method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}
         if len(args) == arity + 1 and self.legacy_tween(args):
             if clearly_gsap:
@@ -844,7 +849,7 @@ class _Scan:
         if name in ("to", "from", "fromTo"):
             self.tween(i, args, name)
         elif name == "timeline":
-            receiver = self.w[i - 2] if i >= 2 else ""
+            receiver = self.receiver(i)
             self.timeline(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
             self.scroll(args[0][0])
@@ -895,7 +900,7 @@ class _Scan:
             return scroll
         if len(args) != 1 or self.object(*args[0]):
             return False
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         is_new = i > 0 and self.w[i - 1] == "new"
         if (receiver, name) == ("gsap", "timeline") or (is_new and name == "Lenis"):
             self.missed += 1
@@ -967,13 +972,15 @@ class _Scan:
         return i > 0 and self.w[i - 1] == "new"
 
     def indirect_scroll(self, i, word):
-        return (
+        if not (
             word == "useScroll"
             and i >= 5
             and self.w[i - 5 : i - 2] == ["(", "0", ","]
             and self.w[i - 2].isidentifier()
-            and self.w[i - 1 : i + 3] == [".", "useScroll", ")", "("]
-        )
+            and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
+        ):
+            return None
+        return self.call_paren(i + 1)
 
     def call_paren(self, i):
         """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
@@ -987,8 +994,8 @@ class _Scan:
             paren = self.call_paren(i)
             if paren is not None and self.is_call(i, word):
                 self.call(i, word, paren)
-            elif self.indirect_scroll(i, word):
-                self.call(i, word, i + 2)
+            elif (paren := self.indirect_scroll(i, word)) is not None:
+                self.call(i, word, paren)
             elif (
                 key in ("transition", "animation")
                 and self.w[i + 1] in (":", "=")
