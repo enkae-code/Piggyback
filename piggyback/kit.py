@@ -813,23 +813,38 @@ def _anchor_digests_valid(anchors):
     )
 
 
+def _stored_anchor_uncomparable(item):
+    concepts = item.get("anchor_uncomparable", [])
+    return concepts if _ids(concepts) else None
+
+
+def _stored_attempt_number(item, number):
+    return isinstance(item, dict) and type(item.get("n")) is int and item["n"] == number
+
+
+def _stored_attempt_data(item):
+    return (
+        _anchor_digests_valid(item.get("anchors", {}))
+        and all(_ids(item.get(key)) for key in IDS)
+        and type(item.get("warnings")) is int
+        and 0 <= item["warnings"] <= WARNINGS_TOTAL_MAX
+        and _stored_anchor_uncomparable(item) is not None
+    )
+
+
 def _stored_attempt(item, number):
     """One stored attempt rebuilt from its known fields, or None if any field is not well formed."""
-    if not isinstance(item, dict) or type(item.get("n")) is not int or item["n"] != number:
+    if not _stored_attempt_number(item, number) or not _stored_attempt_data(item):
         return None
-    warnings = item.get("warnings")
+    warnings = item["warnings"]
     anchors = item.get("anchors", {})
-    if not _anchor_digests_valid(anchors):
-        return None
-    if not all(_ids(item.get(key)) for key in IDS):
-        return None
-    if type(warnings) is not int or not 0 <= warnings <= WARNINGS_TOTAL_MAX:
-        return None
+    anchor_uncomparable = _stored_anchor_uncomparable(item)
     return {
         "n": number,
         **{key: item[key] for key in IDS},
         "warnings": warnings,
         "anchors": anchors,
+        "anchor_uncomparable": anchor_uncomparable,
     }
 
 
@@ -933,6 +948,11 @@ def attempt_text(attempt):
     return "\n".join(lines) + "\n"
 
 
+def tracked_differences(attempt):
+    """Keep open concepts and anchor-blocked comparisons eligible for the next check."""
+    return set(attempt["open"]) | set(attempt.get("anchor_uncomparable", ()))
+
+
 def _stored(attempt):
     """What a later check needs from an attempt: ids and counts, never page or tool text."""
     return {
@@ -941,6 +961,7 @@ def _stored(attempt):
             attempt.get("warning_total", len(attempt.get("warnings", []))), WARNINGS_TOTAL_MAX
         ),
         "anchors": attempt.get("anchors", {}),
+        "anchor_uncomparable": sorted(attempt.get("anchor_uncomparable", ())),
     }
 
 
@@ -1013,10 +1034,11 @@ def _repeated_anchor_concepts(build):
     }
 
 
-def _anchor_notes(build, fixed, prior_anchors, digests):
+def _anchor_notes(build, fixed, prior_anchors, digests, prior_uncomparable=()):
     moved = {
         concept
         for concept in fixed
+        if concept not in prior_uncomparable
         if concept in digests
         and prior_anchors is not None
         and concept in prior_anchors
@@ -1057,14 +1079,14 @@ def _anchor_note_lines(labels, concepts, message):
     return "".join(f"- {labels[concept]}: {message}{chr(10)}" for concept in sorted(concepts))
 
 
-def compare(ref, build, before, prior_anchors=None):
+def compare(ref, build, before, prior_anchors=None, prior_uncomparable=()):
     """The gap check: differences open now, those fixed since before, and those not comparable.
     An open difference is actionable even when another metric of it is missing."""
     pins = gap_mod.gap(ref, build)
     now = gap_mod.differing(pins)
     fixed = gap_mod.fixed(before, now, ref, build)
     digests = _anchor_digests(build)
-    moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests)
+    moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests, set(prior_uncomparable))
     uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
     uncomparable |= moved | cut
     fixed -= moved | cut
@@ -1073,6 +1095,7 @@ def compare(ref, build, before, prior_anchors=None):
         "open": sorted(now),
         "fixed": sorted(fixed),
         "uncomparable": sorted(uncomparable),
+        "anchor_uncomparable": sorted(moved | cut),
         "diffs": diffs,
         "anchors": digests,
     }
@@ -1112,10 +1135,16 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
         build = _measure_build(url, viewport, allow_loopback)
         build_viewport = viewport_record(build["capture"])
         refuse_viewport(build_viewport)
-        before = set(earlier[-1]["open"]) if earlier else set()
+        before = tracked_differences(earlier[-1]) if earlier else set()
         current = {
             "n": len(earlier) + 1,
-            **compare(ref, build, before, earlier[-1].get("anchors") if earlier else None),
+            **compare(
+                ref,
+                build,
+                before,
+                earlier[-1].get("anchors") if earlier else None,
+                earlier[-1].get("anchor_uncomparable", ()) if earlier else (),
+            ),
             **_detect(stage, workspace, skipped, ref),
         }
     notes = " ".join(filter(None, [note, copy_notes]))

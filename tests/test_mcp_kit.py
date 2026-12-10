@@ -674,6 +674,27 @@ class KitMode(unittest.TestCase):
             self.assertIn("the kit must be a real folder, not a link", self.text(reply))
         self.assertEqual(self.fake.calls, [])
 
+    def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
+        with mock.patch.object(kit_mod, "CAP", 4):
+            first = self.text(self.replies(call("check"))[0])
+            repeated = copy.deepcopy(self.fake.ref)
+            repeated["anchors"]["heading"]["repeated"] = True
+            second_build = copy.deepcopy(self.fake.build)
+            second_build["anchors"]["heading"] = copy.deepcopy(repeated["anchors"]["heading"])
+            self.fake.build = second_build
+            second = self.text(self.replies(call("check", rid=2))[0])
+            self.fake.build = repeated
+            third = self.text(self.replies(call("check", rid=3))[0])
+            self.fake.build = copy.deepcopy(self.fake.ref)
+            fourth = self.text(self.replies(call("check", rid=4))[0])
+
+        self.assertRegex(first, r"Still open: [^\n]*\bheading_type\b")
+        self.assertIn("Uncomparable: heading_type", second)
+        self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Stop: no actionable gaps remain.", third)
+        self.assertIn("Fixed: heading_type", fourth)
+        self.assertIn("Stop: no actionable gaps remain.", fourth)
+
 
 if __name__ == "__main__":
     unittest.main()
