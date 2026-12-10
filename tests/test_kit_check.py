@@ -958,6 +958,40 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("heading_type", result["fixed"])
         self.assertNotIn("heading_type", result["uncomparable"])
 
+    def test_normalized_eighty_code_point_label_keeps_repeat_comparable(self):
+        label = "a" * 40 + " " + "b" * 40 + "tail"
+        changed = label.replace(" ", " \u200b", 1)
+
+        def projected(value):
+            kept = " ".join(value.replace("\u200b", " ").split())[:80]
+            return fp.page_fields({"text": value, "kept": kept}, fp.ANCHOR_FIELDS)
+
+        after = projected(changed)
+        self.assertEqual(projected(label)["text_digest"], after["text_digest"])
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        ref["anchors"]["heading"] = dict(projected(label), tag="h1", path="html:1>body:1>h1:1")
+        first = kit.compare(ref, build, set())
+        current = json.loads(json.dumps(ref))
+        current["anchors"]["heading"] = dict(
+            after, tag="h1", path="html:1>body:1>h1:1", repeated=True
+        )
+        prior_build = json.loads(json.dumps(ref))
+
+        result = kit.compare(ref, current, set(first["open"]), kit._anchor_digests(prior_build))
+
+        self.assertNotIn("heading_type", result["uncomparable"])
+
+    def test_normalized_label_digest_tracks_eightieth_visible_character(self):
+        first = "a" * 39 + " " + "b" * 39 + "X" + "tail"
+        second = first.replace(" ", " \u200b", 1).replace("X", "Y", 1)
+
+        def digest(label):
+            kept = " ".join(label.replace("\u200b", " ").split())[:80]
+            return fp.page_fields({"text": label, "kept": kept}, fp.ANCHOR_FIELDS)["text_digest"]
+
+        self.assertNotEqual(digest(first), digest(second))
+
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its
         space. The prior attempt stored the same label without it, unflagged."""

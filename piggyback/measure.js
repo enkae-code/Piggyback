@@ -296,7 +296,10 @@
   // character Python reads as unassigned (as U+FFFD), so labels kept apart here stay apart.
   const HIDDEN =
     /[\p{C}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u034f\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800]/gu;
-  const keptText = (el) => seenTextOf(el).replace(HIDDEN, " ").replace(/\s+/g, " ").trim();
+  const keptText = (el) =>
+    Array.from(seenText(el).replace(HIDDEN, " ").replace(/\s+/g, " ").trim())
+      .slice(0, 80)
+      .join("");
   // Another element with the same tag and kept text. Tags compare as names, never as CSS
   // selectors: "x:nav" is a valid tag name and an invalid selector.
   const repeatedAnchor = (el) => {
