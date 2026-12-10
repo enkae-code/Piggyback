@@ -332,6 +332,29 @@ class EvidenceHook(unittest.TestCase):
         self.assertNotEqual(digests[0], digests[2])
         self.assertEqual(digests[0], digests[3])
 
+    def test_cta_identity_normalizes_hidden_characters_before_the_cut(self):
+        visible = "a" * 40 + " " + "b" * 40 + "tail"
+        hidden = visible.replace(" ", " \u200b", 1)
+        anchors = [
+            measure(self.url + "cta-code-points?text=" + quote(label), allow_loopback=True)[
+                "anchors"
+            ]["cta"]
+            for label in (visible, hidden)
+        ]
+        self.assertEqual(anchors[0]["text_digest"], anchors[1]["text_digest"])
+        self.assertEqual(anchors[0]["kept"], anchors[1]["kept"])
+
+    def test_cta_identity_distinguishes_the_eightieth_visible_character(self):
+        first = "a" * 39 + " " + "b" * 39 + "X" + "tail"
+        second = first.replace(" ", " \u200b", 1).replace("X", "Y", 1)
+        anchors = [
+            measure(self.url + "cta-code-points?text=" + quote(label), allow_loopback=True)[
+                "anchors"
+            ]["cta"]
+            for label in (first.replace(" ", " \u200b", 1), second)
+        ]
+        self.assertNotEqual(anchors[0]["text_digest"], anchors[1]["text_digest"])
+
 
 if __name__ == "__main__":
     with contextlib.suppress(SystemExit):
