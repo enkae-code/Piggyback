@@ -824,6 +824,8 @@ class _Scan:
             key = _decode_key(key)
             if key is None:
                 return "?"
+        if raw is not None and "\\" in key:
+            return "?"
         if not key.isidentifier():
             return None
         return key if end == start + 1 or self.w[start + 1] == ":" else None
@@ -973,11 +975,18 @@ class _Scan:
             and self.w[i - 1 : i + 3] == [".", "useScroll", ")", "("]
         )
 
+    def call_paren(self, i):
+        """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
+        if self.w[i + 1] == "(":
+            return i + 1
+        return i + 3 if self.w[i + 1 : i + 4] == ["?", ".", "("] else None
+
     def run(self):
         for i, word in enumerate(self.w[:-1]):
             key = _string(word) or word
-            if self.w[i + 1] == "(" and self.is_call(i, word):
-                self.call(i, word, i + 1)
+            paren = self.call_paren(i)
+            if paren is not None and self.is_call(i, word):
+                self.call(i, word, paren)
             elif self.indirect_scroll(i, word):
                 self.call(i, word, i + 2)
             elif (

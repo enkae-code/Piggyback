@@ -558,6 +558,12 @@ class ReconTests(unittest.TestCase):
             (f"animate(el,{{{slash}u0064uration:[0,1]}},{{duration:2}})", True),
             (f"animate(el,{{{slash}u{{64}}uration:[0,1]}},{{duration:2}})", True),
             (f"animate(el,{{'d{slash}u0075ration':[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{'{slash}x64uration':[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{'{slash}duration':[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{'{slash}144uration':[0,1]}},{{duration:2}})", True),
+            (f"animate(el,{{'dur{slash}\n" + "ation':[0,1]},{duration:2})", True),
+            (f"animate(el,{{'repe{slash}x61t':[0,1]}},{{duration:1.5,repeat:tx}})", True),
+            (f"animate(el,{{'re{slash}pe{slash}u0061t':[0,1]}},{{duration:1.5,repeat:tx}})", True),
             ("const duration=[0,1];animate(el,{duration},{duration:2})", True),
             ("animate(el,{opacity:[0,1]},{duration:2})", False),
             (f"animate(el,{{{slash}u0064urationX:[0,1]}},{{duration:2}})", False),
@@ -727,6 +733,14 @@ class ReconTests(unittest.TestCase):
             [(row["target"], row["property"], row["value"]) for row in result["values"]],
         )
         self.assertEqual(result["unvalidated"], 0)
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
         for source in (
             "window.ScrollTrigger.create('.pin',animation)",
             "Mt.ScrollTrigger.create(t,e)",
@@ -757,9 +771,18 @@ class ReconTests(unittest.TestCase):
                     [(row["target"], row["property"], row["value"]) for row in result["values"]],
                 )
                 self.assertEqual(result["unvalidated"], 0)
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
         for source in (
             "a?.window.ScrollTrigger.create(x,{scrub:.5})",
             "Mt.ScrollTrigger.create(x,{scrub:.5})",
+            "Mt?.ScrollTrigger.create(x,{scrub:.5})",
         ):
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
@@ -767,6 +790,38 @@ class ReconTests(unittest.TestCase):
                     (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
                     ([], 0, 0),
                 )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_scrolltrigger_optional_call_options(self):
+        result = recon.recover(
+            ["const opts={trigger:'.pin',scrub:.5};window?.ScrollTrigger.create?.(opts,animation)"],
+            CAPTURE,
+        )
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 1, 0),
+        )
+        result = recon.recover(["foo?.bar(x)"], CAPTURE)
+        self.assertEqual(
+            (result["values"], result["unvalidated"], result["unmeasured_scripts"]),
+            ([], 0, 0),
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_animate_optional_call_options(self):
+        result = recon.recover(["animate?.(el,{opacity:[0,1]},{duration:2})"], CAPTURE)
+        self.assertIn(
+            ("unknown", "duration", 2.0),
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+        )
 
     @unittest.skipIf(
         sys.platform == "win32",
