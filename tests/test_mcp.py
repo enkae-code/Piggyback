@@ -237,12 +237,21 @@ class Tools(unittest.TestCase):
         self.assertIn("## Differences", first)
         self.assertIn("①", first)
         self.assertNotIn("Fixed since", first)
-        # The build now matches the reference, so every concept flagged last time is fixed.
+        first_heading = self.fake.build["anchors"]["heading"]["text"]
+        # The same element now matches the reference's typography.
         self.fake.build = copy.deepcopy(self.fake.ref)
+        self.fake.build["anchors"]["heading"]["text"] = first_heading
         second = self.text(exchange(self.session, call("check"))[0])
         self.assertIn("No differences above the thresholds.", second)
         self.assertIn("## Fixed since the last check", second)
         self.assertIn("- Heading type", second)
+        # A later replacement with a different heading is not another fix.
+        third_build = copy.deepcopy(self.fake.ref)
+        third_build["anchors"]["heading"]["text"] = "A different heading"
+        self.fake.build = third_build
+        third = self.text(exchange(self.session, call("check"))[0])
+        fixed_section = third.split("## Fixed since the last check", 1)[-1]
+        self.assertNotIn("- Heading type", fixed_section)
 
     def test_get_design_md_is_framing_then_the_first_reference_as_design_md(self):
         reply = exchange(self.session, call("get_design_md"))[0]

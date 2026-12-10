@@ -695,6 +695,86 @@ class KitMode(unittest.TestCase):
         self.assertIn("Fixed: heading_type", fourth)
         self.assertIn("Stop: no actionable gaps remain.", fourth)
 
+    def test_check_keeps_a_second_moved_anchor_uncomparable(self):
+        first = self.text(self.replies(call("check"))[0])
+        for path, text in (
+            ("html:1>body:1>main:1>h1:1", "B"),
+            ("html:1>body:1>aside:1>h2:1", "C"),
+        ):
+            build = copy.deepcopy(self.fake.ref)
+            build["anchors"]["heading"].update(path=path, text=text)
+            self.fake.build = build
+            third = self.text(self.replies(call("check", rid=2 if text == "B" else 3))[0])
+        self.assertRegex(first, r"Still open: [^\n]*\bheading_type\b")
+        self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Fixed: heading_type", third)
+        self.assertNotIn("Stop: no actionable gaps remain.", third)
+
+    def test_check_marks_same_moved_anchor_fixed(self):
+        first = self.text(self.replies(call("check"))[0])
+        build = copy.deepcopy(self.fake.ref)
+        build["anchors"]["heading"].update(path="html:1>body:1>main:1>h1:1", text="B")
+        self.fake.build = build
+        self.text(self.replies(call("check", rid=2))[0])
+        third = self.text(self.replies(call("check", rid=3))[0])
+        self.assertTrue(first)
+        self.assertIn("Fixed: heading_type", third)
+
+    def test_check_keeps_missing_then_repeated_anchor_tracked(self):
+        with mock.patch.object(kit_mod, "CAP", 4):
+            first = self.text(self.replies(call("check"))[0])
+            missing = copy.deepcopy(self.fake.build)
+            missing["anchors"].pop("heading")
+            self.fake.build = missing
+            second = self.text(self.replies(call("check", rid=2))[0])
+            repeated = copy.deepcopy(self.fake.ref)
+            repeated["anchors"]["heading"].update(
+                path="html:1>body:1>main:1>h1:1", text="B", repeated=True
+            )
+            self.fake.build = repeated
+            third = self.text(self.replies(call("check", rid=3))[0])
+            unique = copy.deepcopy(repeated)
+            unique["anchors"]["heading"]["repeated"] = False
+            self.fake.build = unique
+            fourth = self.text(self.replies(call("check", rid=4))[0])
+        self.assertTrue(first)
+        self.assertIn("Uncomparable: heading_type", second)
+        self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Stop: no actionable gaps remain.", third)
+        self.assertIn("Fixed: heading_type", fourth)
+
+    def test_live_reference_check_rejects_a_second_moved_anchor(self):
+        ref = load("ref.json")
+        builds = []
+        for data, path, text in (
+            (load("build.json"), "html:1>body:1>header:1>h1:1", "A"),
+            (load("ref.json"), "html:1>body:1>main:1>h1:1", "B"),
+            (load("ref.json"), "html:1>body:1>aside:1>h2:1", "C"),
+        ):
+            data["anchors"]["heading"].update(path=path, text=text)
+            builds.append(data)
+        remaining = iter(builds)
+
+        def measure(url, **_):
+            return copy.deepcopy(ref if url == REF_URL else next(remaining))
+
+        session = mcp.Session([REF_URL], BUILD, measure)
+        replies = [self.text(exchange(session, call("check", rid=n))[0]) for n in (1, 2, 3)]
+        self.assertIn("can't compare this round", replies[1])
+        self.assertIn("can't compare this round", replies[2])
+        self.assertNotIn("Fixed since last check", replies[2])
+        control_builds = iter((builds[0], builds[1], builds[1]))
+        control = mcp.Session(
+            [REF_URL],
+            BUILD,
+            lambda url, **_: copy.deepcopy(ref if url == REF_URL else next(control_builds)),
+        )
+        control_replies = [self.text(exchange(control, call("check", rid=n))[0]) for n in (1, 2, 3)]
+        self.assertIn("## Fixed since the last check", control_replies[2])
+        self.assertIn(
+            "Heading type (size and line spacing of the main heading)", control_replies[2]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
