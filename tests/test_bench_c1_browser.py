@@ -317,7 +317,7 @@ class EvidenceHook(unittest.TestCase):
         self.assertEqual(measured["anchors"]["cta"]["text"], "a" * 79 + "😀")
 
     def test_cta_text_keeps_eightieth_code_point_in_anchor_identity(self):
-        labels = ("a" * 79 + "😀", "a" * 79, "a" * 79 + "😁", "a" * 80 + "x")
+        labels = ("a" * 79 + "😀", "a" * 79, "a" * 79 + "😁", "a" * 79 + "😀" + "x")
         digests = []
         texts = []
         for label in labels:
