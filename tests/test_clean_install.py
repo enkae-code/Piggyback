@@ -650,7 +650,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "Uncomparable: none\n\n## Differences (build → reference)\n\n"
                 "No differences above the thresholds.\n"
                 "## Impeccable detect\n\nImpeccable's own findings, a separate tool "
-                "from Piggyback's reference check. 0 of 0 listed.\n" + "\n".join(endings)
+                "from Piggyback's reference check. 0 of 1 listed.\n" + "\n".join(endings)
             )
 
         self.assertEqual(
@@ -720,7 +720,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 (
                     False,
                     "Impeccable's own findings, a separate tool from Piggyback's "
-                    "reference check. 0 of 0 listed.",
+                    "reference check. 0 of 1 listed.",
                 ),
                 (
                     True,
@@ -1960,7 +1960,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "fixed": [],
                 "open": [],
                 "uncomparable": [],
-                "diffs": r"\\n\\n".join(
+                "diffs": "\n\n".join(
                     ("## Differences (build → reference)", "No differences above the thresholds.")
                 ),
                 "impeccable": status,
@@ -1971,7 +1971,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                 kit_mod.attempt_text(attempt).partition("## Impeccable detect\n\n")[2].rstrip()
             )
             self.assertTrue(rendered.startswith(expected_start), name)
-            text = _valid_check(url, rendered)
+            text = kit_mod._check_text(
+                hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+            )
             for plugs in (False, True):
                 for windows in (False, True):
                     expected = not plugs or (
@@ -1984,6 +1986,116 @@ class CleanInstallParsingTests(unittest.TestCase):
                             self.check_folder(text), url, windows=windows, plugs=plugs
                         )
                         self.assertEqual(result, [] if expected else ["check-validation"])
+
+    def test_check_validation_accepts_complete_writer_outputs_on_each_platform(self):
+        url = "http://127.0.0.1:41827/"
+        for windows in (False, True):
+            for plugs in (False, True):
+                status = (
+                    "skipped: unverified: add-on tools aren't verified on Windows yet"
+                    if windows and plugs
+                    else "ran"
+                )
+                attempt = {
+                    "n": 1,
+                    "fixed": [],
+                    "open": [],
+                    "uncomparable": [],
+                    "diffs": "\n\n".join(
+                        (
+                            "## Differences (build → reference)",
+                            "No differences above the thresholds.",
+                        )
+                    ),
+                    "impeccable": status,
+                    "warnings": ["finding"] if plugs and not windows else [],
+                    "warning_total": 1 if plugs and not windows else 0,
+                }
+                text = kit_mod._check_text(
+                    hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+                )
+                with self.subTest(windows=windows, plugs=plugs):
+                    self.assertEqual(
+                        clean_install.check_validation_findings(
+                            self.check_folder(text), url, windows=windows, plugs=plugs
+                        ),
+                        [],
+                    )
+
+    def test_check_validation_rejects_malformed_attempt_one_output(self):
+        import json
+
+        url = "http://127.0.0.1:41827/"
+        attempt = {
+            "n": 1,
+            "fixed": [],
+            "open": [],
+            "uncomparable": [],
+            "diffs": "\n\n".join(
+                ("## Differences (build → reference)", "No differences above the thresholds.")
+            ),
+            "impeccable": "ran",
+            "warnings": ["finding"],
+            "warning_total": 2,
+        }
+        valid = kit_mod._check_text(
+            hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+        )
+        footer = kit_mod.MARKER
+        windows_attempt = {
+            **attempt,
+            "impeccable": "skipped: unverified: add-on tools aren't verified on Windows yet",
+            "warnings": [],
+            "warning_total": 0,
+        }
+        windows_valid = kit_mod._check_text(
+            hashlib.sha256(url.encode("utf-8")).hexdigest(), [], windows_attempt, "", "build"
+        )
+        section = "## Differences (build → reference)\n\nNo differences above the thresholds.\n"
+        mutations = {
+            "headings before Attempt 1": lambda text: text.replace(
+                "## Attempt 1", section + "## Attempt 1", 1
+            ),
+            "empty Differences body": lambda text: text.replace(
+                section, "## Differences (build → reference)\n\n", 1
+            ),
+            "Differences after Impeccable": lambda text: text.replace(section, "", 1).replace(
+                "## Impeccable detect", "## Impeccable detect\n\n" + section.rstrip(), 1
+            ),
+            "impossible counts": lambda text: text.replace("1 of 2 listed.", "9 of 1 listed."),
+            "footer disagreement": lambda text: (
+                text.rsplit(footer, 1)[0]
+                + footer
+                + json.dumps(
+                    {
+                        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                        "attempts": [
+                            {"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 3}
+                        ],
+                    }
+                )
+                + " -->\n"
+            ),
+            "Windows reason differs": lambda text: text.replace(
+                "add-on tools aren't verified on Windows yet", "unrelated reason", 1
+            ),
+            "Windows reason missing": lambda text: text.replace(
+                ": add-on tools aren't verified on Windows yet", "", 1
+            ),
+        }
+        for name, mutate in mutations.items():
+            source = windows_valid if name.startswith("Windows") else valid
+            changed = mutate(source)
+            with self.subTest(case=name):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(changed),
+                        url,
+                        windows=name.startswith("Windows"),
+                        plugs=True,
+                    ),
+                    ["check-validation"],
+                )
 
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
