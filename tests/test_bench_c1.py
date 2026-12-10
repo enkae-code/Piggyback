@@ -1084,6 +1084,61 @@ class RawTagSelection(unittest.TestCase):
         self.assertEqual(targets.lock_targets(data)["nav"]["box"], [0, 0, 180, 40])
 
 
+class EvidenceWriterCardGroups(unittest.TestCase):
+    def test_card_groups_use_raw_tag_ids_from_evidence_writer(self):
+        import piggyback.measure as measure
+
+        class Session:
+            def __init__(self, snapshot):
+                self.snapshot = snapshot
+
+            def send(self, *_args, **_kwargs):
+                return self.snapshot
+
+            def detach(self):
+                pass
+
+        class Page:
+            def __init__(self, snapshot):
+                self.session = Session(snapshot)
+
+            @property
+            def context(self):
+                return self
+
+            def new_cdp_session(self, _page):
+                return self.session
+
+            def evaluate(self, _script):
+                return {
+                    "url": "https://x.test/",
+                    "title": "t",
+                    "scroll": [0, 0],
+                    "viewport": [1440, 900],
+                    "layout": [1440, 900],
+                    "text": "",
+                }
+
+        def written_group(tags):
+            elements = [el("div", box=(0, 0, 900, 200))]
+            elements.extend(
+                el(tag, parent=0, box=(i * 210, 0, 200, 120), text=f"c{i}", attrs={"class": "card"})
+                for i, tag in enumerate(tags)
+            )
+            snapshot = evidence(elements)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "evidence.json"
+                with (
+                    mock.patch.object(measure, "_paragraph_texts", return_value=({}, {})),
+                    mock.patch.object(measure, "_own_text_lengths", return_value={}),
+                ):
+                    measure._save_evidence(Page(snapshot), path)
+                return targets.lock_targets(json.loads(path.read_text()))["card"]
+
+        self.assertEqual(written_group(("article", "section", "aside")), {"absent": True})
+        self.assertEqual(written_group(("article",) * 3)["count"], 3)
+
+
 FIXTURE = REPO / "tests" / "fixtures" / "c1"
 RECEIPT = "2026-01-01T00:00:00+00:00"
 
