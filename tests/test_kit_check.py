@@ -938,13 +938,11 @@ class KitCheckTests(unittest.TestCase):
         current["anchors"]["heading"] = fp.page_fields(
             current["anchors"]["heading"], fp.ANCHOR_FIELDS
         )
-        prior_anchor = current["anchors"]["heading"]
         prior = kit._anchor_digests(current)
         sent = current["anchors"]["heading"]["text"].replace(" ", " " + extra, 1)
-        raw = dict(current["anchors"]["heading"], text=sent)
+        kept = " ".join(sent.replace("\u200b", " ").split()) if extra == "\u200b" else sent
+        raw = dict(current["anchors"]["heading"], text=sent, kept=kept)
         current["anchors"]["heading"] = fp.page_fields(raw, fp.ANCHOR_FIELDS)
-        if extra == "\u200b":
-            current["anchors"]["heading"]["text_digest"] = prior_anchor["text_digest"]
         self.assertNotEqual(sent, build["anchors"]["heading"]["text"])
         return current["anchors"]["heading"], kit.compare(ref, current, set(first["open"]), prior)
 
@@ -1023,6 +1021,28 @@ class KitCheckTests(unittest.TestCase):
         prior = kit._anchor_digests({"anchors": {"heading": anchor}})
         current = json.loads(json.dumps(anchor))
         self.assertEqual(kit._anchor_digests({"anchors": {"heading": current}}), prior)
+
+    def test_display_unicode_version_does_not_change_digest_when_kept_label_matches(self):
+        anchors = [
+            {"tag": "h1", "path": "html:1>h1:1", "text": text, "text_digest": "0123456789abcdef"}
+            for text in ("Buy now\ufffd", "Buy now\U0001fae8")
+        ]
+        digests = [kit._anchor_digests({"anchors": {"heading": anchor}}) for anchor in anchors]
+        self.assertEqual(digests[0], digests[1])
+
+    def test_distinct_text_digests_keep_anchor_identities_distinct(self):
+        labels = ("Buy now\U0001fae8", "Buy now\U0001fae9")
+        anchors = [
+            {
+                "tag": "h1",
+                "path": "html:1>h1:1",
+                "text": label,
+                "text_digest": fp._anchor_text_digest({"text": label, "kept": label}),
+            }
+            for label in labels
+        ]
+        digests = [kit._anchor_digests({"anchors": {"heading": anchor}}) for anchor in anchors]
+        self.assertNotEqual(digests[0], digests[1])
 
     def test_label_with_a_format_character_keeps_its_comparison(self):
         # A zero-width space is a format character in every Unicode version: the browser hides

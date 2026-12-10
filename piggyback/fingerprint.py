@@ -224,12 +224,17 @@ def _page_object(value, fields):
     if fields is CAPTURE_FIELDS["motion"][0] and _motion_projection_is_lossy(value, projected):
         projected["lossy"] = True
     if fields is ANCHOR_FIELDS and isinstance(value.get("text"), str):
-        projected["text_digest"] = hashlib.sha256(
-            value["text"][:80].encode("utf-8", "surrogatepass")
-        ).hexdigest()[:16]
+        projected["text_digest"] = _anchor_text_digest(value)
         marked = "".join("\ufffd" if unicodedata.category(c) == "Cn" else c for c in value["text"])
         projected["text"] = page_fields(marked, fields["text"])
     return projected
+
+
+def _anchor_text_digest(value):
+    label = value.get("kept")
+    if not isinstance(label, str):
+        label = value["text"][:80]
+    return hashlib.sha256(label.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def _motion_projection_is_lossy(source, projected):

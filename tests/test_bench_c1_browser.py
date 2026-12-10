@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
 
 if importlib.util.find_spec("playwright") is None:
     raise unittest.SkipTest("playwright not installed; run with the measure extra")
@@ -35,6 +36,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(
                 ("<!doctype html><body><button>" + "a" * 79 + "😀</button></body>").encode()
             )
+            return
+        if urlsplit(self.path).path == "/cta-code-points":
+            label = parse_qs(urlsplit(self.path).query).get("text", [""])[0]
+            self.wfile.write(f"<!doctype html><body><button>{label}</button></body>".encode())
             return
         selection_pages = {
             "/body-padded": '<div role=" dialog "><p>{lead}</p></div><p>{next}</p>',
@@ -309,7 +314,23 @@ class EvidenceHook(unittest.TestCase):
 
     def test_cta_text_cut_does_not_leave_half_surrogate(self):
         measured = measure(self.url + "cta-surrogate-cut", allow_loopback=True)
-        self.assertEqual(measured["anchors"]["cta"]["text"], "a" * 79)
+        self.assertEqual(measured["anchors"]["cta"]["text"], "a" * 79 + "😀")
+
+    def test_cta_text_keeps_eightieth_code_point_in_anchor_identity(self):
+        labels = ("a" * 79 + "😀", "a" * 79, "a" * 79 + "😁", "a" * 80 + "x")
+        digests = []
+        texts = []
+        for label in labels:
+            measured = measure(
+                self.url + "cta-code-points?text=" + quote(label), allow_loopback=True
+            )
+            anchor = measured["anchors"]["cta"]
+            texts.append(anchor["text"])
+            digests.append(anchor["text_digest"])
+        self.assertEqual(texts[0], labels[0])
+        self.assertNotEqual(digests[0], digests[1])
+        self.assertNotEqual(digests[0], digests[2])
+        self.assertEqual(digests[0], digests[3])
 
 
 if __name__ == "__main__":
