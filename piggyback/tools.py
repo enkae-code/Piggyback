@@ -157,15 +157,32 @@ def _pinned_file(name, path, pin, key, arch):
 WINDOWS_UNVERIFIED = "add-on tools aren't verified on Windows yet"
 
 
-def tool_identity(name, executable):
-    """Return (identity, reason, launch); never invoke the executable to discover its identity."""
+def _platform_key(name):
+    if sys.platform == "win32":
+        return None, WINDOWS_UNVERIFIED
     key = {"linux": "linux", "darwin": "darwin"}.get(sys.platform)
     machine = platform.machine().lower()
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
-    if sys.platform == "win32":
-        return None, WINDOWS_UNVERIFIED, None
     if key is None or arch is None:
-        return None, "platform isn't verified", None
+        return None, "platform isn't verified"
+    if name == "craft-anything-cli":
+        arch = "universal" if key == "darwin" else arch
+    if PINS[name].get("hashes") is not None and PINS[name]["hashes"].get(f"{key}-{arch}") is None:
+        return None, "no pinned build for this platform"
+    return (key, arch), None
+
+
+def platform_supports(name):
+    """Whether the pin table has a build Piggyback may run on this platform."""
+    return _platform_key(name)[0] is not None
+
+
+def tool_identity(name, executable):
+    """Return (identity, reason, launch); never invoke the executable to discover its identity."""
+    platform_key, reason = _platform_key(name)
+    if reason:
+        return None, reason, None
+    key, arch = platform_key
     path, pin = Path(os.path.realpath(executable)), PINS[name]
     try:
         expected, file_to_hash = _pinned_file(name, path, pin, key, arch)

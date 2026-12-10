@@ -791,5 +791,22 @@ class ProcessCleanupTests(unittest.TestCase):
             self.assertFalse(alive(pid))
 
 
+class PlatformSupportTests(unittest.TestCase):
+    def test_support_comes_from_the_pin_table_and_platform_rule(self):
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="aarch64"),
+        ):
+            self.assertFalse(tools.platform_supports("craft-anything-cli"))
+            self.assertTrue(tools.platform_supports("impeccable"))
+        with (
+            mock.patch.object(tools.sys, "platform", "linux"),
+            mock.patch.object(tools.platform, "machine", return_value="x86_64"),
+        ):
+            self.assertTrue(tools.platform_supports("craft-anything-cli"))
+        with mock.patch.object(tools.sys, "platform", "win32"):
+            self.assertFalse(tools.platform_supports("impeccable"))
+
+
 if __name__ == "__main__":
     unittest.main()
