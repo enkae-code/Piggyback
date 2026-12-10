@@ -791,14 +791,15 @@ class _Scan:
 
     def gsap(self, g, t, clearly_gsap=False):
         self.props(g, t, _GSAP, "gsap")
-        self.gsap_nested(g, t, clearly_gsap)
+        keyframed = any(key == "keyframes" for key, _, _ in self.items(g))
+        self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
 
     def timeline(self, g, t, clearly_gsap=False):
         self.props(g, t, {"delay"}, "gsap")
         self.missed += sum(key in _GSAP - {"delay"} for key, _, _ in self.items(g))
-        self.gsap_nested(g, t, clearly_gsap)
+        self.gsap_nested(g, t, clearly_gsap, timeline=True)
 
-    def gsap_nested(self, g, t, clearly_gsap):
+    def gsap_nested(self, g, t, clearly_gsap, timeline=False, keyframed=False):
         for key, x, y in self.items(g):
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
@@ -809,7 +810,13 @@ class _Scan:
             if key == "scrollTrigger":
                 self.scroll(x)
             elif key == "defaults":
-                self.props(x, t, _GSAP, "gsap")
+                self.gsap_defaults(x, t, timeline, keyframed)
+
+    def gsap_defaults(self, defaults, target, timeline, keyframed):
+        if timeline:
+            self.props(defaults, target, _GSAP, "gsap")
+        elif keyframed:
+            self.missed += len(self.items(defaults))
 
     def lenis_props(self, g):
         options = {key: (a, b) for key, a, b in self.items(g)}
