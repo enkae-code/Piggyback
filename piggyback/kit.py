@@ -829,6 +829,7 @@ def _stored_attempt_data(item):
         and type(item.get("warnings")) is int
         and 0 <= item["warnings"] <= WARNINGS_TOTAL_MAX
         and _stored_anchor_uncomparable(item) is not None
+        and ("tracked" not in item or _ids(item["tracked"]))
     )
 
 
@@ -845,6 +846,7 @@ def _stored_attempt(item, number):
         "warnings": warnings,
         "anchors": anchors,
         "anchor_uncomparable": anchor_uncomparable,
+        "tracked": item.get("tracked", sorted(set(item["open"]) | set(anchor_uncomparable))),
     }
 
 
@@ -949,8 +951,10 @@ def attempt_text(attempt):
 
 
 def tracked_differences(attempt):
-    """Keep open concepts and anchor-blocked comparisons eligible for the next check."""
-    return set(attempt["open"]) | set(attempt.get("anchor_uncomparable", ()))
+    """Keep open, anchor-blocked, or previously tracked uncomparable concepts eligible."""
+    return set(attempt.get("tracked", ())) or (
+        set(attempt["open"]) | set(attempt.get("anchor_uncomparable", ()))
+    )
 
 
 def _stored(attempt):
@@ -962,6 +966,7 @@ def _stored(attempt):
         ),
         "anchors": attempt.get("anchors", {}),
         "anchor_uncomparable": sorted(attempt.get("anchor_uncomparable", ())),
+        "tracked": sorted(attempt.get("tracked", ())),
     }
 
 
@@ -995,7 +1000,6 @@ def _anchor_digests(build):
                     else ""
                 )
                 + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
-                + ("\0repeated" if anchor.get("repeated") is True else "")
             ).encode("utf-8")
         ).hexdigest()[:16]
         for name, (_, concept) in gap_mod.ANCHORS.items()
@@ -1034,11 +1038,10 @@ def _repeated_anchor_concepts(build):
     }
 
 
-def _anchor_notes(build, fixed, prior_anchors, digests, prior_uncomparable=()):
+def _anchor_notes(build, fixed, prior_anchors, digests):
     moved = {
         concept
         for concept in fixed
-        if concept not in prior_uncomparable
         if concept in digests
         and prior_anchors is not None
         and concept in prior_anchors
@@ -1079,23 +1082,33 @@ def _anchor_note_lines(labels, concepts, message):
     return "".join(f"- {labels[concept]}: {message}{chr(10)}" for concept in sorted(concepts))
 
 
-def compare(ref, build, before, prior_anchors=None, prior_uncomparable=()):
+def compare(ref, build, before, prior_anchors=None):
     """The gap check: differences open now, those fixed since before, and those not comparable.
     An open difference is actionable even when another metric of it is missing."""
     pins = gap_mod.gap(ref, build)
     now = gap_mod.differing(pins)
     fixed = gap_mod.fixed(before, now, ref, build)
     digests = _anchor_digests(build)
-    moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests, set(prior_uncomparable))
+    if prior_anchors is not None:
+        digests.update(
+            {
+                concept: digest
+                for concept, digest in prior_anchors.items()
+                if concept in before and concept not in digests
+            }
+        )
+    moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests)
     uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
     uncomparable |= moved | cut
     fixed -= moved | cut
+    tracked = now | moved | cut | (set(before) & uncomparable)
     diffs = gap_mod.render(pins) + notes
     return {
         "open": sorted(now),
         "fixed": sorted(fixed),
         "uncomparable": sorted(uncomparable),
         "anchor_uncomparable": sorted(moved | cut),
+        "tracked": sorted(tracked),
         "diffs": diffs,
         "anchors": digests,
     }
@@ -1143,7 +1156,6 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
                 build,
                 before,
                 earlier[-1].get("anchors") if earlier else None,
-                earlier[-1].get("anchor_uncomparable", ()) if earlier else (),
             ),
             **_detect(stage, workspace, skipped, ref),
         }

@@ -368,6 +368,51 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(text.count("## Attempt 2"), 1)
         self.assertIn("Attempt 1 (earlier):", text)
 
+    def test_check_path_keeps_moved_anchor_uncomparable_until_same_element_returns(self):
+        ref = load("ref.json")
+        first = load("build.json")
+        b = json.loads(json.dumps(ref))
+        b["anchors"]["heading"].update(path="html:1>body:1>main:1>h1:1", text="B")
+        c = json.loads(json.dumps(ref))
+        c["anchors"]["heading"].update(path="html:1>body:1>aside:1>h2:1", text="C")
+        pages = iter((first, b, c))
+
+        with mock.patch(
+            "piggyback.kit.write_measure",
+            side_effect=lambda *_a, **_k: write_data(next(pages))(BUILD, self.root),
+        ):
+            for _ in range(3):
+                kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        third = text.split("## Attempt 3", 1)[1]
+        self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Fixed: heading_type", third)
+        self.assertNotIn("Stop: no actionable gaps remain.", third)
+
+    def test_check_path_carries_missing_anchor_until_unique_match(self):
+        ref = load("ref.json")
+        first = load("build.json")
+        missing = json.loads(json.dumps(ref))
+        missing["anchors"].pop("heading", None)
+        repeated = json.loads(json.dumps(ref))
+        repeated["anchors"]["heading"].update(
+            path="html:1>body:1>main:1>h1:1", text="B", repeated=True
+        )
+        unique = json.loads(json.dumps(repeated))
+        unique["anchors"]["heading"].pop("repeated")
+        pages = iter((first, missing, repeated, unique))
+
+        def capture(*_args, **_kwargs):
+            return write_data(next(pages))(BUILD, self.root)
+
+        with mock.patch("piggyback.kit.write_measure", side_effect=capture):
+            for _ in range(3):
+                kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
+        text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+        third = text.split("## Attempt 3", 1)[1]
+        self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Fixed: heading_type", third)
+
     def test_a_difference_that_closes_is_listed_as_fixed_and_the_stop_line_says_so(self):
         self.check()
         reference_build = load("ref.json")
@@ -1003,7 +1048,7 @@ class KitCheckTests(unittest.TestCase):
 
         result = kit.compare(ref, current, set(first["open"]), prior)
 
-        self.assertNotEqual(result["anchors"]["heading_type"], unflagged_digest)
+        self.assertEqual(result["anchors"]["heading_type"], unflagged_digest)
         self.assertNotIn("heading_type", result["fixed"])
         self.assertIn("heading_type", result["uncomparable"])
         self.assertIn(
@@ -1052,7 +1097,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("heading_type", result["fixed"])
         self.assertNotIn("heading_type", result["uncomparable"])
 
-    def test_normalized_eighty_code_point_label_keeps_repeat_comparable(self):
+    def test_normalized_eighty_code_point_label_keeps_anchor_comparable(self):
         label = "a" * 40 + " " + "b" * 40 + "tail"
         changed = label.replace(" ", " \u200b", 1)
         ref = fp.load(FIXTURES / "ref.json")
@@ -1068,16 +1113,12 @@ class KitCheckTests(unittest.TestCase):
         current["anchors"]["heading"].update(
             text=changed, kept=" ".join(changed.replace("\u200b", " ").split())[:80]
         )
-        current["anchors"]["heading"]["repeated"] = True
-        current["anchors"]["heading"] = fp.page_fields(
-            current["anchors"]["heading"], fp.ANCHOR_FIELDS
-        )
+        self.assertNotIn("repeated", current["anchors"]["heading"])
         prior = kit._anchor_digests(build)
         result = kit.compare(ref, current, set(first["open"]), prior)
-        self.assertNotEqual(result["anchors"]["heading_type"], prior["heading_type"])
-        self.assertNotIn("heading_type", result["fixed"])
-        self.assertIn("heading_type", result["uncomparable"])
-        self.assertIn("same tag and text", result["diffs"])
+        self.assertEqual(result["anchors"]["heading_type"], prior["heading_type"])
+        self.assertIn("heading_type", result["fixed"])
+        self.assertNotIn("heading_type", result["uncomparable"])
 
     def test_normalized_label_digest_tracks_eightieth_visible_character(self):
         first_label = "a" * 39 + " " + "b" * 39 + "X" + "tail"
@@ -1129,6 +1170,54 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
+    def test_tracked_anchor_compares_identity_on_every_candidate_fix(self):
+        ref = load("ref.json")
+        pages = []
+        for index, (path, text) in enumerate(
+            (
+                ("html:1>body:1>header:1>h1:1", "Element A heading"),
+                ("html:1>body:1>main:1>h1:1", "Element B heading"),
+                ("html:1>body:1>aside:1>h2:1", "Element C heading"),
+            )
+        ):
+            page = json.loads(json.dumps(load("build.json") if index == 0 else ref))
+            page["anchors"]["heading"].update(path=path, text=text)
+            pages.append(page)
+        before, prior = set(), None
+        results = []
+        for page in pages:
+            found = kit.compare(ref, page, before, prior)
+            results.append(found)
+            before = kit.tracked_differences(found)
+            prior = found["anchors"]
+        self.assertIn("heading_type", results[2]["uncomparable"])
+        self.assertNotIn("heading_type", results[2]["fixed"])
+
+    def test_missing_and_repeated_anchor_stays_tracked_until_same_element_returns(self):
+        ref = load("ref.json")
+        pages = []
+        for data, path, text, repeated in (
+            (load("build.json"), "html:1>body:1>header:1>h1:1", "A", False),
+            (load("ref.json"), None, None, False),
+            (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", True),
+            (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", False),
+        ):
+            if path is None:
+                data["anchors"].pop("heading", None)
+            else:
+                data["anchors"]["heading"].update(path=path, text=text, repeated=repeated)
+            pages.append(data)
+        before, prior = set(), None
+        results = []
+        for page in pages:
+            found = kit.compare(ref, page, before, prior)
+            results.append(found)
+            before = kit.tracked_differences(found)
+            prior = found["anchors"]
+        self.assertIn("heading_type", results[1]["tracked"])
+        self.assertIn("heading_type", results[2]["uncomparable"])
+        self.assertIn("heading_type", results[3]["fixed"])
 
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its

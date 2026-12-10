@@ -13,7 +13,6 @@ from . import __version__, server, starters
 from . import brief as brief_mod
 from . import defaults as defaults_mod
 from . import fingerprint as fp
-from . import gap as gap_mod
 from . import kit as kit_mod
 from .glossary import TERMS
 from .measure import MeasureError, measure
@@ -93,7 +92,6 @@ class Session:
         self.ref_pages = None
         self.ref_failure = None  # the error of a reference capture that failed, until refresh
         self.differing = set()  # concepts that differed at the previous check
-        self.anchor_uncomparable = set()
         self.anchor_digests = None
         self.kit_attempts = 0
 
@@ -109,7 +107,7 @@ class Session:
                 self.ref_failure = exc
                 raise
             self.differing = set()  # a moved reference is not a fix
-            self.anchor_uncomparable = set()
+            self.anchor_digests = None
         return self.ref_pages
 
     def _read(self, url):
@@ -162,7 +160,6 @@ class Session:
             build,
             self.differing,
             self.anchor_digests,
-            self.anchor_uncomparable,
         )
         attempt = {
             "n": self.kit_attempts,
@@ -171,7 +168,6 @@ class Session:
             "warnings": [],
         }
         self.differing = kit_mod.tracked_differences(found)
-        self.anchor_uncomparable = set(found["anchor_uncomparable"])
         self.anchor_digests = found["anchors"]
         return kit_mod.attempt_text(attempt) + kit_mod.stop_line(attempt) + "\n"
 
@@ -184,11 +180,11 @@ class Session:
         if not self.refs:
             return defaults_mod.render(defaults_mod.find(build))
         ref = self._refs()[0]
-        pins = gap_mod.gap(ref, build)
-        differing = gap_mod.differing(pins)
-        fixed = gap_mod.fixed(self.differing, differing, ref, build)
-        self.differing = kit_mod.tracked_differences({"open": differing})
-        text = gap_mod.render(pins) + f"\n{server.NOTE}\n"
+        found = kit_mod.compare(ref, build, self.differing, self.anchor_digests)
+        fixed = set(found["fixed"])
+        self.differing = kit_mod.tracked_differences(found)
+        self.anchor_digests = found["anchors"]
+        text = found["diffs"] + f"\n{server.NOTE}\n"
         if fixed:
             names = "\n".join(f"- {TERMS[concept][0]}" for concept in sorted(fixed))
             text += f"\n## Fixed since the last check\n\n{names}\n"
