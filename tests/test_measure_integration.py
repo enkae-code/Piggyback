@@ -258,7 +258,8 @@ class MeasureIntegration(unittest.TestCase):
 
         self.assertEqual(saved["page"]["viewport"][0], 1100)
         self.assertEqual(saved["page"]["layout"][0], 1600)
-        self.assertEqual(live["viewport"]["width"], 1100)
+        self.assertEqual(live["capture"]["viewport"]["width"], 1100)
+        self.assertEqual(live["viewport"]["width"], 1600)
         self.assertEqual(live["anchors"]["heading"]["text"], "Wide layout anchor")
         self.assertEqual(lock_targets(saved)["heading"]["text"], "Wide layout anchor")
         saved["page"].pop("layout")
