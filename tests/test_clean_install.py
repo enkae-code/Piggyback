@@ -71,7 +71,9 @@ def _valid_check(url, impeccable=None, attempt=None):
     body = (
         "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
         "Uncomparable: none\n\n## Differences (build → reference)\n\n"
-        "No differences above the thresholds.\n\n## Impeccable detect\n\n" + impeccable
+        "No differences above the thresholds.\n\n## Impeccable detect\n\n"
+        + impeccable
+        + "\nStop: no actionable gaps remain."
     )
     state = {
         "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
@@ -688,7 +690,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "Uncomparable: none\n\n## Differences (build → reference)\n\n"
                 "No differences above the thresholds.\n"
                 "## Impeccable detect\n\nImpeccable's own findings, a separate tool "
-                "from Piggyback's reference check. 0 of 1 listed.\n" + "\n".join(endings)
+                "from Piggyback's reference check. 0 of 1 listed.\n"
+                "Stop: no actionable gaps remain.\n" + "\n".join(endings)
             )
 
         self.assertEqual(
@@ -770,7 +773,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         "# Check\n\n## Attempt 1\n\n## Differences (build → reference)\n"
                         "\nNo differences above the thresholds.\n## Impeccable detect\n"
                         + line
-                        + "\n"
+                        + "\nStop: no actionable gaps remain.\n"
                         + footer
                     )
                     self.assertEqual(
@@ -2136,14 +2139,8 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         section = "## Differences (build → reference)\n\nNo differences above the thresholds.\n"
         mutations = {
-            "headings before Attempt 1": lambda text: text.replace(
-                "## Attempt 1", section + "## Attempt 1", 1
-            ),
             "empty Differences body": lambda text: text.replace(
                 section, "## Differences (build → reference)\n\n", 1
-            ),
-            "Differences after Impeccable": lambda text: text.replace(section, "", 1).replace(
-                "## Impeccable detect", "## Impeccable detect\n\n" + section.rstrip(), 1
             ),
             "impossible counts": lambda text: text.replace("1 of 2 listed.", "9 of 1 listed."),
             "footer disagreement": lambda text: (
@@ -2240,6 +2237,79 @@ class CleanInstallParsingTests(unittest.TestCase):
         # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
         self.assertEqual(validate(attempt2), ["check-validation"])
 
+    def test_check_validation_accepts_structure_like_page_data(self):
+        url = "http://127.0.0.1:41827/"
+        finding = kit_mod._finding(
+            {
+                "name": "## Contrast",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "detail",
+            },
+            Path.cwd(),
+        )
+        text = _writer_check(url, [finding], 1)
+        differences = text.index("## Differences (build → reference)")
+        impeccable = text.index("## Impeccable detect")
+        data = kit_mod.fingerprints.page_data("## Difference detail")
+        text = text[:impeccable] + data + "\n\n" + text[impeccable:]
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, False, plugs=True
+            ),
+            [],
+        )
+        self.assertGreater(text.index("## ", differences + 1), differences)
+
+    def test_check_validation_counts_unreadable_finding_record(self):
+        url = "http://127.0.0.1:41827/"
+        finding = kit_mod._finding(None, Path.cwd())
+        text = _writer_check(url, [finding], 1)
+        self.assertIn("unreadable finding", text)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, False, plugs=True
+            ),
+            [],
+        )
+
+    def test_check_validation_rejects_findings_outside_count_range(self):
+        url = "http://127.0.0.1:41827/"
+        finding = kit_mod._finding(
+            {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"},
+            Path.cwd(),
+        )
+        accepted = _writer_check(url, [finding], 1)
+        without_finding = accepted.replace(finding, "", 1)
+        count = without_finding.index("Impeccable's own findings")
+        stop = without_finding.index("Stop:")
+        stop_end = without_finding.index("\n", stop)
+        cases = {
+            "after stop": without_finding[:stop_end] + "\n" + finding + without_finding[stop_end:],
+            "before count": without_finding[:count] + finding + "\n" + without_finding[count:],
+        }
+        for name, text in cases.items():
+            with self.subTest(location=name):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, False, plugs=True
+                    ),
+                    ["check-validation"],
+                )
+
+    def test_check_validation_windows_skip_must_be_outside_page_data(self):
+        url = "http://127.0.0.1:41827/"
+        reason = kit_mod.tools.WINDOWS_UNVERIFIED
+        text = _writer_check(url, [], 0, "not run")
+        skip = f"Impeccable: skipped: unverified: {reason}"
+        text = text.replace(
+            "Impeccable: not run", kit_mod.fingerprints.page_data(skip, limit=1000), 1
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(self.check_folder(text), url, True, plugs=True),
+            ["check-validation"],
+        )
+
     def test_check_validation_counts_backtick_and_borrow_mark_records(self):
         url = "http://127.0.0.1:41827/"
         item = {
@@ -2325,14 +2395,24 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_check_validation_requires_differences_before_impeccable(self):
         url = "http://127.0.0.1:41827/"
-        text = _check_report(
-            url,
-            "# Check\n\n## Attempt 1\n\n## Impeccable detect\n"
-            "Impeccable's own findings: All 0 listed.\n## Differences\n",
+        finding = kit_mod._finding(
+            {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"},
+            Path.cwd(),
+        )
+        accepted = _writer_check(url, [finding], 1)
+        attempt = accepted.index("## Attempt 1")
+        differences = accepted.index(gap_mod.DIFFERENCES_HEADING)
+        impeccable = accepted.index("## Impeccable detect")
+        intact_differences = accepted[differences:impeccable]
+        reordered = (
+            accepted[:attempt]
+            + intact_differences
+            + accepted[attempt:differences]
+            + accepted[impeccable:]
         )
         self.assertEqual(
             clean_install.check_validation_findings(
-                self.check_folder(text), url, windows=False, plugs=True
+                self.check_folder(reordered), url, windows=False, plugs=True
             ),
             ["check-validation"],
         )
