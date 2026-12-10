@@ -22,6 +22,7 @@ from piggyback import fingerprint as fp
 from piggyback import gap as gap_mod
 from piggyback import server
 from piggyback.measure import MeasureError
+from tests.offline import offline_dns
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 PNG = b"\x89PNG\r\n\x1a\n" + b"stub"
@@ -33,6 +34,7 @@ def fake_measure(url, *, allow_loopback=False, screenshot=None, **_):
     return {**data, "url": url, "screenshot": str(screenshot)}
 
 
+@offline_dns
 class ScreenTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
