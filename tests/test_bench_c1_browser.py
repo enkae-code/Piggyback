@@ -47,6 +47,11 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
+        if self.path == "/source-elements":
+            self.wfile.write(
+                (Path(__file__).parent / "fixtures" / "c1" / "source-element-nav.html").read_bytes()
+            )
+            return
         if self.path == "/cta-surrogate-cut":
             self.wfile.write(
                 ("<!doctype html><body><button>" + "a" * 79 + "😀</button></body>").encode()
@@ -326,6 +331,18 @@ class EvidenceHook(unittest.TestCase):
                         oracle["box"],
                         [anchor["box"][key] for key in ("x", "y", "width", "height")],
                     )
+
+    def test_source_style_is_skipped_by_live_capture_and_saved_evidence_oracle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            measured = measure(self.url + "source-elements", allow_loopback=True, evidence=path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            oracle = lock_targets(data)["nav"]
+            anchor = measured["anchors"]["nav"]
+            self.assertEqual((oracle["tag"], anchor["tag"]), ("nav", "nav"))
+            self.assertEqual(
+                oracle["box"], [anchor["box"][key] for key in ("x", "y", "width", "height")]
+            )
 
     def test_cta_text_cut_does_not_leave_half_surrogate(self):
         measured = measure(self.url + "cta-surrogate-cut", allow_loopback=True)

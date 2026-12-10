@@ -24,6 +24,8 @@ SLOTS = ("heading", "body", "cta", "nav", "card")
 TYPE_KEYS = ("font-size", "line-height", "letter-spacing")
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 CONTROL_TAGS = {"button", "input"}
+# Source: piggyback/measure.js SOURCE_ELEMENTS.
+SOURCE_ELEMENTS = ("script", "style", "noscript", "template")
 RGBA = re.compile(r"rgba?\(([^)]*)\)")
 
 
@@ -218,13 +220,15 @@ def lock_targets(evidence):
     snap = Snapshot(evidence)
     # Live capture clips every box at clientWidth (measure.js VW), not the window width.
     vw, vh = snap.layout_width, snap.viewport[1]
-    els = [el for el in snap.elements() if visible(el, vw, vh)]
+    # Live capture removes source elements before all slot selectors, including card grouping.
+    candidates = [el for el in snap.elements() if el.tag not in SOURCE_ELEMENTS]
+    els = [el for el in candidates if visible(el, vw, vh)]
     targets = {
         "heading": _heading(snap, els, vw, vh),
         "body": _body(snap, els, vw, vh),
         "cta": _cta(snap, els, vw, vh),
         "nav": _nav(snap, els),
-        "card": _card(snap, [el for el in snap.elements() if rendered(el)], vw, vh),
+        "card": _card(snap, [el for el in candidates if rendered(el)], vw, vh),
     }
     return {slot: targets[slot] or {"absent": True} for slot in SLOTS}
 
