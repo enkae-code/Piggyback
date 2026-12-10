@@ -277,6 +277,25 @@ def kit_stage_findings(stages, windows):
 WINDOWS_IMPECCABLE_REASON = f"unverified: {tools.WINDOWS_UNVERIFIED}"  # as kit.py writes it
 
 
+def _page_data_finding_count(lines):
+    count = 0
+    index = 0
+    while index < len(lines):
+        match = re.fullmatch(r"(`{3,})page-data", lines[index])
+        if match is None:
+            index += 1
+            continue
+        fence = match.group(1)
+        if not any(line == fence for line in lines[index + 1 :]):
+            return None
+        if index == 0 or not lines[index - 1].startswith(
+            ("Borrow conflict:", "Possible borrow conflict:")
+        ):
+            count += 1
+        index = next(i for i in range(index + 1, len(lines)) if lines[i] == fence) + 1
+    return count
+
+
 def check_validation_findings(raw, url, windows, *, plugs):
     if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
         return ["check-validation"]
@@ -342,11 +361,9 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if match is None or not isinstance(attempts[0].get("warnings"), int):
         return ["check-validation"]
     total = attempts[0]["warnings"]
-    finding_count = sum(
-        line.startswith("```page-data")
-        and (index == 0 or not section[index - 1].startswith("Possible borrow conflict:"))
-        for index, line in enumerate(section)
-    )
+    finding_count = _page_data_finding_count(section)
+    if finding_count is None:
+        return ["check-validation"]
     if match.group(1) is not None:
         valid_count = int(match.group(1)) == finding_count == total
     else:

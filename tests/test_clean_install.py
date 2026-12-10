@@ -2239,6 +2239,55 @@ class CleanInstallParsingTests(unittest.TestCase):
         # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
         self.assertEqual(validate(attempt2), ["check-validation"])
 
+    def test_check_validation_counts_backtick_and_borrow_mark_records(self):
+        url = "http://127.0.0.1:41827/"
+        item = {
+            "name": "quoted-code",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "```\nconst x = 1;\n```",
+        }
+        finding = kit_mod._finding(item, Path.cwd())
+        self.assertIn("````page-data", finding)
+        for shown, total in (("All 1 listed.", 1), ("1 of 3 listed.", 3)):
+            text = _writer_check(url, [finding], total).replace(
+                "All 1 listed." if total == 1 else "1 of 3 listed.", shown
+            )
+            with self.subTest(count=shown):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=False, plugs=True
+                    ),
+                    [],
+                )
+
+    def test_check_validation_ignores_font_mark_but_rejects_removed_finding_and_open_fence(self):
+        url = "http://127.0.0.1:41827/"
+        mark = "Borrow conflict: font mark\n" + kit_mod.fingerprints.page_data("Mona Sans")
+        item = {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"}
+        finding = kit_mod._finding(item, Path.cwd())
+        text = _writer_check(url, [mark, finding], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            [],
+        )
+        stripped = text.replace(finding, "", 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(stripped), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+        open_fence = text.replace(finding, finding.rsplit("\n", 1)[0], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(open_fence), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
         text = _check_report(
