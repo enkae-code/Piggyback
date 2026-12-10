@@ -361,6 +361,19 @@ class TargetRules(unittest.TestCase):
         )
         self.assertEqual(t["tag"], "div")
 
+    def test_source_elements_do_not_become_nav_or_card_targets(self):
+        style = el("style", box=(0, 0, 120, 32), attrs={"role": "navigation"})
+        nav = el("nav", box=(0, 40, 240, 45))
+        self.assertEqual(target_of([style, nav], "nav")["tag"], "nav")
+        self.assertEqual(target_of([nav], "nav")["tag"], "nav")
+
+        wrapper = el("div", box=(0, 0, 900, 200))
+        styles = [
+            el("style", parent=0, box=(i * 210, 0, 200, 120), text="css", attrs={"class": "card"})
+            for i in range(3)
+        ]
+        self.assertEqual(target_of([wrapper, *styles], "card"), {"absent": True})
+
     def test_distinct_non_ascii_tag_names_do_not_form_a_card_group(self):
         parent = el("div", box=(0, 0, 900, 200))
         cards = [
