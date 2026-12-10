@@ -251,17 +251,18 @@ class MeasureIntegration(unittest.TestCase):
 
     def test_quirks_layout_width_in_saved_c1_evidence_locks_the_live_anchor(self):
         url = f"{self.base}/quirks-root-wide-anchors.html"
-        live = measure(url, allow_loopback=True)
         with tempfile.TemporaryDirectory() as tmp:
             evidence_path = Path(tmp) / "evidence.json"
-            measure(url, allow_loopback=True, evidence=evidence_path)
+            live = measure(url, viewport=(1100, 900), allow_loopback=True, evidence=evidence_path)
             saved = json.loads(evidence_path.read_text(encoding="utf-8"))
 
-        self.assertNotEqual(saved["page"]["layout"][0], saved["page"]["viewport"][0])
-        locked = lock_targets(saved)["heading"]
-        live_heading = live["anchors"]["heading"]
-        self.assertEqual(locked["tag"], live_heading["tag"])
-        self.assertEqual(locked["text"], live_heading["text"])
+        self.assertEqual(saved["page"]["viewport"][0], 1100)
+        self.assertEqual(saved["page"]["layout"][0], 1600)
+        self.assertEqual(live["viewport"]["width"], 1100)
+        self.assertEqual(live["anchors"]["heading"]["text"], "Wide layout anchor")
+        self.assertEqual(lock_targets(saved)["heading"]["text"], "Wide layout anchor")
+        saved["page"].pop("layout")
+        self.assertEqual(lock_targets(saved)["heading"]["text"], "Window anchor")
 
     def test_quirks_root_past_the_window_limit_is_captured_and_recorded(self):
         # The 3,840 px limit is for the window Piggyback asks for, not the page's own layout.
