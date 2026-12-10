@@ -24,6 +24,9 @@ TRACKING_TOLERANCE = 0.01  # em
 MATCHED_IN_BUILD = "\nmatched in the build:\n"  # the screen cuts a pin's detail here
 
 
+DIFFERENCES_HEADING = "## Differences (build → reference)"
+
+
 @dataclass(frozen=True)
 class Pin:
     number: int | None  # None for a "not found" entry
@@ -482,4 +485,4 @@ def render(pins):
         lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
     body = "\n".join(lines) or "No differences above the thresholds."
-    return f"## Differences (build → reference)\n\n{body}\n"
+    return f"{DIFFERENCES_HEADING}\n\n{body}\n"

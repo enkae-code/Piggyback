@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import shlex
 import stat
 import struct
 import unittest
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from piggyback import __version__
+from piggyback import gap as gap_mod
 from piggyback import kit as kit_mod
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "clean_install.py"
@@ -125,6 +127,22 @@ def _kit_images(kit, fault=None):
 SPEC = importlib.util.spec_from_file_location("clean_install", SCRIPT)
 clean_install = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(clean_install)
+
+
+def _writer_check(url, warnings, total, status="ran"):
+    attempt = {
+        "n": 1,
+        "fixed": [],
+        "open": [],
+        "uncomparable": [],
+        "diffs": f"{gap_mod.DIFFERENCES_HEADING}\n\nNo differences above the thresholds.",
+        "impeccable": status,
+        "warnings": warnings,
+        "warning_total": total,
+    }
+    return kit_mod._check_text(
+        hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+    )
 
 
 class CleanInstallParsingTests(unittest.TestCase):
@@ -557,6 +575,25 @@ class CleanInstallParsingTests(unittest.TestCase):
             for name in pins
         )
         self.assertEqual(clean_install.doctor_plug_findings(win, root, pins, windows=True), [])
+
+    def test_windows_plug_install_argv_comes_from_pins_and_accepts_skip_output(self):
+        root = Path("C:/clean/home/.npm-global")
+        pins = {"impeccable": "4.11.1", "rea": "6.10.1"}
+        output = "\n".join(
+            f"{name}: found at {root / name}, unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}; "
+            "Piggyback won't run it."
+            for name in pins
+        )
+
+        for name in pins:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    clean_install.windows_plug_install_argv(name),
+                    shlex.split(kit_mod.tools.PINS[name]["install"]),
+                )
+        self.assertEqual(
+            clean_install.doctor_plug_findings(output, root.parent, pins, windows=True), []
+        )
 
     def test_doctor_accepts_verbatim_windows_unverified_plug_lines(self):
         root = r"C:\Users\RUNNER~1\AppData\Local\Temp\pb-clean-fxgq2sry"
@@ -1949,9 +1986,42 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_check_validation_accepts_real_writer_outputs_by_mode(self):
         url = "http://127.0.0.1:41827/"
         cases = (
-            ("ran-all", "ran", [], 3, "Impeccable's own findings"),
+            (
+                "ran-all",
+                "ran",
+                [
+                    kit_mod._finding(
+                        {
+                            "name": f"finding-{n}",
+                            "severity": "warning",
+                            "file": "index.html",
+                            "snippet": "detail",
+                        },
+                        Path.cwd(),
+                    )
+                    for n in range(3)
+                ],
+                3,
+                "Impeccable's own findings",
+            ),
             ("ran-zero", "ran", [], 0, "Impeccable's own findings"),
-            ("ran-capped", "ran", ["finding"], 3, "Impeccable's own findings"),
+            (
+                "ran-capped",
+                "ran",
+                [
+                    kit_mod._finding(
+                        {
+                            "name": "finding",
+                            "severity": "warning",
+                            "file": "index.html",
+                            "snippet": "detail",
+                        },
+                        Path.cwd(),
+                    )
+                ],
+                3,
+                "Impeccable's own findings",
+            ),
             ("not-run", "not run: impeccable not found", [], 0, "Impeccable:"),
         )
         for name, status, warnings, total, expected_start in cases:
@@ -2008,7 +2078,19 @@ class CleanInstallParsingTests(unittest.TestCase):
                         )
                     ),
                     "impeccable": status,
-                    "warnings": ["finding"] if plugs and not windows else [],
+                    "warnings": [
+                        kit_mod._finding(
+                            {
+                                "name": "finding",
+                                "severity": "warning",
+                                "file": "index.html",
+                                "snippet": "detail",
+                            },
+                            Path.cwd(),
+                        )
+                    ]
+                    if plugs and not windows
+                    else [],
                     "warning_total": 1 if plugs and not windows else 0,
                 }
                 text = kit_mod._check_text(
@@ -2096,6 +2178,135 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ),
                     ["check-validation"],
                 )
+
+    def test_check_validation_parses_writer_findings_and_sections(self):
+        url = "http://127.0.0.1:41827/"
+        stage = Path.cwd()
+        item = {
+            "name": "contrast",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "color contrast",
+        }
+        findings = [kit_mod._finding(dict(item, name=f"contrast-{n}"), stage) for n in range(3)]
+
+        def validate(text, windows=False):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=windows, plugs=True
+            )
+
+        for count in (0, 1, 3):
+            self.assertEqual(validate(_writer_check(url, findings[:count], count)), [])
+        capped = _writer_check(url, findings[:2], 5)
+        self.assertIn("2 of 5 listed.", capped)
+        self.assertEqual(validate(capped), [])
+        self.assertEqual(validate(capped.replace(findings[1], "", 1)), ["check-validation"])
+
+        full = _writer_check(url, findings[:1], 1)
+        detect = full.index("Impeccable's own findings")
+        page_data = full.index("```page-data", detect)
+        end_fence = full.index("```", page_data + len("```page-data"))
+        removed = full[:page_data] + full[end_fence + 3 :]
+        self.assertEqual(validate(removed), ["check-validation"])
+
+        attempt2 = full.replace(
+            "## Differences (build → reference)",
+            "## Attempt 2\n\n## Differences (build → reference)",
+            1,
+        )
+        self.assertEqual(validate(attempt2), ["check-validation"])
+        wrong_heading = full.replace(
+            "## Differences (build → reference)", "## Differences not produced", 1
+        )
+        self.assertEqual(validate(wrong_heading), ["check-validation"])
+
+        windows = _writer_check(
+            url,
+            [],
+            0,
+            f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}",
+        )
+        relocated = windows.replace(
+            f"Impeccable: skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}",
+            "Impeccable: not run",
+        ).replace(
+            "<!-- piggyback-check",
+            "## Other\n\nImpeccable: skipped: unverified: "
+            f"{kit_mod.tools.WINDOWS_UNVERIFIED}\n\n<!-- piggyback-check",
+        )
+        self.assertEqual(validate(windows, windows=True), [])
+        self.assertEqual(validate(relocated, windows=True), ["check-validation"])
+        # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
+        self.assertEqual(validate(attempt2), ["check-validation"])
+
+    def test_check_validation_counts_backtick_and_borrow_mark_records(self):
+        url = "http://127.0.0.1:41827/"
+        item = {
+            "name": "quoted-code",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "```\nconst x = 1;\n```",
+        }
+        finding = kit_mod._finding(item, Path.cwd())
+        self.assertIn("````page-data", finding)
+        for shown, total in (("All 1 listed.", 1), ("1 of 3 listed.", 3)):
+            text = _writer_check(url, [finding], total).replace(
+                "All 1 listed." if total == 1 else "1 of 3 listed.", shown
+            )
+            with self.subTest(count=shown):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=False, plugs=True
+                    ),
+                    [],
+                )
+
+    def test_check_validation_ignores_font_mark_but_rejects_removed_finding_and_open_fence(self):
+        url = "http://127.0.0.1:41827/"
+        mark = "Borrow conflict: font mark\n" + kit_mod.fingerprints.page_data("Mona Sans")
+        item = {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"}
+        finding = kit_mod._finding(item, Path.cwd())
+        text = _writer_check(url, [mark, finding], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            [],
+        )
+        stripped = text.replace(finding, "", 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(stripped), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+        open_fence = text.replace(finding, finding.rsplit("\n", 1)[0], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(open_fence), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_validation_ignores_colour_mark_but_counts_finding(self):
+        url = "http://127.0.0.1:41827/"
+        item = {
+            "name": "x",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "color: #ffffff",
+        }
+        reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
+        finding = kit_mod._finding(item, Path.cwd(), reference)
+        self.assertIn("Possible borrow conflict:", finding)
+        text = _writer_check(url, [finding], 1)
+
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            [],
+        )
 
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
