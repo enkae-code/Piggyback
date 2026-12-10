@@ -2288,6 +2288,26 @@ class CleanInstallParsingTests(unittest.TestCase):
             ["check-validation"],
         )
 
+    def test_check_validation_ignores_colour_mark_but_counts_finding(self):
+        url = "http://127.0.0.1:41827/"
+        item = {
+            "name": "x",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "color: #ffffff",
+        }
+        reference = {"palette": {"text": [{"value": "#ffffff", "share": 1}]}}
+        finding = kit_mod._finding(item, Path.cwd(), reference)
+        self.assertIn("Possible borrow conflict:", finding)
+        text = _writer_check(url, [finding], 1)
+
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            [],
+        )
+
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
         text = _check_report(
