@@ -15,10 +15,12 @@ from unittest.mock import patch
 from piggyback import format as ref_format
 from piggyback.cli import check_refs, main, run_measure, viewport_arg
 from piggyback.measure import OUTPUT_UNWRITABLE, MeasureError, receipt_refusal
+from tests.offline import offline_dns
 
 GOOD = {"piggyback": 1, "by": "Ada", "by_kind": "agent", "license": "CC0-1.0"}
 
 
+@offline_dns
 class StderrErrorTests(unittest.TestCase):
     def test_measure_output_conflict_is_plain_and_has_no_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:

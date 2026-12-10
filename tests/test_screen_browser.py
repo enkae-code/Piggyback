@@ -13,11 +13,13 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 from piggyback import fingerprint as fp  # noqa: E402
 from piggyback import gap as gap_mod  # noqa: E402
 from piggyback import server  # noqa: E402
+from tests.offline import offline_dns  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 PNG = b"\x89PNG\r\n\x1a\n" + b"stub"
 
 
+@offline_dns
 class ScreenSharedLinesTests(unittest.TestCase):
     def test_shared_lines_span_comparison_and_preserve_line_breaks(self):
         def measure(url, *, allow_loopback=False, screenshot=None, **_):
