@@ -94,15 +94,21 @@ _CONTEXTUAL = {"of", "await", "yield", "break", "continue", "debugger"}
 _PREFIX = set(
     "return throw case delete void typeof new in instanceof else do extends default".split()
 )
-# Words before `(0,x.useScroll)` that leave it a grouped expression, not another call's arguments.
-_NOT_CALLEE = (
-    _PREFIX
-    | _CONTEXTUAL
-    | _CONTROL
-    | {"const", "export", "class", "super", "this", "true", "false", "null"}
-)
+_GROUP_PREFIX = set("return throw case delete void typeof in instanceof else do".split())
 _OPERATOR = set("=,:([{;!?&|+-*/%^~<>") | {"", "${", "=>", "...", "<<", "<="}
 _OBJECT_PREFIX = _OPERATOR - {":", "", ";", "{"}
+
+
+def _grouped_expression(words, index):
+    if index < 0:
+        return True
+    word = words[index]
+    if word in _OPERATOR:
+        return True
+    member = index > 0 and (
+        words[index - 1] in (".", "#") or words[index - 2 : index] == ["?", "."]
+    )
+    return word in _GROUP_PREFIX and not member
 
 
 def _finite(x):
@@ -1010,20 +1016,12 @@ class _Scan:
             and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
         ):
             return None
-        if self.ends_callee(i - 6):
+        j = i - 6
+        if not _grouped_expression(self.w, j):
+            if self.call_paren(i + 1) is not None:
+                self.missed += 1
             return None
         return self.call_paren(i + 1)
-
-    def ends_callee(self, j):
-        """Word j can end a callee, so the `(` after it opens another call's argument list."""
-        if j < 0:
-            return False
-        word = self.w[j]
-        if word in {")", "]"}:
-            return True
-        if word == ".":
-            return self.w[j - 1 : j] == ["?"]
-        return word.isidentifier() and word not in _NOT_CALLEE
 
     def call_paren(self, i):
         """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
