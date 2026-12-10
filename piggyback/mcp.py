@@ -93,6 +93,7 @@ class Session:
         self.ref_pages = None
         self.ref_failure = None  # the error of a reference capture that failed, until refresh
         self.differing = set()  # concepts that differed at the previous check
+        self.anchor_uncomparable = set()
         self.anchor_digests = None
         self.kit_attempts = 0
 
@@ -108,6 +109,7 @@ class Session:
                 self.ref_failure = exc
                 raise
             self.differing = set()  # a moved reference is not a fix
+            self.anchor_uncomparable = set()
         return self.ref_pages
 
     def _read(self, url):
@@ -155,14 +157,21 @@ class Session:
             raise ValueError(kit_mod.measure_message(exc)) from None
         kit_mod.refuse_viewport(kit_mod.viewport_record(build["capture"]))
         self.kit_attempts += 1
-        found = kit_mod.compare(ref, build, self.differing, self.anchor_digests)
+        found = kit_mod.compare(
+            ref,
+            build,
+            self.differing,
+            self.anchor_digests,
+            self.anchor_uncomparable,
+        )
         attempt = {
             "n": self.kit_attempts,
             **found,
             "impeccable": KIT_CHECK_IMPECCABLE,
             "warnings": [],
         }
-        self.differing = set(found["open"])
+        self.differing = kit_mod.tracked_differences(found)
+        self.anchor_uncomparable = set(found["anchor_uncomparable"])
         self.anchor_digests = found["anchors"]
         return kit_mod.attempt_text(attempt) + kit_mod.stop_line(attempt) + "\n"
 
@@ -178,7 +187,7 @@ class Session:
         pins = gap_mod.gap(ref, build)
         differing = gap_mod.differing(pins)
         fixed = gap_mod.fixed(self.differing, differing, ref, build)
-        self.differing = differing
+        self.differing = kit_mod.tracked_differences({"open": differing})
         text = gap_mod.render(pins) + f"\n{server.NOTE}\n"
         if fixed:
             names = "\n".join(f"- {TERMS[concept][0]}" for concept in sorted(fixed))

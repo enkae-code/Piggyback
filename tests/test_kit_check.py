@@ -1076,6 +1076,29 @@ class KitCheckTests(unittest.TestCase):
 
         self.assertNotIn("heading_type", result["uncomparable"])
 
+    def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
+        builds = [load("build.json")]
+        repeated = json.loads(json.dumps(load("ref.json")))
+        repeated["anchors"]["heading"]["repeated"] = True
+        second = json.loads(json.dumps(load("build.json")))
+        second["anchors"]["heading"] = json.loads(json.dumps(repeated["anchors"]["heading"]))
+        builds.extend((second, repeated, load("ref.json")))
+        outputs = []
+        with mock.patch.object(kit, "CAP", 4):
+            for build in builds:
+                with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                    kit.check(self.kit, BUILD, allow_loopback=True)
+                outputs.append(
+                    (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt ")[-1]
+                )
+
+        self.assertRegex(outputs[0], r"Still open: [^\n]*\bheading_type\b")
+        self.assertIn("Uncomparable: heading_type", outputs[1])
+        self.assertIn("Uncomparable: heading_type", outputs[2])
+        self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
+        self.assertIn("Fixed: heading_type", outputs[3])
+        self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
     def test_normalized_label_digest_tracks_eightieth_visible_character(self):
         first = "a" * 39 + " " + "b" * 39 + "X" + "tail"
         second = first.replace(" ", " \u200b", 1).replace("X", "Y", 1)
