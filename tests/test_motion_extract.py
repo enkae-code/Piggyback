@@ -48,18 +48,12 @@ class MotionExtractTests(unittest.TestCase):
 
     def test_motion_keyframe_keys_do_not_count_unread_fields(self):
         cases = {
-            "animate('.box',{...from,x:100},{duration:1.5})": (
-                [[".box", "duration", 1.5, "s", 41, 44]],
-                0,
-            ),
+            "animate('.box',{...from,x:100},{duration:1.5})": ([], 1),
             "animate('.box',{opacity},{duration:1.5})": (
                 [[".box", "duration", 1.5, "s", 35, 38]],
                 0,
             ),
-            "animate('.box',{[k]:1},{duration:1.5})": (
-                [[".box", "duration", 1.5, "s", 33, 36]],
-                0,
-            ),
+            "animate('.box',{[k]:1},{duration:1.5})": ([], 1),
             "animate(subject,({repeat:1}),{duration:1.5,repeat:tx})": ([], 1),
             "animate(subject,{...{},repeat:1},{duration:1.5,repeat:tx})": ([], 1),
         }

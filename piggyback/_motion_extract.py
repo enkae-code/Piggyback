@@ -532,6 +532,19 @@ def _css_parts(raw, key):
     return parts
 
 
+def _literal_key(raw):
+    """The decoded string a lone quoted or backtick literal (no `${`) spells; else None."""
+    if len(raw) < 2 or raw[0] != raw[-1] or raw[0] not in "'\"`":
+        return None
+    if raw[0] == "`":
+        literal = None if "${" in raw else raw[1:-1]
+    else:
+        literal = _string(raw)
+    if literal is None:
+        return None
+    return _decode_key(literal) if "\\u" in literal else literal
+
+
 class _Scan:
     def __init__(self, text):
         self.text = text
@@ -722,10 +735,15 @@ class _Scan:
             or self.modern_position_from_to(args)
         )
 
+    def receiver(self, i):
+        if i >= 3 and self.w[i - 2] == "?":
+            return self.w[i - 3]
+        return self.w[i - 2] if i >= 2 else ""
+
     def legacy_timeline_form(self, i, args, method, arity):
         if len(args) != arity + 2 or not self.numeric_argument(args[1]):
             return False
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         if method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}:
             self.missed += 1
         return True
@@ -740,7 +758,7 @@ class _Scan:
 
     def tween_options(self, i, args, method, arity):
         # ponytail: renamed receivers hide variable options; add resolution if misses matter.
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         clearly_gsap = method == "fromTo" or receiver in {"gsap", "TweenMax", "TweenLite"}
         if len(args) == arity + 1 and self.legacy_tween(args):
             if clearly_gsap:
@@ -816,8 +834,10 @@ class _Scan:
         return a, b
 
     def field_key(self, start, end):
-        """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
+        """A field's key: `key:`, `'key':` or shorthand `key`; '?' if it may be any; else None."""
         word = self.w[start]
+        if word in ("...", "["):
+            return self.computed_field_key(start, end)
         raw = _string(word)
         key = raw if raw is not None else word
         if "\\u" in key:
@@ -829,6 +849,14 @@ class _Scan:
         if not key.isidentifier():
             return None
         return key if end == start + 1 or self.w[start + 1] == ":" else None
+
+    def computed_field_key(self, start, end):
+        """`[<one string literal>]:` names that key; a spread or other computed key may be any."""
+        close = self.ends.get(start)
+        if close is None or close + 1 >= end or self.w[close + 1] != ":":
+            return "?"
+        key = _literal_key(self.text[self.at[start] + 1 : self.at[close]].strip())
+        return key if key and "\\" not in key and key.isidentifier() else "?"
 
     def motion_keyframe_keys(self, arg):
         a, b = self.unwrap_parens(*arg)
@@ -844,7 +872,7 @@ class _Scan:
         if name in ("to", "from", "fromTo"):
             self.tween(i, args, name)
         elif name == "timeline":
-            receiver = self.w[i - 2] if i >= 2 else ""
+            receiver = self.receiver(i)
             self.timeline(args[-1][0], "unknown", receiver == "gsap")
         elif name == "create":
             self.scroll(args[0][0])
@@ -895,7 +923,7 @@ class _Scan:
             return scroll
         if len(args) != 1 or self.object(*args[0]):
             return False
-        receiver = self.w[i - 2] if i >= 2 else ""
+        receiver = self.receiver(i)
         is_new = i > 0 and self.w[i - 1] == "new"
         if (receiver, name) == ("gsap", "timeline") or (is_new and name == "Lenis"):
             self.missed += 1
@@ -967,13 +995,15 @@ class _Scan:
         return i > 0 and self.w[i - 1] == "new"
 
     def indirect_scroll(self, i, word):
-        return (
+        if not (
             word == "useScroll"
             and i >= 5
             and self.w[i - 5 : i - 2] == ["(", "0", ","]
             and self.w[i - 2].isidentifier()
-            and self.w[i - 1 : i + 3] == [".", "useScroll", ")", "("]
-        )
+            and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
+        ):
+            return None
+        return self.call_paren(i + 1)
 
     def call_paren(self, i):
         """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
@@ -987,8 +1017,8 @@ class _Scan:
             paren = self.call_paren(i)
             if paren is not None and self.is_call(i, word):
                 self.call(i, word, paren)
-            elif self.indirect_scroll(i, word):
-                self.call(i, word, i + 2)
+            elif (paren := self.indirect_scroll(i, word)) is not None:
+                self.call(i, word, paren)
             elif (
                 key in ("transition", "animation")
                 and self.w[i + 1] in (":", "=")

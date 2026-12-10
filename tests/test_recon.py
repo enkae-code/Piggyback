@@ -533,7 +533,7 @@ class ReconTests(unittest.TestCase):
     )
     def test_real_worker_reads_motion_keyframes_without_counting_them(self):
         cases = (
-            ("animate('.box',{...from,x:100},{duration:1.5})", [(".box", "duration", 1.5, "s")], 0),
+            ("animate('.box',{...from,x:100},{duration:1.5})", [], 1),
             ("animate(subject,({repeat:1}),{duration:1.5,repeat:tx})", [], 1),
         )
         for source, expected, unread in cases:
@@ -595,6 +595,34 @@ class ReconTests(unittest.TestCase):
         ]
         self.assertEqual(durations, [(".box", 1.5), (".box", 0.8)])
         self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_withholds_duration_for_unknown_and_computed_keyframes(self):
+        cases = (
+            ("animate(subject,{[key]:1},{duration:1.5,repeat:tx})", [], 1),
+            ("animate(subject,{...keyframes},{duration:1.5})", [], 1),
+            ("animate(el,{['duration']:[0,1]},{duration:2})", [], 1),
+            ("animate(el,{[`duration`]:[0,1]},{duration:2})", [], 1),
+            ("animate(el,{'duration':[0,1]},{duration:2})", [], 1),
+            ("animate(el,{x:[0,1]},{duration:2})", [("unknown", 2.0)], 0),
+            ("animate(el,{['x']:[0,1]},{duration:2})", [("unknown", 2.0)], 0),
+            ("animate(el,{[`x`]:[0,1]},{duration:2})", [("unknown", 2.0)], 0),
+        )
+        for source, expected, unread in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                durations = [
+                    (row["target"], row["value"])
+                    for row in result["values"]
+                    if row["property"] == "duration"
+                ]
+                self.assertEqual(durations, expected)
+                self.assertEqual(result["unvalidated"], unread)
+                self.assertEqual(result["unmeasured_scripts"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -903,3 +931,49 @@ raise SystemExit(main())
                     [(row["property"], row["value"], row["unit"]) for row in result["values"]],
                 )
                 self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_gsap_options_through_optional_receivers(self):
+        pairs = (
+            ("gsap.to('.box', options)", "gsap?.to('.box', options)"),
+            ("gsap.timeline(opts)", "gsap?.timeline(opts)"),
+            ("gsap.to('.box', opts)", "gsap?.to?.('.box', opts)"),
+            (
+                "TweenMax.to('.box', 1, {x: 100, duration: 2})",
+                "TweenMax?.to('.box', 1, {x: 100, duration: 2})",
+            ),
+        )
+        for plain, optional in pairs:
+            with self.subTest(source=optional):
+                control = recon.recover([plain], CAPTURE)
+                result = recon.recover([optional], CAPTURE)
+                self.assertEqual(control["unvalidated"], 1)
+                self.assertEqual(result["unvalidated"], control["unvalidated"])
+                self.assertIn(NONE_VALIDATED, motion_report.design_section({}, result))
+        for source in ("foo.to('.box', opts)", "foo?.to('.box', opts)"):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual((result["values"], result["unvalidated"]), ([], 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_optional_indirect_use_scroll_call_with_receipt(self):
+        plain = '(0,motion.useScroll)({offset:["start end","end start"]})'
+        optional = '(0,motion.useScroll)?.({offset:["start end","end start"]})'
+        control = recon.recover([plain], CAPTURE)
+        result = recon.recover([optional], CAPTURE)
+        self.assertEqual(len(control["values"]), 1)
+        self.assertEqual(len(result["values"]), 1)
+        self.assertEqual(
+            (result["values"][0]["property"], result["values"][0]["value"]),
+            (control["values"][0]["property"], control["values"][0]["value"]),
+        )
+        shifted_span = [x + 2 for x in control["values"][0]["span"]]
+        self.assertEqual(result["values"][0]["span"], shifted_span)
