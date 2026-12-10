@@ -532,6 +532,19 @@ def _css_parts(raw, key):
     return parts
 
 
+def _literal_key(raw):
+    """The decoded string a lone quoted or backtick literal (no `${`) spells; else None."""
+    if len(raw) < 2 or raw[0] != raw[-1] or raw[0] not in "'\"`":
+        return None
+    if raw[0] == "`":
+        literal = None if "${" in raw else raw[1:-1]
+    else:
+        literal = _string(raw)
+    if literal is None:
+        return None
+    return _decode_key(literal) if "\\u" in literal else literal
+
+
 class _Scan:
     def __init__(self, text):
         self.text = text
@@ -821,8 +834,10 @@ class _Scan:
         return a, b
 
     def field_key(self, start, end):
-        """A field's key when it names one: `key:`, `'key':` or shorthand `key`; else None."""
+        """A field's key: `key:`, `'key':` or shorthand `key`; '?' if it may be any; else None."""
         word = self.w[start]
+        if word in ("...", "["):
+            return self.computed_field_key(start, end)
         raw = _string(word)
         key = raw if raw is not None else word
         if "\\u" in key:
@@ -834,6 +849,14 @@ class _Scan:
         if not key.isidentifier():
             return None
         return key if end == start + 1 or self.w[start + 1] == ":" else None
+
+    def computed_field_key(self, start, end):
+        """`[<one string literal>]:` names that key; a spread or other computed key may be any."""
+        close = self.ends.get(start)
+        if close is None or close + 1 >= end or self.w[close + 1] != ":":
+            return "?"
+        key = _literal_key(self.text[self.at[start] + 1 : self.at[close]].strip())
+        return key if key and "\\" not in key and key.isidentifier() else "?"
 
     def motion_keyframe_keys(self, arg):
         a, b = self.unwrap_parens(*arg)
