@@ -22,6 +22,7 @@ import zlib
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from piggyback import gap as gap_mod  # noqa: E402
 from piggyback import kit as kit_mod  # noqa: E402
 from piggyback import tools  # noqa: E402
 from piggyback.kit import plain_directory  # noqa: E402
@@ -289,25 +290,38 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
         return ["check-validation"]
     footer = lines.index(footers[0])
-    attempt = lines.index("## Attempt 1") if "## Attempt 1" in lines else footer
-    differences = next(
-        (index for index, line in enumerate(lines) if line.startswith("## Differences")), footer
-    )
-    impeccable = next(
-        (index for index, line in enumerate(lines) if line == "## Impeccable detect"), footer
-    )
-    if not attempt < differences < impeccable < footer:
+    section_starts = [i for i, line in enumerate(lines[:footer]) if line.startswith("## ")]
+    sections = [
+        (
+            lines[start],
+            lines[start + 1 : section_starts[n + 1] if n + 1 < len(section_starts) else footer],
+        )
+        for n, start in enumerate(section_starts)
+    ]
+    attempt_sections = [
+        (heading, body) for heading, body in sections if heading.startswith("## Attempt")
+    ]
+    if len(attempt_sections) != 1 or attempt_sections[0][0] != "## Attempt 1":
         return ["check-validation"]
-    if not any(
-        line.strip()
-        for line in lines[
-            differences + 1 : next(
-                (i for i in range(differences + 1, footer) if lines[i].startswith("## ")), footer
-            )
-        ]
-    ):
+    try:
+        attempt_index = next(
+            i for i, (heading, _) in enumerate(sections) if heading == "## Attempt 1"
+        )
+        differences_index = next(
+            i for i, (heading, _) in enumerate(sections) if heading == gap_mod.DIFFERENCES_HEADING
+        )
+        impeccable_index = next(
+            i for i, (heading, _) in enumerate(sections) if heading == "## Impeccable detect"
+        )
+    except StopIteration:
         return ["check-validation"]
-    section = lines[impeccable + 1 : footer]
+    if (differences_index, impeccable_index) != (attempt_index + 1, attempt_index + 2):
+        return ["check-validation"]
+    if len(sections) != impeccable_index + 1:
+        return ["check-validation"]
+    if not any(line.strip() for line in sections[differences_index][1]):
+        return ["check-validation"]
+    section = sections[impeccable_index][1]
     if not any(
         line.startswith("Impeccable:") or line.startswith("Impeccable's own findings")
         for line in section
@@ -328,21 +342,16 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if match is None or not isinstance(attempts[0].get("warnings"), int):
         return ["check-validation"]
     total = attempts[0]["warnings"]
+    finding_count = sum(
+        line.startswith("```page-data")
+        and (index == 0 or not section[index - 1].startswith("Possible borrow conflict:"))
+        for index, line in enumerate(section)
+    )
     if match.group(1) is not None:
-        valid_count = int(match.group(1)) == total
+        valid_count = int(match.group(1)) == finding_count == total
     else:
         shown, recorded_total = int(match.group(2)), int(match.group(3))
-        listed = section[section.index(count_line) + 1 :]
-        visible = [
-            line
-            for line in listed[
-                : next(
-                    (i for i, line in enumerate(listed) if line.startswith("Stop:")), len(listed)
-                )
-            ]
-            if line.strip()
-        ]
-        valid_count = shown <= recorded_total == total and shown == len(visible)
+        valid_count = shown == finding_count and shown <= recorded_total == total
     return [] if valid_count else ["check-validation"]
 
 

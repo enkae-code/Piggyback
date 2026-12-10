@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from piggyback import __version__
+from piggyback import gap as gap_mod
 from piggyback import kit as kit_mod
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "clean_install.py"
@@ -126,6 +127,22 @@ def _kit_images(kit, fault=None):
 SPEC = importlib.util.spec_from_file_location("clean_install", SCRIPT)
 clean_install = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(clean_install)
+
+
+def _writer_check(url, warnings, total, status="ran"):
+    attempt = {
+        "n": 1,
+        "fixed": [],
+        "open": [],
+        "uncomparable": [],
+        "diffs": f"{gap_mod.DIFFERENCES_HEADING}\n\nNo differences above the thresholds.",
+        "impeccable": status,
+        "warnings": warnings,
+        "warning_total": total,
+    }
+    return kit_mod._check_text(
+        hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+    )
 
 
 class CleanInstallParsingTests(unittest.TestCase):
@@ -1969,9 +1986,42 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_check_validation_accepts_real_writer_outputs_by_mode(self):
         url = "http://127.0.0.1:41827/"
         cases = (
-            ("ran-all", "ran", [], 3, "Impeccable's own findings"),
+            (
+                "ran-all",
+                "ran",
+                [
+                    kit_mod._finding(
+                        {
+                            "name": f"finding-{n}",
+                            "severity": "warning",
+                            "file": "index.html",
+                            "snippet": "detail",
+                        },
+                        Path.cwd(),
+                    )
+                    for n in range(3)
+                ],
+                3,
+                "Impeccable's own findings",
+            ),
             ("ran-zero", "ran", [], 0, "Impeccable's own findings"),
-            ("ran-capped", "ran", ["finding"], 3, "Impeccable's own findings"),
+            (
+                "ran-capped",
+                "ran",
+                [
+                    kit_mod._finding(
+                        {
+                            "name": "finding",
+                            "severity": "warning",
+                            "file": "index.html",
+                            "snippet": "detail",
+                        },
+                        Path.cwd(),
+                    )
+                ],
+                3,
+                "Impeccable's own findings",
+            ),
             ("not-run", "not run: impeccable not found", [], 0, "Impeccable:"),
         )
         for name, status, warnings, total, expected_start in cases:
@@ -2028,7 +2078,19 @@ class CleanInstallParsingTests(unittest.TestCase):
                         )
                     ),
                     "impeccable": status,
-                    "warnings": ["finding"] if plugs and not windows else [],
+                    "warnings": [
+                        kit_mod._finding(
+                            {
+                                "name": "finding",
+                                "severity": "warning",
+                                "file": "index.html",
+                                "snippet": "detail",
+                            },
+                            Path.cwd(),
+                        )
+                    ]
+                    if plugs and not windows
+                    else [],
                     "warning_total": 1 if plugs and not windows else 0,
                 }
                 text = kit_mod._check_text(
@@ -2116,6 +2178,66 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ),
                     ["check-validation"],
                 )
+
+    def test_check_validation_parses_writer_findings_and_sections(self):
+        url = "http://127.0.0.1:41827/"
+        stage = Path.cwd()
+        item = {
+            "name": "contrast",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "color contrast",
+        }
+        findings = [kit_mod._finding(dict(item, name=f"contrast-{n}"), stage) for n in range(3)]
+
+        def validate(text, windows=False):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=windows, plugs=True
+            )
+
+        for count in (0, 1, 3):
+            self.assertEqual(validate(_writer_check(url, findings[:count], count)), [])
+        capped = _writer_check(url, findings[:2], 5)
+        self.assertIn("2 of 5 listed.", capped)
+        self.assertEqual(validate(capped), [])
+        self.assertEqual(validate(capped.replace(findings[1], "", 1)), ["check-validation"])
+
+        full = _writer_check(url, findings[:1], 1)
+        detect = full.index("Impeccable's own findings")
+        page_data = full.index("```page-data", detect)
+        end_fence = full.index("```", page_data + len("```page-data"))
+        removed = full[:page_data] + full[end_fence + 3 :]
+        self.assertEqual(validate(removed), ["check-validation"])
+
+        attempt2 = full.replace(
+            "## Differences (build → reference)",
+            "## Attempt 2\n\n## Differences (build → reference)",
+            1,
+        )
+        self.assertEqual(validate(attempt2), ["check-validation"])
+        wrong_heading = full.replace(
+            "## Differences (build → reference)", "## Differences not produced", 1
+        )
+        self.assertEqual(validate(wrong_heading), ["check-validation"])
+
+        windows = _writer_check(
+            url,
+            [],
+            0,
+            f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}",
+        )
+        relocated = windows.replace(
+            f"Impeccable: skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}",
+            "Impeccable: not run",
+        ).replace(
+            "<!-- piggyback-check",
+            "## Other\n\nImpeccable: skipped: unverified: "
+            f"{kit_mod.tools.WINDOWS_UNVERIFIED}\n\n<!-- piggyback-check",
+        )
+        self.assertEqual(validate(windows, windows=True), [])
+        self.assertEqual(validate(relocated, windows=True), ["check-validation"])
+        # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
+        self.assertEqual(validate(attempt2), ["check-validation"])
 
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
