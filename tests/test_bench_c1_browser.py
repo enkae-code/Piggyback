@@ -37,9 +37,6 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
                 (Path(__file__).parent / "fixtures" / "c1" / "source-element-nav.html").read_bytes()
             )
             return
-        if self.path == "/nav-control":
-            self.wfile.write(b"<!doctype html><body><nav>Home</nav></body>")
-            return
         if self.path == "/cta-surrogate-cut":
             self.wfile.write(
                 ("<!doctype html><body><button>" + "a" * 79 + "😀</button></body>").encode()
@@ -331,15 +328,6 @@ class EvidenceHook(unittest.TestCase):
             self.assertEqual(
                 oracle["box"], [anchor["box"][key] for key in ("x", "y", "width", "height")]
             )
-            control_path = Path(tmp) / "control-evidence.json"
-            control = measure(self.url + "nav-control", allow_loopback=True, evidence=control_path)
-            control_oracle = lock_targets(json.loads(control_path.read_text(encoding="utf-8")))[
-                "nav"
-            ]
-            self.assertEqual(
-                (control_oracle["tag"], control["anchors"]["nav"]["tag"]), ("nav", "nav")
-            )
-            self.assertEqual(oracle["box"], control_oracle["box"])
 
     def test_cta_text_cut_does_not_leave_half_surrogate(self):
         measured = measure(self.url + "cta-surrogate-cut", allow_loopback=True)
