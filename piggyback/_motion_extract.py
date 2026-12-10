@@ -1003,11 +1003,27 @@ class _Scan:
             and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
         ):
             return None
+        opener = i - 5
+        before = self.w[opener - 1 : opener]
+        keywords = (
+            _PREFIX
+            | _CONTEXTUAL
+            | _CONTROL
+            | {"const", "export", "class", "super", "this", "true", "false", "null"}
+        )
+        if before and (
+            before[0] in {")", "]"}
+            or before[0].isidentifier()
+            and before[0] not in keywords
+            or before == ["."]
+            and self.w[opener - 2 : opener - 1] == ["?"]
+        ):
+            return None
         return self.call_paren(i + 1)
 
     def call_paren(self, i):
         """The `(` opening a call on word i: `name(` or the optional `name?.(`."""
-        if self.w[i + 1] == "(":
+        if self.w[i + 1 : i + 2] == ["("]:
             return i + 1
         return i + 3 if self.w[i + 1 : i + 4] == ["?", ".", "("] else None
 

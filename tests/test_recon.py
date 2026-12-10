@@ -977,3 +977,50 @@ raise SystemExit(main())
         )
         shifted_span = [x + 2 for x in control["values"][0]["span"]]
         self.assertEqual(result["values"][0]["span"], shifted_span)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_other_receipts_after_uncalled_indirect_use_scroll(self):
+        for ending in ("(0,motion.useScroll)", "f=(0,motion.useScroll)"):
+            with self.subTest(ending=ending):
+                result = recon.recover([f"gsap.to('.a',{{duration:1}});{ending}"], CAPTURE)
+                self.assertEqual(
+                    [(row["target"], row["property"], row["value"]) for row in result["values"]],
+                    [(".a", "duration", 1.0)],
+                )
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_does_not_publish_indirect_factory_use_scroll_offsets(self):
+        for invocation in ("factory(0,motion.useScroll)(", "factory(0,motion.useScroll)?.("):
+            with self.subTest(invocation=invocation):
+                source = (
+                    "const factory=()=>()=>{};" + invocation + '{offset:["start end","end start"]})'
+                )
+                result = recon.recover([source], CAPTURE)
+                self.assertNotIn("offset", [row["property"] for row in result["values"]])
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_genuine_grouped_use_scroll_controls(self):
+        sources = (
+            '(0,motion.useScroll)({offset:["start end","end start"]})',
+            '(0,motion.useScroll)?.({offset:["start end","end start"]})',
+            'function f(){return(0,motion.useScroll)({offset:["start end","end start"]})}',
+        )
+        for source in sources:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+                self.assertEqual(result["unmeasured_scripts"], 0)
