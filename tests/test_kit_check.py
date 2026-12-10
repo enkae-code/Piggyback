@@ -1113,6 +1113,9 @@ class KitCheckTests(unittest.TestCase):
         current["anchors"]["heading"].update(
             text=changed, kept=" ".join(changed.replace("\u200b", " ").split())[:80]
         )
+        current["anchors"]["heading"] = fp.page_fields(
+            current["anchors"]["heading"], fp.ANCHOR_FIELDS
+        )
         self.assertNotIn("repeated", current["anchors"]["heading"])
         prior = kit._anchor_digests(build)
         result = kit.compare(ref, current, set(first["open"]), prior)
@@ -1170,6 +1173,31 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
+    def test_formerly_repeated_anchor_becomes_baseline_before_it_can_be_fixed(self):
+        builds = [load("build.json"), load("ref.json"), load("ref.json")]
+        builds[0]["anchors"]["heading"].update(
+            text=builds[1]["anchors"]["heading"]["text"], repeated=True
+        )
+        outputs = []
+        with mock.patch.object(kit, "CAP", 3):
+            for build in builds:
+                with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                    kit.check(self.kit, BUILD, allow_loopback=True)
+                outputs.append(
+                    (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt ")[-1]
+                )
+
+        self.assertIn("Still open:", outputs[0])
+        self.assertIn("heading_type", outputs[0])
+        history, _ = kit._history(self.kit, kit_build_digest(BUILD))
+        self.assertEqual(history[0].get("anchor_repeated"), ["heading_type"])
+        self.assertIn("Uncomparable: heading_type", outputs[1])
+        self.assertNotIn("Fixed: heading_type", outputs[1])
+        self.assertNotIn("Stop: no actionable gaps remain.", outputs[1])
+        self.assertIn("can't compare this round", outputs[1])
+        self.assertIn("Fixed: heading_type", outputs[2])
+        self.assertIn("Stop: no actionable gaps remain.", outputs[2])
 
     def test_tracked_anchor_compares_identity_on_every_candidate_fix(self):
         ref = load("ref.json")

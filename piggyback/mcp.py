@@ -93,6 +93,7 @@ class Session:
         self.ref_failure = None  # the error of a reference capture that failed, until refresh
         self.differing = set()  # concepts that differed at the previous check
         self.anchor_digests = None
+        self.anchor_repeated = set()
         self.kit_attempts = 0
 
     def _refs(self, refresh=False):
@@ -160,6 +161,7 @@ class Session:
             build,
             self.differing,
             self.anchor_digests,
+            self.anchor_repeated,
         )
         attempt = {
             "n": self.kit_attempts,
@@ -169,6 +171,7 @@ class Session:
         }
         self.differing = kit_mod.tracked_differences(found)
         self.anchor_digests = found["anchors"]
+        self.anchor_repeated = set(found["anchor_repeated"]) & set(found["open"])
         return kit_mod.attempt_text(attempt) + kit_mod.stop_line(attempt) + "\n"
 
     def check(self):
