@@ -172,6 +172,35 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("viewport", saved)
         self.assertEqual(saved["browser"]["viewport"], {"width": 1440, "height": 900})
 
+    def test_verified_refuses_directory_reparse_tag(self):
+        original = os.lstat
+
+        def reparse_tag(path):
+            info = original(path)
+            if Path(path) == self.kit:
+                return type("Stat", (), {"st_mode": info.st_mode, "st_reparse_tag": 1})()
+            return info
+
+        with mock.patch("piggyback.kit.os.lstat", side_effect=reparse_tag):
+            with self.assertRaisesRegex(ValueError, "the kit must be a real folder, not a link"):
+                kit.verified(self.kit, ())
+
+    def test_verified_refuses_directory_reparse_attribute(self):
+        original = os.lstat
+
+        def reparse_attribute(path):
+            info = original(path)
+            if Path(path) == self.kit:
+                return type("Stat", (), {"st_mode": info.st_mode, "st_file_attributes": 0x400})()
+            return info
+
+        with mock.patch("piggyback.kit.os.lstat", side_effect=reparse_attribute):
+            with self.assertRaisesRegex(ValueError, "the kit must be a real folder, not a link"):
+                kit.verified(self.kit, ())
+
+    def test_verified_accepts_plain_directory(self):
+        self.assertIn("kit.json", kit.verified(self.kit, ()))
+
     def test_check_runs_the_verified_engine_not_the_shim(self):
         self.check()
         self.assertTrue((self.root / "engine-marker").exists())

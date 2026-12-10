@@ -12,15 +12,18 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import kit as kit_mod  # noqa: E402
+from piggyback.kit import plain_directory  # noqa: E402
 
 
 def pinned_spec(skill_text, version):
@@ -183,19 +186,6 @@ def doctor_plug_findings(output, root, pins, windows):
     return failed
 
 
-def plain_directory(path):
-    try:
-        info = Path(path).lstat()
-    except OSError:
-        return False
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return (
-        stat.S_ISDIR(info.st_mode)
-        and not getattr(info, "st_reparse_tag", 0)
-        and not getattr(info, "st_file_attributes", 0) & reparse
-    )
-
-
 def required_image_findings(kit, artifacts):
     required = ("screenshot.png", *(f"scroll/frame-{i}.png" for i in range(6)))
     failures = []
@@ -224,12 +214,24 @@ def required_image_findings(kit, artifacts):
                 continue
             digest = hashlib.sha256()
             size = 0
+            header = bytearray()
             with os.fdopen(descriptor, "rb") as image:
                 descriptor = None
                 while chunk := image.read(1024 * 1024):
                     size += len(chunk)
                     digest.update(chunk)
-            if not size or digest.hexdigest() != expected:
+                    if len(header) < 33:
+                        header.extend(chunk[: 33 - len(header)])
+            png = bytes(header)
+            valid_png = (
+                len(png) >= 33
+                and png[:8] == b"\x89PNG\r\n\x1a\n"
+                and struct.unpack(">I", png[8:12])[0] == 13
+                and png[12:16] == b"IHDR"
+                and zlib.crc32(png[12:29]) == struct.unpack(">I", png[29:33])[0]
+                and all(struct.unpack(">II", png[16:24]))
+            )
+            if not size or digest.hexdigest() != expected or not valid_png:
                 failures.append(name)
         except OSError:
             failures.append(name)
@@ -273,14 +275,35 @@ def check_validation_findings(raw, url, windows, *, plugs):
     # The attempt numbering rule lives in _attempts.
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
         return ["check-validation"]
-    if not plugs:
-        return []
-    expected = (
-        "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet"
-        if windows
-        else "Impeccable's own findings"
+    differences = next(
+        (index for index, line in enumerate(lines) if line.startswith("## Differences")), None
     )
-    return [] if any(line.startswith(expected) for line in lines) else ["check-validation"]
+    impeccable = next(
+        (index for index, line in enumerate(lines) if line == "## Impeccable detect"), None
+    )
+    if differences is None or impeccable is None or differences >= impeccable:
+        return ["check-validation"]
+    section = lines[
+        impeccable + 1 : next(i for i, line in enumerate(lines) if line.startswith(kit_mod.MARKER))
+    ]
+    if not any(
+        line.startswith("Impeccable:") or line.startswith("Impeccable's own findings")
+        for line in section
+    ):
+        complete = False
+    elif not plugs:
+        complete = True
+    elif windows:
+        complete = any(line.startswith("Impeccable: skipped: unverified:") for line in section)
+    else:
+        complete = any(
+            line.startswith("Impeccable's own findings")
+            and re.search(r"(?:All \d+|\d+ of \d+) listed\.$", line)
+            for line in section
+        )
+    if not complete:
+        return ["check-validation"]
+    return []
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
