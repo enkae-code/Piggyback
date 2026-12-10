@@ -1135,7 +1135,9 @@ class EvidenceWriterCardGroups(unittest.TestCase):
                     measure._save_evidence(Page(snapshot), path)
                 return targets.lock_targets(json.loads(path.read_text()))["card"]
 
-        self.assertEqual(written_group(("article", "section", "aside")), {"absent": True})
+        self.assertEqual(
+            written_group(("x-card\u200b", "x-card\u200c", "x-card\u200d")), {"absent": True}
+        )
         self.assertEqual(written_group(("article",) * 3)["count"], 3)
 
 
