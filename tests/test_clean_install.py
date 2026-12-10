@@ -43,7 +43,29 @@ def _check_report(url, body):
     return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
 
 
-def _valid_check(url, impeccable="Impeccable's own findings: 0 of 0 listed.", attempt=None):
+def _valid_check(url, impeccable=None, attempt=None):
+    if impeccable is None:
+        impeccable = (
+            kit_mod.attempt_text(
+                {
+                    "n": 1,
+                    "fixed": [],
+                    "open": [],
+                    "uncomparable": [],
+                    "diffs": "\n\n".join(
+                        (
+                            "## Differences (build → reference)",
+                            "No differences above the thresholds.",
+                        )
+                    ),
+                    "impeccable": "ran",
+                    "warnings": [],
+                    "warning_total": 0,
+                }
+            )
+            .partition("## Impeccable detect\n\n")[2]
+            .rstrip()
+        )
     body = (
         "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
         "Uncomparable: none\n\n## Differences (build → reference)\n\n"
@@ -1921,6 +1943,45 @@ class CleanInstallParsingTests(unittest.TestCase):
             self.assertEqual(findings, ["screenshot.png"])
             self.assertEqual(closed, opened[:1])
             self.assertEqual(len(fdopened), len(opened) - 1)
+
+    def test_check_validation_accepts_real_writer_outputs_by_mode(self):
+        url = "http://127.0.0.1:41827/"
+        cases = (
+            ("ran-all", "ran", [], 3, "Impeccable's own findings"),
+            ("ran-zero", "ran", [], 0, "Impeccable's own findings"),
+            ("ran-capped", "ran", ["finding"], 3, "Impeccable's own findings"),
+            ("not-run", "not run: impeccable not found", [], 0, "Impeccable:"),
+        )
+        for name, status, warnings, total, expected_start in cases:
+            attempt = {
+                "n": 1,
+                "fixed": [],
+                "open": [],
+                "uncomparable": [],
+                "diffs": r"\\n\\n".join(
+                    ("## Differences (build → reference)", "No differences above the thresholds.")
+                ),
+                "impeccable": status,
+                "warnings": warnings,
+                "warning_total": total,
+            }
+            rendered = (
+                kit_mod.attempt_text(attempt).partition("## Impeccable detect\n\n")[2].rstrip()
+            )
+            self.assertTrue(rendered.startswith(expected_start), name)
+            text = _valid_check(url, rendered)
+            for plugs in (False, True):
+                for windows in (False, True):
+                    expected = not plugs or (
+                        status.startswith("Impeccable: skipped: unverified:")
+                        if windows
+                        else status == "ran"
+                    )
+                    with self.subTest(output=name, plugs=plugs, windows=windows):
+                        result = clean_install.check_validation_findings(
+                            self.check_folder(text), url, windows=windows, plugs=plugs
+                        )
+                        self.assertEqual(result, [] if expected else ["check-validation"])
 
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"

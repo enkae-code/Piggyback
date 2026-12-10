@@ -286,10 +286,21 @@ def check_validation_findings(raw, url, windows, *, plugs):
     section = lines[
         impeccable + 1 : next(i for i, line in enumerate(lines) if line.startswith(kit_mod.MARKER))
     ]
-    if windows:
-        complete = any(line.startswith("Impeccable: skipped:") for line in section)
+    if not any(
+        line.startswith("Impeccable:") or line.startswith("Impeccable's own findings")
+        for line in section
+    ):
+        complete = False
+    elif not plugs:
+        complete = True
+    elif windows:
+        complete = any(line.startswith("Impeccable: skipped: unverified:") for line in section)
     else:
-        complete = any(re.search(r"\b\d+ of \d+ listed\b", line) for line in section)
+        complete = any(
+            line.startswith("Impeccable's own findings")
+            and re.search(r"(?:All \d+|\d+ of \d+) listed\.$", line)
+            for line in section
+        )
     if not complete:
         return ["check-validation"]
     return []
