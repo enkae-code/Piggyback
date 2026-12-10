@@ -14,6 +14,17 @@ from piggyback.cli import doctor
 from tests.test_kit import URL, fake_write_measure
 
 
+@contextlib.contextmanager
+def linux_x64():
+    """A platform with pinned add-on builds. The machine is pinned too: on Windows, CPython's
+    uname() first called under a patched sys.platform caches an empty machine (unknown arch)."""
+    with (
+        patch("piggyback.tools.sys.platform", "linux"),
+        patch("piggyback.tools.platform.machine", return_value="x86_64"),
+    ):
+        yield
+
+
 class DoctorTests(unittest.TestCase):
     def run_doctor(self, path, *, env=None, launch_error=None):
         fake_playwright = types.ModuleType("playwright")
@@ -53,7 +64,7 @@ class DoctorTests(unittest.TestCase):
 
     def test_missing_optional_plugs_print_pinned_commands_without_failure(self):
         # Install advice is for platforms that run add-ons; Windows is covered by the test below.
-        with tempfile.TemporaryDirectory() as tmp, patch("piggyback.cli.sys.platform", "linux"):
+        with tempfile.TemporaryDirectory() as tmp, linux_x64():
             code, output = self.run_doctor(tmp)
 
         self.assertEqual(code, 0)
@@ -164,7 +175,7 @@ print(out.getvalue())
         self.assertIn("craft-anything-cli: missing (optional stage)", result.stdout)
 
     def test_doctor_reports_verified_unverified_and_missing_states(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, linux_x64():
             with (
                 patch(
                     "piggyback.cli.tools.find",
