@@ -281,7 +281,6 @@ def check_validation_findings(raw, url, windows, *, plugs):
     attempts = kit_mod._attempts(state.get("attempts"))
     if not lines or not lines[-1].startswith(kit_mod.MARKER):
         return invalid
-    footer = len(lines) - 1
     if not isinstance(attempts, list) or len(attempts) != 1:
         return invalid
     if state.get("build") != hashlib.sha256(url.encode("utf-8")).hexdigest():
@@ -294,6 +293,8 @@ def check_validation_findings(raw, url, windows, *, plugs):
     page_data = set()
     for index, line in enumerate(lines[:footer]):
         if fence is not None:
+            if re.fullmatch(r"`{3,}page-data", line):
+                return invalid
             structure[index] = False
             if line == fence:
                 fence = None
@@ -350,41 +351,59 @@ def check_validation_findings(raw, url, windows, *, plugs):
         return invalid
 
     _, section_start, section_end = sections[impeccable_index]
-    if not plugs:
-        return []
     top = [i for i in range(section_start, section_end) if structure[i]]
-    content = [i for i in top if lines[i].strip()]
+    top = sorted(set(top) | {i for i in records if section_start <= i < section_end})
+    content = [i for i in top if structure[i] and lines[i].strip()]
     if len(content) < 2:
         return invalid
     status_index, terminal_index = content[0], content[-1]
-    if not re.fullmatch(r"(?:Stop|Next): .+", lines[terminal_index]):
+    attempt = attempts[0]
+    expected_terminal = kit_mod.stop_line({key: attempt[key] for key in ("n", *kit_mod.IDS)})
+    if lines[terminal_index] != expected_terminal:
         return invalid
     terminals = [i for i in top if re.match(r"(?:Stop|Next):", lines[i])]
     if terminals != [terminal_index]:
         return invalid
 
-    if windows:
-        if lines[status_index] != f"Impeccable: skipped: {WINDOWS_IMPECCABLE_REASON}":
+    if windows and (lines[status_index] == f"Impeccable: skipped: {WINDOWS_IMPECCABLE_REASON}"):
+        if attempt.get("warnings") != 0:
             return invalid
         section_records = [i for i in records if section_start <= i < section_end]
         if len(content) != 2 or section_records:
             return invalid
         return []
+    if not plugs and lines[status_index].startswith(
+        ("Impeccable: not run: ", "Impeccable: skipped: ")
+    ):
+        section_records = [i for i in records if section_start <= i < section_end]
+        return (
+            []
+            if attempt.get("warnings") == 0 and len(content) == 2 and not section_records
+            else invalid
+        )
+    if windows and plugs:
+        return invalid
 
     count_line = lines[status_index]
     prefix = "Impeccable's own findings, a separate tool from Piggyback's reference check. "
     match = re.fullmatch(re.escape(prefix) + r"(?:All (\d+)|(\d+) of (\d+)) listed\.", count_line)
-    if match is None or not isinstance(attempts[0].get("warnings"), int):
+    if match is None:
+        if (
+            plugs
+            or not lines[status_index].startswith(
+                ("Impeccable: not run: ", "Impeccable: skipped: ")
+            )
+            or attempt.get("warnings") != 0
+        ):
+            return invalid
+        return [] if len(content) == 2 else invalid
+    if not isinstance(attempt.get("warnings"), int):
         return invalid
-    total = attempts[0]["warnings"]
-    if total < 0:
-        return invalid
+    total = attempt["warnings"]
     section_records = [i for i in records if section_start <= i < section_end]
     if any(not status_index < index < terminal_index for index in section_records):
         return invalid
     unreadable_records = [i for i in top if lines[i] == "unreadable finding"]
-    if any(not status_index < index < terminal_index for index in unreadable_records):
-        return invalid
     count = len(section_records)
     count += len(unreadable_records)
     expected = min(total, kit_mod.DETECT_MAX)
@@ -399,15 +418,18 @@ def check_validation_findings(raw, url, windows, *, plugs):
             and int(match.group(3)) == total
         )
     allowed = {status_index, terminal_index}
+    has_record = False
     for i in top:
         if i in allowed or not lines[i].strip():
             continue
         if lines[i].startswith(("Borrow conflict:", "Possible borrow conflict:")):
-            if i + 1 not in page_data:
+            if not has_record or i + 1 not in page_data:
                 return invalid
             allowed.add(i)
+        elif i in section_records:
+            has_record = True
         elif re.fullmatch(r"(?:Stop|Next): .+", lines[i]):
-            allowed.add(i)
+            return invalid
         elif lines[i] != "unreadable finding":
             return invalid
         else:
