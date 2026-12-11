@@ -1902,5 +1902,76 @@ def _kill_quietly(pid):
         os.killpg(pid, signal.SIGKILL)
 
 
+class UnsupportedCraftKitTests(KitCase):
+    def make_kit(self, system, machine, craft_path=None):
+        out = self.root / f"kit-{system}-{machine}-{bool(craft_path)}"
+        stdout, stderr = io.StringIO(), io.StringIO()
+
+        def find(env, name):
+            return craft_path if name == "craft-anything-cli" else None
+
+        with (
+            mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+            mock.patch("piggyback.tools.sys.platform", system),
+            mock.patch("piggyback.tools.platform.machine", return_value=machine),
+            mock.patch("piggyback.cli.sys.platform", system),
+            mock.patch("piggyback.tools.find", side_effect=find),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = main(["kit", URL, "--out", str(out), "--request", "a page"])
+        data = json.loads((out / "kit.json").read_text(encoding="utf-8"))
+        return code, data["stages"]["craft"], stderr.getvalue()
+
+    def test_unsupported_craft_is_skipped_without_install_advice(self):
+        for system, machine, reason in (
+            ("win32", "AMD64", f"unverified: {tools.WINDOWS_UNVERIFIED}"),
+            ("linux", "aarch64", "unverified: no pinned build for this platform"),
+        ):
+            with self.subTest(system=system, machine=machine):
+                code, stage, stderr = self.make_kit(system, machine)
+                self.assertEqual(code, 0)
+                self.assertEqual(stage, {"state": "skipped", "reason": reason})
+                self.assertNotIn("craft-anything-cli", stderr)
+                if system == "linux":
+                    # A discovered executable is still skipped when its platform has no pin.
+                    present_code, present_stage, present_stderr = self.make_kit(
+                        system, machine, str(self.root / "craft-anything-cli")
+                    )
+                    self.assertEqual(present_code, 0)
+                    self.assertEqual(present_stage, {"state": "skipped", "reason": reason})
+                    self.assertNotIn("craft-anything-cli", present_stderr)
+
+    def test_supported_linux_x64_craft_is_missing_with_install_advice(self):
+        code, stage, stderr = self.make_kit("linux", "x86_64")
+        self.assertEqual(code, 0)
+        self.assertEqual(stage, {"state": "missing"})
+        self.assertIn("craft-anything-cli not found; install it", stderr)
+
+    def test_windows_skipped_stages_write_unverified_reason_with_tools_absent_or_present(self):
+        expected = "unverified: add-on tools aren't verified on Windows yet"
+        for found in (None, str(self.root / "present-tool")):
+            out = self.root / f"windows-{found is not None}"
+            with (
+                mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+                mock.patch("piggyback.tools.sys.platform", "win32"),
+                mock.patch("piggyback.tools.platform.machine", return_value="AMD64"),
+                mock.patch("piggyback.cli.sys.platform", "win32"),
+                mock.patch("piggyback.tools.find", return_value=found),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(["kit", URL, "--out", str(out), "--request", "a page"]), 0)
+            stages = json.loads((out / "kit.json").read_text(encoding="utf-8"))["stages"]
+            self.assertEqual(
+                {name: stages[name]["state"] for name in ("rea", "impeccable", "craft")},
+                {"rea": "skipped", "impeccable": "skipped", "craft": "skipped"},
+            )
+            self.assertEqual(
+                {name: stages[name]["reason"] for name in ("rea", "impeccable", "craft")},
+                {"rea": expected, "impeccable": expected, "craft": expected},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

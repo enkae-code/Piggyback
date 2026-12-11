@@ -189,10 +189,18 @@ def _refuse_if_moved(status, req, page, tmp=None):
         return
     shot = None
     if tmp and req.get("failure_screenshot") and req["screenshot"]:  # opt-in: keep the page
-        page.screenshot(path=tmp, type="png")
+        _write_screenshot(page, tmp)
         os.replace(tmp, req["screenshot"])
         shot = req["screenshot"]
     raise MeasureError(refusal, kind="load", status=status, final_url=page.url, screenshot=shot)
+
+
+def _write_screenshot(page, path):
+    data = page.screenshot(type="png")
+    try:
+        Path(path).write_bytes(data)
+    except OSError:
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
 
 
 def refuse_links(*paths):
@@ -796,7 +804,7 @@ def _capture_motion(page, screenshot, evidence=None):
     if evidence:  # opt-in: before the screenshot and reduced-motion emulation, same session
         _save_evidence(page, evidence)
     if screenshot:
-        page.screenshot(path=screenshot, type="png")
+        _write_screenshot(page, screenshot)
     page.emulate_media(reduced_motion="reduce")
     reduced_motion = page.evaluate(REDUCED_MOTION_SCRIPT)
     if not isinstance(reduced_motion, dict) or number(reduced_motion.get("still_running")) is None:
@@ -1162,7 +1170,7 @@ def _dense_samples(page, origin, arrival):
         actual = round((time.monotonic() - origin) * 1000, 1)
         dense.append({"due_ms": due, "actual_ms": actual, **_sample(page, False)})
         if due == 0:
-            page.screenshot(path=arrival, type="png")
+            _write_screenshot(page, arrival)
     return dense
 
 
@@ -1229,7 +1237,7 @@ def _capture_scroll(ctx, req, first_page):
             final = frames_dir / f"frame-{step}.png"
             tmp = _temp_beside(final)
             pending.append((tmp, final))
-            page.screenshot(path=tmp, type="png")
+            _write_screenshot(page, tmp)
             steps.append(
                 {
                     "step": step,

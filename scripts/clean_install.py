@@ -257,21 +257,17 @@ def kit_stage_findings(stages, windows):
     if not isinstance(stages, dict):
         return ["kit-stages"]
     expected = (
-        {"rea": "skipped", "impeccable": "skipped"}
+        {"rea": "skipped", "impeccable": "skipped", "craft": "skipped"}
         if windows
-        else {"rea": "captured", "impeccable": "done"}
+        else {"rea": "captured", "impeccable": "done", "craft": "missing"}
     )
     for name, state in expected.items():
         value = stages.get(name)
         actual = value.get("state") if isinstance(value, dict) else value
         reason = value.get("reason") if isinstance(value, dict) else None
-        if actual != state or (
-            windows and reason != "unverified: add-on tools aren't verified on Windows yet"
-        ):
+        if actual != state or (windows and reason != WINDOWS_IMPECCABLE_REASON):
             return ["kit-stages"]
-    craft = stages.get("craft")
-    craft = craft.get("state") if isinstance(craft, dict) else craft
-    return [] if craft == "missing" else ["kit-stages"]
+    return []
 
 
 WINDOWS_IMPECCABLE_REASON = f"unverified: {tools.WINDOWS_UNVERIFIED}"  # as kit.py writes it

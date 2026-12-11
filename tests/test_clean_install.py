@@ -656,9 +656,30 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "state": "skipped",
                 "reason": "unverified: add-on tools aren't verified on Windows yet",
             },
-            "craft": {"state": "missing"},
+            "craft": {
+                "state": "skipped",
+                "reason": "unverified: add-on tools aren't verified on Windows yet",
+            },
         }
         self.assertEqual(clean_install.kit_stage_findings(win, windows=True), [])
+
+    def test_kit_stage_findings_accepts_kit_written_windows_skips_and_rejects_missing_craft(self):
+        reason = "unverified: add-on tools aren't verified on Windows yet"
+        written = {
+            "rea": {"state": "skipped", "reason": reason},
+            "impeccable": {"state": "skipped", "reason": reason},
+            "craft": {"state": "skipped", "reason": reason},
+        }
+        self.assertEqual(clean_install.kit_stage_findings(written, windows=True), [])
+        missing = {**written, "craft": {"state": "missing"}}
+        self.assertEqual(clean_install.kit_stage_findings(missing, windows=True), ["kit-stages"])
+
+        linux = {
+            "rea": {"state": "captured"},
+            "impeccable": {"state": "done"},
+            "craft": {"state": "missing"},
+        }
+        self.assertEqual(clean_install.kit_stage_findings(linux, windows=False), [])
 
     def test_check_validation_requires_attempt_one_record_for_checked_url(self):
         import hashlib
