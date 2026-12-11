@@ -1464,7 +1464,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     doctor_calls += 1
                     output = (
                         doctor_output
-                        if doctor_output is not None
+                        if doctor_output is not None and doctor_calls == 1
                         else (
                             "browser: FAILED chromium: executable doesn't exist\n"
                             'Install the browser with: uvx --from "piggyback-design[measure]=='
@@ -2650,17 +2650,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                 )
 
     def test_cold_browser_install_requires_nonzero_doctor_exit(self):
-        advice = (
-            'Install the browser with: uvx --from "piggyback-design[measure]=='
-            f'{__version__}" playwright install chromium'
-        )
         self._main_runs_every_engine_call_from_candidate_wheel(
             "browser: starts with sandbox (bundled chromium)",
             False,
             "missing; browser install not run",
             expected_status=1,
             expected_failure="doctor-cold-browser-missing-diagnosis",
-            doctor_output=advice,
             doctor_exit=0,
             expect_browser_install=False,
         )
@@ -2678,6 +2673,42 @@ class CleanInstallParsingTests(unittest.TestCase):
             expected_failure="doctor-cold-browser-missing-diagnosis",
             doctor_output=advice,
             expect_browser_install=False,
+        )
+
+    def test_cold_browser_install_rejects_sandbox_failure(self):
+        diagnosis = "browser: FAILED bundled chromium: No usable sandbox"
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=diagnosis + "\n" + advice,
+            expect_browser_install=False,
+        )
+
+    def test_cold_browser_install_uses_after_output_on_second_doctor_call(self):
+        diagnosis = "browser: FAILED chromium: executable doesn't exist"
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            doctor_output=diagnosis + "\n" + advice,
+        )
+
+    def test_cold_browser_install_accepts_default_missing_diagnosis(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
         )
 
     def test_windows_skip_rejects_extra_top_level_section_line(self):
