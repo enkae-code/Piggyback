@@ -131,11 +131,11 @@ clean_install = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(clean_install)
 
 
-def _writer_check(url, warnings, total, status="ran"):
+def _writer_check(url, warnings, total, status="ran", open_=None):
     attempt = {
         "n": 1,
         "fixed": [],
-        "open": [],
+        "open": open_ or [],
         "uncomparable": [],
         "diffs": f"{gap_mod.DIFFERENCES_HEADING}\n\nNo differences above the thresholds.",
         "impeccable": status,
@@ -816,24 +816,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                         )
 
     def test_check_without_plugs_accepts_valid_attempt(self):
-        import hashlib
-
         url = "http://127.0.0.1:41827/"
-        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
-        footer = (
-            '<!-- piggyback-check {"build": "'
-            + build
-            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
-            '"uncomparable": [], "warnings": 1, "anchors": '
-            '{"nav_type": "378116d1e2e3b702"}}]} -->'
-        )
-        text = (
-            "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
-            "Uncomparable: none\n\n## Differences (build → reference)\n\n"
-            "No differences above the thresholds.\n## Impeccable detect\n\n"
-            "Impeccable's own findings, a separate tool from Piggyback's reference check. "
-            "0 of 0 listed.\n" + footer
-        )
+        text = _writer_check(url, [], 0, "not run: impeccable not found")
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, windows=False, plugs=False
@@ -1480,7 +1464,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     doctor_calls += 1
                     output = (
                         doctor_output
-                        if doctor_output is not None
+                        if doctor_output is not None and doctor_calls == 1
                         else (
                             "browser: FAILED chromium: executable doesn't exist\n"
                             'Install the browser with: uvx --from "piggyback-design[measure]=='
@@ -2260,6 +2244,126 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         self.assertEqual(validate(footer_like), [])
 
+    def test_check_validation_enforces_writer_contract_in_every_mode(self):
+        url = "http://127.0.0.1:41827/"
+
+        def validate(text, windows=False, plugs=False):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=windows, plugs=plugs
+            )
+
+        not_run = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(validate(not_run), [])
+        status_line = "Impeccable: not run: impeccable not found\n"
+        self.assertEqual(validate(not_run.replace(status_line, "", 1)), ["check-validation"])
+        terminal = "Stop: no actionable gaps remain.\n"
+        self.assertEqual(validate(not_run.replace(terminal, "", 1)), ["check-validation"])
+
+        skipped = _writer_check(url, [], 0, "skipped: unverified: <reason>")
+        self.assertEqual(validate(skipped), [])
+        self.assertEqual(
+            validate(skipped.replace('"warnings": 0', '"warnings": 1')), ["check-validation"]
+        )
+
+        opened = _writer_check(url, [], 0, "not run: impeccable not found", open_=["nav_type"])
+        self.assertEqual(validate(opened), [])
+        self.assertEqual(
+            validate(
+                opened.replace(
+                    kit_mod.stop_line(
+                        {"n": 1, "open": ["nav_type"], "fixed": [], "uncomparable": []}
+                    ),
+                    terminal.strip(),
+                    1,
+                )
+            ),
+            ["check-validation"],
+        )
+
+        windows = _writer_check(
+            url, [], 0, f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
+        )
+        self.assertEqual(validate(windows, windows=True), [])
+        self.assertEqual(
+            validate(windows.replace('"warnings": 0', '"warnings": 1'), windows=True),
+            ["check-validation"],
+        )
+
+        capped_findings = [
+            kit_mod._finding(
+                {
+                    "name": f"finding-{n}",
+                    "severity": "warning",
+                    "file": "index.html",
+                    "snippet": "detail",
+                },
+                Path.cwd(),
+            )
+            for n in range(kit_mod.DETECT_MAX)
+        ]
+        capped = _writer_check(url, capped_findings, kit_mod.DETECT_MAX + 1)
+        self.assertEqual(validate(capped), [])
+        self.assertEqual(
+            validate(capped.replace("64 of 65 listed.", "All 64 listed.")), ["check-validation"]
+        )
+        self.assertEqual(
+            validate(capped.replace("64 of 65 listed.", "64 of 999 listed.")), ["check-validation"]
+        )
+
+        marked_finding = kit_mod._finding(
+            {
+                "name": "finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "color: #ffffff",
+            },
+            Path.cwd(),
+            {"palette": {"text": [{"value": "#ffffff", "share": 1}]}},
+        )
+        marked = _writer_check(url, [marked_finding], 1)
+        self.assertEqual(validate(marked, plugs=True), [])
+        marker_line = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:"
+        )
+        # Move the mark plus its page-data fence ahead of the first finding record.
+        mark_start = marked.index(marker_line)
+        mark_end = marked.index("```\n", marked.index("```page-data", mark_start)) + 4
+        mark_block = marked[mark_start:mark_end]
+        finding_start = marked.index("```page-data", marked.index("## Impeccable detect"))
+        detached = (
+            marked[:finding_start]
+            + mark_block
+            + marked[finding_start:mark_start]
+            + marked[mark_end:]
+        )
+        self.assertEqual(validate(detached, plugs=True), ["check-validation"])
+        empty = _writer_check(url, [], 0)
+        self.assertEqual(validate(empty, plugs=True), [])
+        self.assertEqual(
+            validate(
+                empty.replace(
+                    "Stop: no actionable gaps remain.\n",
+                    mark_block + "Stop: no actionable gaps remain.\n",
+                ),
+                plugs=True,
+            ),
+            ["check-validation"],
+        )
+        twice = marked.replace(mark_block, mark_block + mark_block, 1)
+        self.assertEqual(validate(twice, plugs=True), [])
+
+        valid_finding = kit_mod._finding(
+            {"name": "finding", "severity": "warning", "file": "index.html", "snippet": "detail"},
+            Path.cwd(),
+        )
+        valid = _writer_check(url, [valid_finding], 1)
+        count_line = (
+            "Impeccable's own findings, a separate tool from Piggyback's reference check. "
+            "All 1 listed."
+        )
+        linux_extra = valid.replace(count_line, count_line + "\nImpeccable: not run", 1)
+        self.assertEqual(validate(linux_extra, plugs=True), ["check-validation"])
+
     def test_check_validation_parses_writer_findings_and_sections(self):
         url = "http://127.0.0.1:41827/"
         stage = Path.cwd()
@@ -2428,7 +2532,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         mark = "Borrow conflict: font mark\n" + kit_mod.fingerprints.page_data("Mona Sans")
         item = {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"}
         finding = kit_mod._finding(item, Path.cwd())
-        text = _writer_check(url, [mark, finding], 1)
+        text = _writer_check(url, [finding + "\n" + mark], 1)
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, windows=False, plugs=True
@@ -2546,17 +2650,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                 )
 
     def test_cold_browser_install_requires_nonzero_doctor_exit(self):
-        advice = (
-            'Install the browser with: uvx --from "piggyback-design[measure]=='
-            f'{__version__}" playwright install chromium'
-        )
         self._main_runs_every_engine_call_from_candidate_wheel(
             "browser: starts with sandbox (bundled chromium)",
             False,
             "missing; browser install not run",
             expected_status=1,
             expected_failure="doctor-cold-browser-missing-diagnosis",
-            doctor_output=advice,
             doctor_exit=0,
             expect_browser_install=False,
         )
@@ -2574,6 +2673,42 @@ class CleanInstallParsingTests(unittest.TestCase):
             expected_failure="doctor-cold-browser-missing-diagnosis",
             doctor_output=advice,
             expect_browser_install=False,
+        )
+
+    def test_cold_browser_install_rejects_sandbox_failure(self):
+        diagnosis = "browser: FAILED bundled chromium: No usable sandbox"
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=diagnosis + "\n" + advice,
+            expect_browser_install=False,
+        )
+
+    def test_cold_browser_install_uses_after_output_on_second_doctor_call(self):
+        diagnosis = "browser: FAILED chromium: executable doesn't exist"
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            doctor_output=diagnosis + "\n" + advice,
+        )
+
+    def test_cold_browser_install_accepts_default_missing_diagnosis(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
         )
 
     def test_windows_skip_rejects_extra_top_level_section_line(self):
