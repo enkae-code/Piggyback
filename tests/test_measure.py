@@ -503,6 +503,106 @@ class ScreenshotPublishTests(unittest.TestCase):
             run_capture(self.shot, move_then_write)
         self.assertEqual(list(self.out.iterdir()), [])
 
+    def test_worker_failure_screenshot_rename_error_is_output_unwritable_and_cleans_temp(self):
+        self.shot.mkdir()
+        out = io.StringIO()
+        request = {
+            "url": "https://ref.example/",
+            "viewport": [1440, 900],
+            "loopback": None,
+            "screenshot": str(self.shot),
+            "failure_screenshot": True,
+        }
+        page = FakePage(lambda *_: None)
+        page.goto = lambda *_args, **_kwargs: types.SimpleNamespace(status=404)
+        browser = FakeBrowser(page)
+        browser.page.output_path = self.shot
+        api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+        fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+        with (
+            mock.patch.dict(sys.modules, fake_modules),
+            mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+            mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+            mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))),
+            mock.patch.object(sys, "stdout", out),
+            mock.patch.object(measure_mod.signal, "signal"),
+        ):
+            self.assertEqual(measure_mod._worker(), 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE)
+        self.assertEqual(sorted(path.name for path in self.out.iterdir()), ["screenshot.png"])
+
+    def test_late_output_error_keeps_existing_screenshot_bytes(self):
+        self.shot.write_bytes(b"OLD PNG")
+        writes = 0
+        real_write_bytes = Path.write_bytes
+
+        def fail_second_png(path, data):
+            nonlocal writes
+            writes += 1
+            if writes == 2:
+                raise OSError("disk full")
+            return real_write_bytes(path, data)
+
+        def move_after_first_capture(page, _path):
+            if writes == 0:
+                page.url = "https://other.example/"
+
+        page = FakePage(move_after_first_capture)
+        browser = FakeBrowser(page)
+        browser.page.output_path = self.shot
+        api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+        fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+        request = {
+            "url": URL,
+            "viewport": [1440, 900],
+            "loopback": None,
+            "screenshot": str(self.shot),
+            "failure_screenshot": True,
+        }
+        with (
+            mock.patch.dict(sys.modules, fake_modules),
+            mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+            mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+            mock.patch.object(Path, "write_bytes", fail_second_png),
+            mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+            mock.patch.object(measure_mod.signal, "signal"),
+        ):
+            with self.assertRaises(MeasureError) as caught:
+                measure_mod._capture(request)
+        self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+        self.assertEqual(writes, 2)
+        self.assertEqual(self.shot.read_bytes(), b"OLD PNG")
+        self.assertEqual(sorted(path.name for path in self.out.iterdir()), ["screenshot.png"])
+
+    def test_load_refusal_without_failure_screenshot_deletes_existing_destination(self):
+        self.shot.write_bytes(b"OLD PNG")
+
+        def move_after_capture(page, _path):
+            page.url = "https://other.example/"
+
+        page = FakePage(move_after_capture)
+        browser = FakeBrowser(page)
+        browser.page.output_path = self.shot
+        api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+        fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+        request = {
+            "url": URL,
+            "viewport": [1440, 900],
+            "loopback": None,
+            "screenshot": str(self.shot),
+            "failure_screenshot": False,
+        }
+        with (
+            mock.patch.dict(sys.modules, fake_modules),
+            mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+            mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+        ):
+            with self.assertRaisesRegex(MeasureError, "redirected to another host"):
+                measure_mod._capture(request)
+        self.assertFalse(self.shot.exists())
+        self.assertEqual(list(self.out.iterdir()), [])
+
     def test_a_failed_capture_leaves_no_temp_and_no_screenshot(self):
         def partial_then_fail(page, path):
             raise OSError("disk full")

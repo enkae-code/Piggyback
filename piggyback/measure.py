@@ -190,7 +190,7 @@ def _refuse_if_moved(status, req, page, tmp=None):
     shot = None
     if tmp and req.get("failure_screenshot") and req["screenshot"]:  # opt-in: keep the page
         _write_screenshot(page, tmp)
-        os.replace(tmp, req["screenshot"])
+        _publish_screenshot(tmp, req["screenshot"])
         shot = req["screenshot"]
     raise MeasureError(refusal, kind="load", status=status, final_url=page.url, screenshot=shot)
 
@@ -200,6 +200,15 @@ def _write_screenshot(page, path):
     try:
         Path(path).write_bytes(data)
     except OSError:
+        raise MeasureError(OUTPUT_UNWRITABLE) from None
+
+
+def _publish_screenshot(tmp, path):
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
         raise MeasureError(OUTPUT_UNWRITABLE) from None
 
 
@@ -824,10 +833,7 @@ def _capture(req):
     try:
         result = _capture_page(req, tmp)
         if tmp:
-            try:
-                os.replace(tmp, shot)
-            except OSError:
-                raise MeasureError(OUTPUT_UNWRITABLE) from None
+            _publish_screenshot(tmp, shot)
         return result
     finally:
         if tmp:
@@ -918,7 +924,7 @@ def _capture_page(req, tmp):
             try:
                 _refuse_if_moved(status, req, page, tmp)  # a script may redirect while it settles
             except MeasureError as exc:
-                if req["screenshot"] and exc.screenshot is None:
+                if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
                     Path(req["screenshot"]).unlink(missing_ok=True)
                 raise
             captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -1251,10 +1257,7 @@ def _capture_scroll(ctx, req, first_page):
         scrollable_end = page.evaluate("document.documentElement.scrollHeight - innerHeight")
         _refuse_if_replaced(page, origin, navigations, status, req)
         for tmp, final in pending:
-            try:
-                os.replace(tmp, final)
-            except OSError:
-                raise MeasureError(OUTPUT_UNWRITABLE) from None
+            _publish_screenshot(tmp, final)
     except Exception as exc:
         # A navigation mid-step usually breaks the next evaluate before its event arrives.
         if not isinstance(exc, MeasureError):
