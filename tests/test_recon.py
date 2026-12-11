@@ -1167,3 +1167,44 @@ raise SystemExit(main())
         )
         self.assertEqual(result["unvalidated"], 0)
         self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_rejects_non_identifier_indirect_use_scroll_receivers(self):
+        calls = (
+            '(0,{receiver}.useScroll)?.({{offset:["start end","end start"]}})',
+            '(0,{receiver}.useScroll)({{offset:["start end","end start"]}})',
+            '(0,{receiver}.useScroll)({{offset:["start end","end start"]}})',
+            '(0,{receiver} .useScroll)({{offset:["start end","end start"]}})',
+        )
+        for receiver, call in zip(('"idle"', '"s"', "/x/", "1"), calls, strict=True):
+            with self.subTest(receiver=receiver):
+                accepted = recon.recover([call.format(receiver="motion")], CAPTURE)
+                self.assertEqual(len(accepted["values"]), 1)
+                self.assertEqual(accepted["unvalidated"], 0)
+                result = recon.recover([call.format(receiver=receiver)], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_identifier_receivers_and_ignores_uncalled_string_receiver(self):
+        for receiver in ("$motion", "_m"):
+            with self.subTest(receiver=receiver):
+                result = recon.recover(
+                    [f';(0,{receiver}.useScroll)({{offset:["start end","end start"]}})'], CAPTURE
+                )
+                self.assertEqual(len(result["values"]), 1)
+                self.assertEqual(result["unvalidated"], 0)
+        accepted = recon.recover([";(0,motion.useScroll)"], CAPTURE)
+        self.assertEqual(accepted["values"], [])
+        self.assertEqual(accepted["unvalidated"], 0)
+        result = recon.recover([';(0,"s".useScroll)'], CAPTURE)
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 0)

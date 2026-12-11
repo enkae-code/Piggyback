@@ -1027,6 +1027,10 @@ class _Scan:
         ):
             return None
         j = i - 6
+        if not self.w[i - 2].replace("$", "a").isidentifier():
+            if self.call_paren(i + 1) is not None:
+                self.missed += 1
+            return None
         if not _grouped_expression(self.w, j):
             if self.call_paren(i + 1) is not None:
                 self.missed += 1
