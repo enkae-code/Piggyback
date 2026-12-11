@@ -779,7 +779,11 @@ class KitMode(unittest.TestCase):
         replies = [self.text(exchange(session, call("check", rid=n))[0]) for n in (1, 2, 3)]
         self.assertIn("can't compare this round", replies[1])
         self.assertIn("can't compare this round", replies[2])
-        self.assertNotIn("Fixed since last check", replies[2])
+        for reply in replies[1:]:
+            fixed_section = reply.split("## Fixed since the last check", 1)[-1]
+            self.assertNotIn(
+                "Heading type (size and line spacing of the main heading)", fixed_section
+            )
         control_builds = iter((builds[0], builds[1], builds[1]))
         control = mcp.Session(
             [REF_URL],

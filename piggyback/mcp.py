@@ -188,6 +188,8 @@ class Session:
         self.differing = kit_mod.tracked_differences(found)
         self.anchor_digests = found["anchors"]
         text = found["diffs"] + f"\n{server.NOTE}\n"
+        if found["uncomparable"]:
+            text += f"\nUncomparable: {kit_mod._names(found['uncomparable'])}\n"
         if fixed:
             names = "\n".join(f"- {TERMS[concept][0]}" for concept in sorted(fixed))
             text += f"\n## Fixed since the last check\n\n{names}\n"

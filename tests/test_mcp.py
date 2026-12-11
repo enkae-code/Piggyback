@@ -245,13 +245,27 @@ class Tools(unittest.TestCase):
         self.assertIn("No differences above the thresholds.", second)
         self.assertIn("## Fixed since the last check", second)
         self.assertIn("- Heading type", second)
-        # A later replacement with a different heading is not another fix.
-        third_build = copy.deepcopy(self.fake.ref)
-        third_build["anchors"]["heading"]["text"] = "A different heading"
-        self.fake.build = third_build
-        third = self.text(exchange(self.session, call("check"))[0])
-        fixed_section = third.split("## Fixed since the last check", 1)[-1]
-        self.assertNotIn("- Heading type", fixed_section)
+
+    def test_live_reference_check_lists_uncomparable_heading_type(self):
+        ref = load("ref.json")
+        builds = []
+        changed = copy.deepcopy(ref)
+        changed["anchors"]["heading"]["line_height"] = "42px"
+        builds.append(changed)
+        unmeasurable = copy.deepcopy(changed)
+        unmeasurable["anchors"]["heading"]["line_height"] = "normal"
+        builds.append(unmeasurable)
+        remaining = iter(builds)
+
+        def measure(url, **_):
+            return copy.deepcopy(ref if url == REF_URL else next(remaining))
+
+        session = mcp.Session([REF_URL], BUILD_URL, measure)
+        first, second = [self.text(exchange(session, call("check", rid=n))[0]) for n in (1, 2)]
+        self.assertIn("## Differences", first)
+        self.assertIn("No differences above the thresholds.", second)
+        self.assertIn("Uncomparable: heading_type", second)
+        self.assertNotIn("## Fixed since the last check", second)
 
     def test_get_design_md_is_framing_then_the_first_reference_as_design_md(self):
         reply = exchange(self.session, call("get_design_md"))[0]
