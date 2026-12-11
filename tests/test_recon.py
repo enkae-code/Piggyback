@@ -1208,3 +1208,80 @@ raise SystemExit(main())
         result = recon.recover([';(0,"s".useScroll)'], CAPTURE)
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_withholds_zero_top_level_keyframed_duration(self):
+        accepted = recon.recover(
+            ['gsap.to(".box",{duration:1,keyframes:[{x:100,duration:2}]})'], CAPTURE
+        )
+        self.assertEqual(accepted["values"][0]["value"], 1.0)
+        self.assertEqual(accepted["unvalidated"], 0)
+
+        result = recon.recover(
+            ['gsap.to(".box",{duration:0,keyframes:[{x:100,duration:2}]})'], CAPTURE
+        )
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_only_motion_keyframed_defaults(self):
+        accepted = recon.recover(
+            ["gsap.to('.box',{keyframes:[{x:100}],defaults:{duration:2,ease:'linear'}})"],
+            CAPTURE,
+        )
+        self.assertEqual(accepted["unvalidated"], 2)
+
+        result = recon.recover(
+            [
+                "gsap.to('.box',{keyframes:[{x:100}],defaults:{duration:2,immediateRender:false,overwrite:true}})"
+            ],
+            CAPTURE,
+        )
+        self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_ignores_non_motion_keyframed_defaults(self):
+        accepted = recon.recover(
+            ["gsap.to('.box',{keyframes:[{x:100}],defaults:{duration:2}})"], CAPTURE
+        )
+        self.assertEqual(accepted["unvalidated"], 1)
+
+        result = recon.recover(
+            ["gsap.to('.box',{keyframes:[{x:100}],defaults:{overwrite:true,autoRevert:false}})"],
+            CAPTURE,
+        )
+        self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_plain_zero_and_keyframed_nonzero_durations_remain(self):
+        plain = recon.recover(['gsap.to(".box",{duration:0,x:100})'], CAPTURE)
+        self.assertEqual(
+            [
+                (row["target"], row["property"], row["value"], row["unit"])
+                for row in plain["values"]
+            ],
+            [(".box", "duration", 0.0, "s")],
+        )
+        self.assertEqual(plain["unvalidated"], 0)
+
+        keyed = recon.recover(
+            ['gsap.to(".box",{duration:1,keyframes:[{x:100,duration:2}]})'], CAPTURE
+        )
+        self.assertEqual(keyed["values"][0]["value"], 1.0)
+        self.assertEqual(keyed["unvalidated"], 0)
