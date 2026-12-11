@@ -609,13 +609,15 @@ def _text(value, limit=TEXT_MAX, roots=()):
     return fingerprints.clean(ABS_PATH.sub("[path]", text), limit)
 
 
-def _page_text(value, limit=TEXT_MAX, roots=()):
+def _page_text(value, limit=TEXT_MAX, roots=(), *, preserve_spaces=False):
     """Page-data text with the same path redaction as _text, but no Markdown escaping."""
     text = value if isinstance(value, str) else "?"
     for root in roots:
         if len(root) > 1:
             text = re.sub(re.escape(root) + RUN, "[path]", text)
-    return fingerprints.page_text(ABS_PATH.sub("[path]", text), limit)
+    return fingerprints.page_text(
+        ABS_PATH.sub("[path]", text), limit, preserve_spaces=preserve_spaces
+    )
 
 
 def redact(message, limit=TEXT_MAX):
@@ -704,7 +706,7 @@ def _complete_family(text, family, cut):
 def _font_marks(fonts, font_text):
     return [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
-        f"{fingerprints.page_data(family)}"
+        f"{fingerprints.page_data(family, preserve_spaces=True)}"
         for family in fonts
         if any(_complete_family(text, family, cut) for text, cut in font_text)
     ]
@@ -736,21 +738,22 @@ def _finding(item, stage, reference=None):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
     where = _page_text(_relative(item.get("file"), stage), roots=roots)
-    name = _page_text(item.get("name"), roots=roots)
+    name = _page_text(item.get("name"), roots=roots, preserve_spaces=True)
     severity = _page_text(item.get("severity"), 20)
-    snippet = _page_text(item.get("snippet"), roots=roots)
+    snippet = _page_text(item.get("snippet"), roots=roots, preserve_spaces=True)
     finding = f"{name} ({severity}) at {where}: {snippet}"
     fonts, colours = _reference_values(reference or {})
 
     fields = {
-        key: _page_text(item[key], TEXT_MAX, roots=roots)
+        key: _page_text(item[key], TEXT_MAX, roots=roots, preserve_spaces=True)
         for key in ("name", "snippet")
         if isinstance(item.get(key), str)
     }
     font_text = tuple(
         (
             shown,
-            len(_page_text(item[key], TEXT_MAX + 1, roots=roots)) > len(shown),
+            len(_page_text(item[key], TEXT_MAX + 1, roots=roots, preserve_spaces=True))
+            > len(shown),
         )
         for key, shown in fields.items()
     )
@@ -829,6 +832,7 @@ def _stored_attempt_data(item):
         and type(item.get("warnings")) is int
         and 0 <= item["warnings"] <= WARNINGS_TOTAL_MAX
         and _stored_anchor_uncomparable(item) is not None
+        and _ids(item.get("anchor_repeated", []))
         and ("tracked" not in item or _ids(item["tracked"]))
     )
 
@@ -846,6 +850,7 @@ def _stored_attempt(item, number):
         "warnings": warnings,
         "anchors": anchors,
         "anchor_uncomparable": anchor_uncomparable,
+        "anchor_repeated": item.get("anchor_repeated", []),
         "tracked": item.get("tracked", sorted(set(item["open"]) | set(anchor_uncomparable))),
     }
 
@@ -966,6 +971,7 @@ def _stored(attempt):
         ),
         "anchors": attempt.get("anchors", {}),
         "anchor_uncomparable": sorted(attempt.get("anchor_uncomparable", ())),
+        "anchor_repeated": sorted(set(attempt.get("anchor_repeated", ())) & set(attempt["open"])),
         "tracked": sorted(attempt.get("tracked", ())),
     }
 
@@ -1082,7 +1088,7 @@ def _anchor_note_lines(labels, concepts, message):
     return "".join(f"- {labels[concept]}: {message}{chr(10)}" for concept in sorted(concepts))
 
 
-def compare(ref, build, before, prior_anchors=None):
+def compare(ref, build, before, prior_anchors=None, prior_repeated=()):
     """The gap check: differences open now, those fixed since before, and those not comparable.
     An open difference is actionable even when another metric of it is missing."""
     pins = gap_mod.gap(ref, build)
@@ -1098,6 +1104,16 @@ def compare(ref, build, before, prior_anchors=None):
             }
         )
     moved, cut, notes = _anchor_notes(build, fixed, prior_anchors, digests)
+    repeated = _repeated_anchor_concepts(build)
+    newly_unique = (set(prior_repeated) - repeated) & fixed
+    labels = {concept: label for _, (label, concept) in gap_mod.ANCHORS.items()}
+    notes += _anchor_note_lines(
+        labels,
+        newly_unique,
+        "can't compare this round. The check matched a different build element than last time; "
+        "the next check compares again.",
+    )
+    moved |= newly_unique
     uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
     uncomparable |= moved | cut
     fixed -= moved | cut
@@ -1108,6 +1124,7 @@ def compare(ref, build, before, prior_anchors=None):
         "fixed": sorted(fixed),
         "uncomparable": sorted(uncomparable),
         "anchor_uncomparable": sorted(moved | cut),
+        "anchor_repeated": sorted(repeated),
         "tracked": sorted(tracked),
         "diffs": diffs,
         "anchors": digests,
@@ -1156,6 +1173,7 @@ def check(kit_dir, build_url, *, workspace=None, allow_loopback=False):
                 build,
                 before,
                 earlier[-1].get("anchors") if earlier else None,
+                earlier[-1].get("anchor_repeated", ()) if earlier else (),
             ),
             **_detect(stage, workspace, skipped, ref),
         }

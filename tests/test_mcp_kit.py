@@ -419,6 +419,23 @@ class KitMode(unittest.TestCase):
                 else:
                     self.assertIn("Fixed: body_type", second)
 
+    def test_check_newly_unique_formerly_repeated_anchor_is_baseline(self):
+        builds = [copy.deepcopy(self.fake.ref) for _ in range(3)]
+        builds[0]["anchors"]["heading"]["font_size"] = "12px"
+        builds[0]["anchors"]["heading"]["repeated"] = True
+        outputs = iter(builds)
+        session = kit_session(self.kit, BUILD_URL, lambda *_, **__: next(outputs))
+
+        first = self.text(exchange(session, call("check"))[0])
+        second = self.text(exchange(session, call("check", rid=2))[0])
+        third = self.text(exchange(session, call("check", rid=3))[0])
+
+        self.assertIn("heading_type", first)
+        self.assertIn("Uncomparable: heading_type", second)
+        self.assertNotIn("Fixed: heading_type", second)
+        self.assertNotIn("Stop: no actionable gaps remain.", second)
+        self.assertIn("Fixed: heading_type", third)
+
     def test_get_kit_reports_readiness_names_and_summaries_without_paths(self):
         (self.kit / "screenshot.png").write_bytes(b"\x89PNG")
         text = self.text(self.replies(call("get_kit"))[0])
@@ -762,7 +779,11 @@ class KitMode(unittest.TestCase):
         replies = [self.text(exchange(session, call("check", rid=n))[0]) for n in (1, 2, 3)]
         self.assertIn("can't compare this round", replies[1])
         self.assertIn("can't compare this round", replies[2])
-        self.assertNotIn("Fixed since last check", replies[2])
+        for reply in replies[1:]:
+            fixed_section = reply.split("## Fixed since the last check", 1)[-1]
+            self.assertNotIn(
+                "Heading type (size and line spacing of the main heading)", fixed_section
+            )
         control_builds = iter((builds[0], builds[1], builds[1]))
         control = mcp.Session(
             [REF_URL],

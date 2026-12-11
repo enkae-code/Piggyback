@@ -282,21 +282,6 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(notes, "1 workspace files skipped (links, special, unreadable).")
         self.assertFalse((target / "junction" / "outside.txt").exists())
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows junction integration test")
-    def test_windows_workspace_junction_is_not_copied(self):
-        import _winapi
-
-        outside = self.root / "outside"
-        outside.mkdir()
-        (outside / "outside.txt").write_text("outside", encoding="utf-8")
-        junction = self.workspace / "junction"
-        _winapi.CreateJunction(str(outside), str(junction))
-        target = self.root / "stage"
-        target.mkdir()
-        notes = kit._copy_tree(self.workspace, target)
-        self.assertIn("1 workspace files skipped", notes)
-        self.assertFalse((target / "junction" / "outside.txt").exists())
-
     def test_check_runs_the_verified_engine_not_the_shim(self):
         self.check()
         self.assertTrue((self.root / "engine-marker").exists())
@@ -922,6 +907,55 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("```page-data\nMona Sans\n```", text)
         self.assertIn("```page-data\n#ffffff\n```", text)
 
+    def test_check_preserves_exact_font_family_spacing_in_findings(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Source  Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Source  Sans', "
+            "'severity':'warning', 'file':'index.html', 'snippet':'Source  Sans'}]))\n"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+        self.assertIn("Source  Sans", text)
+
+    def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Source Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Source  Sans', "
+            "'severity':'warning', 'file':'index.html', 'snippet':'Source  Sans'}]))\n"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertNotIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
         for stack, marked in (
@@ -1113,6 +1147,9 @@ class KitCheckTests(unittest.TestCase):
         current["anchors"]["heading"].update(
             text=changed, kept=" ".join(changed.replace("\u200b", " ").split())[:80]
         )
+        current["anchors"]["heading"] = fp.page_fields(
+            current["anchors"]["heading"], fp.ANCHOR_FIELDS
+        )
         self.assertNotIn("repeated", current["anchors"]["heading"])
         prior = kit._anchor_digests(build)
         result = kit.compare(ref, current, set(first["open"]), prior)
@@ -1170,6 +1207,31 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
+    def test_formerly_repeated_anchor_becomes_baseline_before_it_can_be_fixed(self):
+        builds = [load("build.json"), load("ref.json"), load("ref.json")]
+        builds[0]["anchors"]["heading"].update(
+            text=builds[1]["anchors"]["heading"]["text"], repeated=True
+        )
+        outputs = []
+        with mock.patch.object(kit, "CAP", 3):
+            for build in builds:
+                with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                    kit.check(self.kit, BUILD, allow_loopback=True)
+                outputs.append(
+                    (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt ")[-1]
+                )
+
+        self.assertIn("Still open:", outputs[0])
+        self.assertIn("heading_type", outputs[0])
+        history, _ = kit._history(self.kit, kit_build_digest(BUILD))
+        self.assertEqual(history[0].get("anchor_repeated"), ["heading_type"])
+        self.assertIn("Uncomparable: heading_type", outputs[1])
+        self.assertNotIn("Fixed: heading_type", outputs[1])
+        self.assertNotIn("Stop: no actionable gaps remain.", outputs[1])
+        self.assertIn("can't compare this round", outputs[1])
+        self.assertIn("Fixed: heading_type", outputs[2])
+        self.assertIn("Stop: no actionable gaps remain.", outputs[2])
 
     def test_tracked_anchor_compares_identity_on_every_candidate_fix(self):
         ref = load("ref.json")
@@ -2047,6 +2109,30 @@ class KitCheckTests(unittest.TestCase):
                     self.assertEqual(note, "")
                 else:
                     self.assertEqual((history, note), expected_history)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows junction integration test")
+class WindowsWorkspaceJunctionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.workspace = self.root / "site"
+        self.workspace.mkdir()
+
+    def test_windows_workspace_junction_is_not_copied(self):
+        import _winapi
+
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "outside.txt").write_text("outside", encoding="utf-8")
+        junction = self.workspace / "junction"
+        _winapi.CreateJunction(str(outside), str(junction))
+        target = self.root / "stage"
+        target.mkdir()
+        notes = kit._copy_tree(self.workspace, target)
+        self.assertIn("1 workspace files skipped", notes)
+        self.assertFalse((target / "junction" / "outside.txt").exists())
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: the staging and home paths")
