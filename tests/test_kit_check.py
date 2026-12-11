@@ -930,7 +930,13 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn(
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
-        self.assertIn("Source  Sans", text)
+        finding_line = "Overused font: Source  Sans (warning) at index.html: Source  Sans"
+        self.assertIn(f"```page-data\n{finding_line}\n```", text)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            "```page-data\nSource  Sans\n```",
+            text,
+        )
 
     def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
@@ -955,6 +961,91 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn(
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
+
+    def test_check_does_not_mark_colour_beyond_display_cut_after_spaces(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        snippet = "a" * 110 + " " * 10 + "#fff"
+        finding = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps([{finding!r}])){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertIn(
+            "```page-data"
+            + chr(10)
+            + "Colour (warning) at index.html: "
+            + snippet[: kit.TEXT_MAX].rstrip()
+            + chr(10)
+            + "```",
+            text,
+        )
+        self.assertNotIn("#fff", text.split("## Impeccable detect", 1)[1].split("## ", 1)[0])
+        self.assertNotIn("Possible borrow conflict", text)
+
+    def test_check_marks_colour_ending_at_display_cut_after_spaces(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        visible_length = kit.TEXT_MAX
+        prefix = "a" * (visible_length - 8) + " " * 4
+        snippet = prefix + "#fff"
+        shown = kit._page_text(snippet, kit.TEXT_MAX, preserve_spaces=True)
+        lookahead = kit._page_text(snippet, kit.TEXT_MAX + 32, preserve_spaces=True)
+        self.assertEqual(shown, lookahead[: len(shown)])
+        finding = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps([{finding!r}])){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertEqual(len(prefix + "#fff"), visible_length)
+        self.assertIn(
+            "```page-data"
+            + chr(10)
+            + "Colour (warning) at index.html: "
+            + snippet
+            + chr(10)
+            + "```",
+            text,
+        )
+        self.assertIn(
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:",
+            text,
+        )
+        self.assertIn("```page-data" + chr(10) + "#ffffff" + chr(10) + "```", text)
+        self.assertIn("#fff", text)
 
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
@@ -1187,11 +1278,12 @@ class KitCheckTests(unittest.TestCase):
 
     def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
         builds = [load("build.json")]
+        builds[0]["anchors"]["heading"]["repeated"] = True
         repeated = json.loads(json.dumps(load("ref.json")))
         repeated["anchors"]["heading"]["repeated"] = True
         second = json.loads(json.dumps(load("build.json")))
         second["anchors"]["heading"] = json.loads(json.dumps(repeated["anchors"]["heading"]))
-        builds.extend((second, repeated, load("ref.json")))
+        builds.extend((second, load("ref.json"), load("ref.json")))
         outputs = []
         with mock.patch.object(kit, "CAP", 4):
             for build in builds:
@@ -1204,9 +1296,36 @@ class KitCheckTests(unittest.TestCase):
         self.assertRegex(outputs[0], r"Still open: [^\n]*\bheading_type\b")
         self.assertIn("Uncomparable: heading_type", outputs[1])
         self.assertIn("Uncomparable: heading_type", outputs[2])
+        self.assertNotIn("Fixed: heading_type", outputs[2])
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
+        self.assertIn("can't compare this round", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
+    def test_missing_anchor_after_repetition_keeps_first_unique_match_uncomparable(self):
+        builds = [load("build.json"), load("ref.json"), load("ref.json"), load("ref.json")]
+        path = "html:1>body:1>main:1>h1:1"
+        label = builds[1]["anchors"]["heading"]["text"]
+        builds[0]["anchors"]["heading"].update(path=path, text=label, repeated=True)
+        builds[1]["anchors"]["heading"].update(path=path)
+        builds[2]["anchors"]["heading"].update(path=path)
+        builds[3]["anchors"]["heading"].update(path=path)
+        builds[1]["anchors"].pop("heading")
+        outputs = []
+        with mock.patch.object(kit, "CAP", 4):
+            for build in builds:
+                with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                    kit.check(self.kit, BUILD, allow_loopback=True)
+                outputs.append(
+                    (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt ")[-1]
+                )
+
+        self.assertIn("heading_type", outputs[0])
+        self.assertIn("Uncomparable: heading_type", outputs[1])
+        self.assertIn("Uncomparable: heading_type", outputs[2])
+        self.assertNotIn("Fixed: heading_type", outputs[2])
+        self.assertIn("can't compare this round", outputs[2])
+        self.assertIn("Fixed: heading_type", outputs[3])
 
     def test_formerly_repeated_anchor_becomes_baseline_before_it_can_be_fixed(self):
         builds = [load("build.json"), load("ref.json"), load("ref.json")]

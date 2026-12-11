@@ -776,13 +776,13 @@ def _finding(item, stage, reference=None):
     colour_text = tuple(
         (
             shown,
-            _page_text(item[key], TEXT_MAX + lookahead, roots=roots),
+            _page_text(item[key], TEXT_MAX + lookahead, roots=roots, preserve_spaces=True),
         )
         for key, shown in fields.items()
     )
     marks = _font_marks(fonts, font_text)
     marks.extend(_colour_marks(colour_text, colours))
-    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
+    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX, preserve_spaces=True), *marks])
 
 
 def _detect(stage, workspace, skipped, reference):
@@ -986,7 +986,7 @@ def _stored(attempt):
         ),
         "anchors": attempt.get("anchors", {}),
         "anchor_uncomparable": sorted(attempt.get("anchor_uncomparable", ())),
-        "anchor_repeated": sorted(set(attempt.get("anchor_repeated", ())) & set(attempt["open"])),
+        "anchor_repeated": sorted(attempt.get("anchor_repeated", ())),
         "tracked": sorted(attempt.get("tracked", ())),
     }
 
@@ -1133,13 +1133,14 @@ def compare(ref, build, before, prior_anchors=None, prior_repeated=()):
     uncomparable |= moved | cut
     fixed -= moved | cut
     tracked = now | moved | cut | (set(before) & uncomparable)
+    carried = (repeated | (set(prior_repeated) & (uncomparable - newly_unique))) & tracked
     diffs = gap_mod.render(pins) + notes
     return {
         "open": sorted(now),
         "fixed": sorted(fixed),
         "uncomparable": sorted(uncomparable),
         "anchor_uncomparable": sorted(moved | cut),
-        "anchor_repeated": sorted(repeated),
+        "anchor_repeated": sorted(carried),
         "tracked": sorted(tracked),
         "diffs": diffs,
         "anchors": digests,

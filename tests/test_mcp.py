@@ -351,6 +351,39 @@ class Tools(unittest.TestCase):
         second = self.text(exchange(self.session, call("check"))[0])
         self.assertNotIn("## Fixed since", second)
 
+    def test_live_reference_carries_repetition_until_a_unique_baseline(self):
+        ref = load("ref.json")
+        repeated = load("build.json")
+        repeated["anchors"]["heading"].update(
+            text=ref["anchors"]["heading"]["text"],
+            path="html:1>body:1>main:1>h1:1",
+            repeated=True,
+        )
+        unique = copy.deepcopy(ref)
+        unique["anchors"]["heading"]["path"] = "html:1>body:1>main:1>h1:1"
+        builds = iter((repeated, unique, copy.deepcopy(unique)))
+        session = mcp.Session(
+            [REF_URL],
+            BUILD_URL,
+            lambda url, **_: copy.deepcopy(ref) if url == REF_URL else next(builds),
+        )
+        first = self.text(exchange(session, call("check"))[0])
+        second = self.text(exchange(session, call("check", rid=2))[0])
+        third = self.text(exchange(session, call("check", rid=3))[0])
+        self.assertIn("Heading type (size and line spacing of the main heading)", first)
+        self.assertIn("Uncomparable: heading_type", second)
+        self.assertNotIn(
+            "Heading type (size and line spacing of the main heading)",
+            second.split("## Fixed since the last check", 1)[-1],
+        )
+        self.assertIn("## Fixed since the last check", third)
+        self.assertIn("Heading type (size and line spacing of the main heading)", third)
+
+    def test_refresh_clears_live_reference_repetition_state(self):
+        self.session.anchor_repeated = {"heading_type"}
+        exchange(self.session, call("get_brief", {"refresh": True}))
+        self.assertEqual(self.session.anchor_repeated, set())
+
     def test_a_build_without_the_anchor_does_not_mark_its_concept_fixed(self):
         exchange(self.session, call("check"))  # heading differs
         build = copy.deepcopy(self.fake.build)

@@ -693,6 +693,8 @@ class KitMode(unittest.TestCase):
 
     def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
         with mock.patch.object(kit_mod, "CAP", 4):
+            self.fake.build = copy.deepcopy(self.fake.build)
+            self.fake.build["anchors"]["heading"]["repeated"] = True
             first = self.text(self.replies(call("check"))[0])
             repeated = copy.deepcopy(self.fake.ref)
             repeated["anchors"]["heading"]["repeated"] = True
@@ -700,14 +702,14 @@ class KitMode(unittest.TestCase):
             second_build["anchors"]["heading"] = copy.deepcopy(repeated["anchors"]["heading"])
             self.fake.build = second_build
             second = self.text(self.replies(call("check", rid=2))[0])
-            self.fake.build = repeated
-            third = self.text(self.replies(call("check", rid=3))[0])
             self.fake.build = copy.deepcopy(self.fake.ref)
+            third = self.text(self.replies(call("check", rid=3))[0])
             fourth = self.text(self.replies(call("check", rid=4))[0])
 
         self.assertRegex(first, r"Still open: [^\n]*\bheading_type\b")
         self.assertIn("Uncomparable: heading_type", second)
         self.assertIn("Uncomparable: heading_type", third)
+        self.assertNotIn("Fixed: heading_type", third)
         self.assertNotIn("Stop: no actionable gaps remain.", third)
         self.assertIn("Fixed: heading_type", fourth)
         self.assertIn("Stop: no actionable gaps remain.", fourth)
@@ -738,7 +740,7 @@ class KitMode(unittest.TestCase):
         self.assertIn("Fixed: heading_type", third)
 
     def test_check_keeps_missing_then_repeated_anchor_tracked(self):
-        with mock.patch.object(kit_mod, "CAP", 4):
+        with mock.patch.object(kit_mod, "CAP", 5):
             first = self.text(self.replies(call("check"))[0])
             missing = copy.deepcopy(self.fake.build)
             missing["anchors"].pop("heading")
@@ -754,11 +756,14 @@ class KitMode(unittest.TestCase):
             unique["anchors"]["heading"]["repeated"] = False
             self.fake.build = unique
             fourth = self.text(self.replies(call("check", rid=4))[0])
+            fifth = self.text(self.replies(call("check", rid=5))[0])
         self.assertTrue(first)
         self.assertIn("Uncomparable: heading_type", second)
         self.assertIn("Uncomparable: heading_type", third)
         self.assertNotIn("Stop: no actionable gaps remain.", third)
-        self.assertIn("Fixed: heading_type", fourth)
+        self.assertIn("Uncomparable: heading_type", fourth)
+        self.assertNotIn("Fixed: heading_type", fourth)
+        self.assertIn("Fixed: heading_type", fifth)
 
     def test_live_reference_check_rejects_a_second_moved_anchor(self):
         ref = load("ref.json")
