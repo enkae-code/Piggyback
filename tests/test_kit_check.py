@@ -922,6 +922,55 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("```page-data\nMona Sans\n```", text)
         self.assertIn("```page-data\n#ffffff\n```", text)
 
+    def test_check_preserves_exact_font_family_spacing_in_findings(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Source  Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Source  Sans', "
+            "'severity':'warning', 'file':'index.html', 'snippet':'Source  Sans'}]))\n"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+        self.assertIn("Source  Sans", text)
+
+    def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Source Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Source  Sans', "
+            "'severity':'warning', 'file':'index.html', 'snippet':'Source  Sans'}]))\n"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertNotIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+        )
+
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
         for stack, marked in (

@@ -609,13 +609,15 @@ def _text(value, limit=TEXT_MAX, roots=()):
     return fingerprints.clean(ABS_PATH.sub("[path]", text), limit)
 
 
-def _page_text(value, limit=TEXT_MAX, roots=()):
+def _page_text(value, limit=TEXT_MAX, roots=(), *, preserve_spaces=False):
     """Page-data text with the same path redaction as _text, but no Markdown escaping."""
     text = value if isinstance(value, str) else "?"
     for root in roots:
         if len(root) > 1:
             text = re.sub(re.escape(root) + RUN, "[path]", text)
-    return fingerprints.page_text(ABS_PATH.sub("[path]", text), limit)
+    return fingerprints.page_text(
+        ABS_PATH.sub("[path]", text), limit, preserve_spaces=preserve_spaces
+    )
 
 
 def redact(message, limit=TEXT_MAX):
@@ -704,7 +706,7 @@ def _complete_family(text, family, cut):
 def _font_marks(fonts, font_text):
     return [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
-        f"{fingerprints.page_data(family)}"
+        f"{fingerprints.page_data(family, preserve_spaces=True)}"
         for family in fonts
         if any(_complete_family(text, family, cut) for text, cut in font_text)
     ]
@@ -736,21 +738,22 @@ def _finding(item, stage, reference=None):
         return "unreadable finding"
     roots = (str(stage), str(stage.resolve()), str(Path.home()))
     where = _page_text(_relative(item.get("file"), stage), roots=roots)
-    name = _page_text(item.get("name"), roots=roots)
+    name = _page_text(item.get("name"), roots=roots, preserve_spaces=True)
     severity = _page_text(item.get("severity"), 20)
-    snippet = _page_text(item.get("snippet"), roots=roots)
+    snippet = _page_text(item.get("snippet"), roots=roots, preserve_spaces=True)
     finding = f"{name} ({severity}) at {where}: {snippet}"
     fonts, colours = _reference_values(reference or {})
 
     fields = {
-        key: _page_text(item[key], TEXT_MAX, roots=roots)
+        key: _page_text(item[key], TEXT_MAX, roots=roots, preserve_spaces=True)
         for key in ("name", "snippet")
         if isinstance(item.get(key), str)
     }
     font_text = tuple(
         (
             shown,
-            len(_page_text(item[key], TEXT_MAX + 1, roots=roots)) > len(shown),
+            len(_page_text(item[key], TEXT_MAX + 1, roots=roots, preserve_spaces=True))
+            > len(shown),
         )
         for key, shown in fields.items()
     )
