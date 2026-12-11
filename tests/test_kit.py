@@ -24,6 +24,19 @@ from tests.test_motion import step as motion_step
 from tests.test_tool_fakes import impeccable_engine, verify_fake
 from tests.test_tools import ENV_OK
 
+
+@contextlib.contextmanager
+def linux_x64():
+    """A platform with pinned add-on builds, for add-on stage tests that must behave the same on
+    every platform. The machine is pinned too: on Windows, CPython's uname() first called under a
+    patched sys.platform caches an empty machine (unknown arch)."""
+    with (
+        mock.patch("piggyback.tools.sys.platform", "linux"),
+        mock.patch("piggyback.tools.platform.machine", return_value="x86_64"),
+    ):
+        yield
+
+
 URL = "https://93.184.216.34/"
 FAKE_FP = {
     "url": URL,
@@ -1513,6 +1526,7 @@ class CraftStageTests(KitCase):
     def test_a_missing_craft_publishes_the_kit_with_the_stage_missing(self):
         out = self.root / "kit"
         with (
+            linux_x64(),
             mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
             mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
@@ -1526,6 +1540,7 @@ class CraftStageTests(KitCase):
         err = io.StringIO()
         out = self.root / "kit"
         with (
+            linux_x64(),
             contextlib.redirect_stderr(err),
             mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
@@ -1557,6 +1572,7 @@ class KitStageCleanupTests(KitCase):
     def run_kit(self, write):
         out = self.root / "kit"
         with (
+            linux_x64(),
             mock.patch("piggyback.kit.write_measure", side_effect=write),
             mock.patch("piggyback.brief.brief", return_value="# Design brief\n"),
             mock.patch("piggyback.brief.design_md", return_value="---\nname: x\n---\n"),
@@ -1586,6 +1602,7 @@ class KitStageCleanupTests(KitCase):
             return real_replace(src, dst)
 
         with (
+            linux_x64(),
             mock.patch("piggyback.measure.os.replace", side_effect=fail_rea_record),
             mock.patch(
                 "piggyback.kit.write_measure",

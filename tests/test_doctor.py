@@ -11,18 +11,7 @@ from unittest.mock import patch
 
 from piggyback import kit, tools
 from piggyback.cli import doctor
-from tests.test_kit import URL, fake_write_measure
-
-
-@contextlib.contextmanager
-def linux_x64():
-    """A platform with pinned add-on builds. The machine is pinned too: on Windows, CPython's
-    uname() first called under a patched sys.platform caches an empty machine (unknown arch)."""
-    with (
-        patch("piggyback.tools.sys.platform", "linux"),
-        patch("piggyback.tools.platform.machine", return_value="x86_64"),
-    ):
-        yield
+from tests.test_kit import URL, fake_write_measure, linux_x64
 
 
 class DoctorTests(unittest.TestCase):

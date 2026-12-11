@@ -1061,9 +1061,16 @@ class CleanInstallParsingTests(unittest.TestCase):
         windows = clean_install.os.name == "nt"
         unverified = "unverified: add-on tools aren't verified on Windows yet"
         plug_stages = (
-            {name: {"state": "skipped", "reason": unverified} for name in ("rea", "impeccable")}
+            {
+                name: {"state": "skipped", "reason": unverified}
+                for name in ("rea", "impeccable", "craft")
+            }
             if windows
-            else {"rea": {"state": "captured"}, "impeccable": {"state": "done"}}
+            else {
+                "rea": {"state": "captured"},
+                "impeccable": {"state": "done"},
+                "craft": {"state": "missing"},
+            }
         )
         for failed_step in ("kit", "kit-stage", "check"):
             with self.subTest(failed_step=failed_step), tempfile.TemporaryDirectory() as temp:
@@ -1105,7 +1112,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif argv[0].endswith("uvx") and "--out" in argv:
                         kit = Path(argv[argv.index("--out") + 1])
                         kit.mkdir()
-                        stages = {**plug_stages, "craft": {"state": "missing"}}
+                        stages = dict(plug_stages)
                         if _failed_step == "kit-stage":
                             stages["rea"] = {"state": "failed"}
                         artifacts = _kit_images(kit)
