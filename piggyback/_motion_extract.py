@@ -790,8 +790,13 @@ class _Scan:
         self.gsap(args[arity - 1][0], t, clearly_gsap)
 
     def gsap(self, g, t, clearly_gsap=False):
-        self.props(g, t, _GSAP, "gsap")
-        keyframed = any(key == "keyframes" for key, _, _ in self.items(g))
+        items = self.items(g)
+        keyframed = any(key == "keyframes" for key, _, _ in items)
+        zero_duration = keyframed and any(
+            key == "duration" and self.numeric_value((a, b)) == 0 for key, a, b in items
+        )
+        self.props(g, t, _GSAP - {"duration"} if zero_duration else _GSAP, "gsap")
+        self.missed += zero_duration
         self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
 
     def timeline(self, g, t, clearly_gsap=False):
@@ -816,7 +821,7 @@ class _Scan:
         if timeline:
             self.props(defaults, target, _GSAP, "gsap")
         elif keyframed:
-            self.missed += len(self.items(defaults))
+            self.missed += sum(key in _GSAP for key, _, _ in self.items(defaults))
 
     def lenis_props(self, g):
         options = {key: (a, b) for key, a, b in self.items(g)}
@@ -1027,6 +1032,10 @@ class _Scan:
         ):
             return None
         j = i - 6
+        if not self.w[i - 2].replace("$", "a").isidentifier():
+            if self.call_paren(i + 1) is not None:
+                self.missed += 1
+            return None
         if not _grouped_expression(self.w, j):
             if self.call_paren(i + 1) is not None:
                 self.missed += 1
