@@ -1398,6 +1398,9 @@ class CleanInstallParsingTests(unittest.TestCase):
         kit_root_link=False,
         kit_root_reparse=None,
         swap_kit_root_during_check=False,
+        doctor_output=None,
+        doctor_exit=1,
+        expect_browser_install=True,
     ):
         import json
         import sys
@@ -1448,8 +1451,13 @@ class CleanInstallParsingTests(unittest.TestCase):
                 elif "doctor" in argv:
                     doctor_calls += 1
                     output = (
-                        'Install the browser with: uvx --from "piggyback-design[measure]=='
-                        f'{__version__}" playwright install chromium'
+                        doctor_output
+                        if doctor_output is not None
+                        else (
+                            "browser: FAILED chromium: executable doesn't exist\n"
+                            'Install the browser with: uvx --from "piggyback-design[measure]=='
+                            f'{__version__}" playwright install chromium'
+                        )
                         if doctor_calls == 1
                         else after_output
                     )
@@ -1473,7 +1481,10 @@ class CleanInstallParsingTests(unittest.TestCase):
                         real_kit = kit.with_name(f"{kit.name}-real")
                         kit.rename(real_kit)
                         kit.symlink_to(real_kit, target_is_directory=True)
-                return SimpleNamespace(returncode=0, stdout=output)
+                return SimpleNamespace(
+                    returncode=doctor_exit if "doctor" in argv and doctor_calls == 1 else 0,
+                    stdout=output,
+                )
 
             with (
                 patch.object(
@@ -1522,18 +1533,21 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
             for argv in engine_calls:
                 self.assertEqual(argv[argv.index("--from") + 1], engine)
-            browser = next(argv for argv in calls if "playwright" in argv and "install" in argv)
-            self.assertEqual(
-                browser,
-                [
-                    "uvx",
-                    "--from",
-                    f"piggyback-design[measure]=={__version__}",
-                    "playwright",
-                    "install",
-                    "chromium",
-                ],
-            )
+            browser_calls = [argv for argv in calls if "playwright" in argv and "install" in argv]
+            self.assertEqual(len(browser_calls), int(expect_browser_install))
+            if expect_browser_install:
+                browser = browser_calls[0]
+                self.assertEqual(
+                    browser,
+                    [
+                        "uvx",
+                        "--from",
+                        f"piggyback-design[measure]=={__version__}",
+                        "playwright",
+                        "install",
+                        "chromium",
+                    ],
+                )
             summary = json.loads((out / "clean-install.json").read_text())
             markdown = (out / "clean-install.md").read_text()
             self.assertIs(summary["browser_cold"], expected_cold)
@@ -1605,6 +1619,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         import json
         import sys
         import tempfile
+        from types import SimpleNamespace
         from unittest.mock import patch
 
         scenarios = (
@@ -1647,6 +1662,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif "doctor" in argv:
                         doctor_calls += 1
                         output = (
+                            "browser: FAILED chromium: executable doesn't exist\n"
                             f"Install the browser with: uvx --from "
                             f'"piggyback-design[measure]=={__version__}" '
                             "playwright install chromium"
@@ -1703,9 +1719,11 @@ class CleanInstallParsingTests(unittest.TestCase):
                             (kit.parent / "kit-1/kit.json").write_text(
                                 json.dumps({"piggyback": __version__, "stages": {}, "warm": True})
                             )
-                    from types import SimpleNamespace
 
-                    return SimpleNamespace(returncode=0, stdout=output)
+                    return SimpleNamespace(
+                        returncode=1 if "doctor" in argv and doctor_calls == 1 else 0,
+                        stdout=output,
+                    )
 
                 with (
                     patch.object(
@@ -2498,3 +2516,58 @@ class CleanInstallParsingTests(unittest.TestCase):
                 self.assertEqual(
                     clean_install.required_image_findings(kit, artifacts), ["screenshot.png"]
                 )
+
+    def test_cold_browser_install_requires_nonzero_doctor_exit(self):
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=advice,
+            doctor_exit=0,
+            expect_browser_install=False,
+        )
+
+    def test_cold_browser_install_requires_missing_browser_diagnosis(self):
+        advice = (
+            'Install the browser with: uvx --from "piggyback-design[measure]=='
+            f'{__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=advice,
+            expect_browser_install=False,
+        )
+
+    def test_windows_skip_rejects_extra_top_level_section_line(self):
+        url = "http://127.0.0.1:41827/"
+        accepted = _writer_check(
+            url,
+            [],
+            0,
+            f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}",
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(accepted), url, windows=True, plugs=True
+            ),
+            [],
+        )
+        status = f"Impeccable: skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
+        extra = accepted.replace(status, status + "\nunexpected top-level line", 1)
+        self.assertIn("Stop: no actionable gaps remain.", extra)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(extra), url, windows=True, plugs=True
+            ),
+            ["check-validation"],
+        )

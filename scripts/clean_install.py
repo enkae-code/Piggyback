@@ -373,11 +373,6 @@ def check_validation_findings(raw, url, windows, *, plugs):
         section_records = [i for i in records if section_start <= i < section_end]
         if len(content) != 2 or section_records:
             return invalid
-        if any(
-            structure[i] and lines[i].strip() and i not in (status_index, terminal_index)
-            for i in range(section_start, section_end)
-        ):
-            return invalid
         return []
 
     count_line = lines[status_index]
@@ -634,9 +629,20 @@ def _main():
     doctor_cmd = ["uvx", "--from", engine, "piggyback", "doctor"] if spec else None
     cold = step("doctor-cold", doctor_cmd, timeout=300, acceptable=(0, 1)) if doctor_cmd else ""
     browser_present = "browser: starts with sandbox" in cold
+    cold_exit = records[-1]["exit_code"]
+    cold_status, _ = browser_status(cold)
+    browser_diagnosed_missing = (
+        cold_exit != 0 and cold_status is not None and cold_status.startswith("browser: FAILED ")
+    )
     label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
     browser_label = label.group(1) if label else "missing"
     findings = cold_browser_findings(cold, args.allow_preinstalled_browser)
+    if (
+        not browser_present
+        and not args.allow_preinstalled_browser
+        and not browser_diagnosed_missing
+    ):
+        findings.append("doctor-cold-browser-missing-diagnosis")
     failures.extend(findings)
     inherited_findings = inherited_plug_findings(cold, root)
     findings.extend(inherited_findings)
@@ -649,6 +655,12 @@ def _main():
             else "browser already present"
         )
         step("browser-install", input_text=state)
+    elif not browser_diagnosed_missing:
+        step(
+            "browser-install",
+            input_text="not run: doctor did not report a missing bundled browser",
+            acceptable=(),
+        )
     else:
         try:
             argv = browser_install_argv(cold, spec)
