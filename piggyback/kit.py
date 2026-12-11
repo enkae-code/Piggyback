@@ -146,7 +146,7 @@ def _craft_stage(folder, host, samples):
     folder is removed and the stage says why."""
     supported, reason = tools.platform_support("craft-anything-cli")
     if not supported:
-        return {"state": "skipped", "reason": reason}
+        return {"state": "skipped", "reason": f"unverified: {reason}"}
     binary = tools.find("PIGGYBACK_CRAFT", "craft-anything-cli")
     if binary is None:
         return {"state": "missing"}
@@ -204,7 +204,7 @@ def _rea_stage(folder, rea):
 def _impeccable_stage():
     supported, reason = tools.platform_support("impeccable")
     if not supported:
-        return {"state": "skipped", "reason": reason}
+        return {"state": "skipped", "reason": f"unverified: {reason}"}
     binary = tools.find("PIGGYBACK_IMPECCABLE", "impeccable")
     if binary is not None:
         identity, reason, _ = tools.tool_identity("impeccable", binary)
@@ -238,7 +238,11 @@ def _rea_reference(url, folder, allow_loopback, rea_binary):
     )
     fp = fingerprints.load(folder / "fingerprint.json")
     if not supported:
-        fp["rea"] = {"tool": "rea", "state": "skipped", "reason": unsupported_reason}
+        fp["rea"] = {
+            "tool": "rea",
+            "state": "skipped",
+            "reason": f"unverified: {unsupported_reason}",
+        }
         publish_json(folder / "fingerprint.json", fp)
         return fp, None
     if rea_binary and not rea_identity:

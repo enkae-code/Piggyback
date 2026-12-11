@@ -1925,8 +1925,8 @@ class UnsupportedCraftKitTests(KitCase):
 
     def test_unsupported_craft_is_skipped_without_install_advice(self):
         for system, machine, reason in (
-            ("win32", "AMD64", tools.WINDOWS_UNVERIFIED),
-            ("linux", "aarch64", "no pinned build for this platform"),
+            ("win32", "AMD64", f"unverified: {tools.WINDOWS_UNVERIFIED}"),
+            ("linux", "aarch64", "unverified: no pinned build for this platform"),
         ):
             with self.subTest(system=system, machine=machine):
                 code, stage, stderr = self.make_kit(system, machine)
@@ -1947,6 +1947,30 @@ class UnsupportedCraftKitTests(KitCase):
         self.assertEqual(code, 0)
         self.assertEqual(stage, {"state": "missing"})
         self.assertIn("craft-anything-cli not found; install it", stderr)
+
+    def test_windows_skipped_stages_write_unverified_reason_with_tools_absent_or_present(self):
+        expected = "unverified: add-on tools aren't verified on Windows yet"
+        for found in (None, str(self.root / "present-tool")):
+            out = self.root / f"windows-{found is not None}"
+            with (
+                mock.patch("piggyback.kit.write_measure", side_effect=fake_write_measure),
+                mock.patch("piggyback.tools.sys.platform", "win32"),
+                mock.patch("piggyback.tools.platform.machine", return_value="AMD64"),
+                mock.patch("piggyback.cli.sys.platform", "win32"),
+                mock.patch("piggyback.tools.find", return_value=found),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(["kit", URL, "--out", str(out), "--request", "a page"]), 0)
+            stages = json.loads((out / "kit.json").read_text(encoding="utf-8"))["stages"]
+            self.assertEqual(
+                {name: stages[name]["state"] for name in ("rea", "impeccable", "craft")},
+                {"rea": "skipped", "impeccable": "skipped", "craft": "skipped"},
+            )
+            self.assertEqual(
+                {name: stages[name]["reason"] for name in ("rea", "impeccable", "craft")},
+                {"rea": expected, "impeccable": expected, "craft": expected},
+            )
 
 
 if __name__ == "__main__":
