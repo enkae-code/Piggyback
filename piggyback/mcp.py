@@ -109,6 +109,7 @@ class Session:
                 raise
             self.differing = set()  # a moved reference is not a fix
             self.anchor_digests = None
+            self.anchor_repeated = set()
         return self.ref_pages
 
     def _read(self, url):
@@ -171,7 +172,7 @@ class Session:
         }
         self.differing = kit_mod.tracked_differences(found)
         self.anchor_digests = found["anchors"]
-        self.anchor_repeated = set(found["anchor_repeated"]) & set(found["open"])
+        self.anchor_repeated = set(found["anchor_repeated"])
         return kit_mod.attempt_text(attempt) + kit_mod.stop_line(attempt) + "\n"
 
     def check(self):
@@ -183,10 +184,13 @@ class Session:
         if not self.refs:
             return defaults_mod.render(defaults_mod.find(build))
         ref = self._refs()[0]
-        found = kit_mod.compare(ref, build, self.differing, self.anchor_digests)
+        found = kit_mod.compare(
+            ref, build, self.differing, self.anchor_digests, self.anchor_repeated
+        )
         fixed = set(found["fixed"])
         self.differing = kit_mod.tracked_differences(found)
         self.anchor_digests = found["anchors"]
+        self.anchor_repeated = set(found["anchor_repeated"])
         text = found["diffs"] + f"\n{server.NOTE}\n"
         if found["uncomparable"]:
             text += f"\nUncomparable: {kit_mod._names(found['uncomparable'])}\n"

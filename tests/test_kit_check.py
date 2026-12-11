@@ -1187,11 +1187,12 @@ class KitCheckTests(unittest.TestCase):
 
     def test_anchor_uncomparable_stays_tracked_until_a_later_check_compares_it(self):
         builds = [load("build.json")]
+        builds[0]["anchors"]["heading"]["repeated"] = True
         repeated = json.loads(json.dumps(load("ref.json")))
         repeated["anchors"]["heading"]["repeated"] = True
         second = json.loads(json.dumps(load("build.json")))
         second["anchors"]["heading"] = json.loads(json.dumps(repeated["anchors"]["heading"]))
-        builds.extend((second, repeated, load("ref.json")))
+        builds.extend((second, load("ref.json"), load("ref.json")))
         outputs = []
         with mock.patch.object(kit, "CAP", 4):
             for build in builds:
@@ -1204,9 +1205,36 @@ class KitCheckTests(unittest.TestCase):
         self.assertRegex(outputs[0], r"Still open: [^\n]*\bheading_type\b")
         self.assertIn("Uncomparable: heading_type", outputs[1])
         self.assertIn("Uncomparable: heading_type", outputs[2])
+        self.assertNotIn("Fixed: heading_type", outputs[2])
         self.assertNotIn("Stop: no actionable gaps remain.", outputs[2])
+        self.assertIn("can't compare this round", outputs[2])
         self.assertIn("Fixed: heading_type", outputs[3])
         self.assertIn("Stop: no actionable gaps remain.", outputs[3])
+
+    def test_missing_anchor_after_repetition_keeps_first_unique_match_uncomparable(self):
+        builds = [load("build.json"), load("ref.json"), load("ref.json"), load("ref.json")]
+        path = "html:1>body:1>main:1>h1:1"
+        label = builds[1]["anchors"]["heading"]["text"]
+        builds[0]["anchors"]["heading"].update(path=path, text=label, repeated=True)
+        builds[1]["anchors"]["heading"].update(path=path)
+        builds[2]["anchors"]["heading"].update(path=path)
+        builds[3]["anchors"]["heading"].update(path=path)
+        builds[1]["anchors"].pop("heading")
+        outputs = []
+        with mock.patch.object(kit, "CAP", 4):
+            for build in builds:
+                with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                    kit.check(self.kit, BUILD, allow_loopback=True)
+                outputs.append(
+                    (self.kit / "CHECK.md").read_text(encoding="utf-8").split("## Attempt ")[-1]
+                )
+
+        self.assertIn("heading_type", outputs[0])
+        self.assertIn("Uncomparable: heading_type", outputs[1])
+        self.assertIn("Uncomparable: heading_type", outputs[2])
+        self.assertNotIn("Fixed: heading_type", outputs[2])
+        self.assertIn("can't compare this round", outputs[2])
+        self.assertIn("Fixed: heading_type", outputs[3])
 
     def test_formerly_repeated_anchor_becomes_baseline_before_it_can_be_fixed(self):
         builds = [load("build.json"), load("ref.json"), load("ref.json")]
