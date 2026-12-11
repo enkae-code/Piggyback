@@ -125,8 +125,9 @@ class FakePage:
     def wait_for_load_state(self, *_, **__):
         pass
 
-    def screenshot(self, path, type):
-        self.on_shot(self, path)
+    def screenshot(self, type):
+        self.on_shot(self, self.output_path)
+        return b"PNG"
 
     def emulate_media(self, **_):
         pass
@@ -182,6 +183,7 @@ def run_capture(shot, on_shot, page=None):
         "screenshot": str(shot),
     }
     browser = FakeBrowser(page or FakePage(on_shot))
+    browser.page.output_path = shot
     with (
         mock.patch.dict(sys.modules, fake_modules),
         mock.patch("piggyback.measure.EgressProxy", FakeProxy),
@@ -320,11 +322,13 @@ class MeasureRefusalTests(unittest.TestCase):
 
             def screenshot(self, **kwargs):
                 calls.append("screenshot")
+                return b"PNG"
 
             def emulate_media(self, **kwargs):
                 calls.append("emulate")
 
-        result = measure_mod._capture_motion(FakePage(), "capture.png")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = measure_mod._capture_motion(FakePage(), Path(tmp) / "capture.png")
         self.assertEqual(calls, ["fingerprint", "screenshot", "emulate", "count"])
         self.assertEqual(result["reduced_motion"], {"still_running": 2, "groups": []})
 
@@ -466,7 +470,6 @@ class ScreenshotPublishTests(unittest.TestCase):
 
         def plant_then_write(page, path):
             os.symlink(external, self.shot)
-            Path(path).write_bytes(b"PNG")
 
         run_capture(self.shot, plant_then_write)
         self.assertEqual(external.read_bytes(), b"EXTERNAL")
@@ -479,7 +482,7 @@ class ScreenshotPublishTests(unittest.TestCase):
         os.link(other, self.shot)
 
         def write(page, path):
-            Path(path).write_bytes(b"PNG")
+            pass
 
         run_capture(self.shot, write)
         self.assertEqual(other.read_bytes(), b"OLD")
@@ -487,14 +490,13 @@ class ScreenshotPublishTests(unittest.TestCase):
 
     def test_success_leaves_only_the_screenshot(self):
         def write(page, path):
-            Path(path).write_bytes(b"PNG")
+            pass
 
         run_capture(self.shot, write)
         self.assertEqual([p.name for p in self.out.iterdir()], ["screenshot.png"])
 
     def test_a_late_refusal_leaves_no_screenshot_and_no_temp(self):
         def move_then_write(page, path):
-            Path(path).write_bytes(b"PNG")
             page.url = "https://other.example/"
 
         with self.assertRaisesRegex(MeasureError, "redirected"):
@@ -503,7 +505,6 @@ class ScreenshotPublishTests(unittest.TestCase):
 
     def test_a_failed_capture_leaves_no_temp_and_no_screenshot(self):
         def partial_then_fail(page, path):
-            Path(path).write_bytes(b"part")
             raise OSError("disk full")
 
         with self.assertRaises(OSError):
@@ -512,7 +513,7 @@ class ScreenshotPublishTests(unittest.TestCase):
 
 
 class ScrollPublishTests(unittest.TestCase):
-    def capture_scroll(self, frames_dir):
+    def capture_scroll(self, frames_dir, browser_failure=False):
         page = mock.Mock(url=URL)
         page.goto.return_value = types.SimpleNamespace(status=200)
         page.evaluate.return_value = 900
@@ -520,10 +521,14 @@ class ScrollPublishTests(unittest.TestCase):
         ctx.new_page.return_value = page
         req = {"scroll_dir": str(frames_dir), "viewport": (100, 100), "url": URL}
 
-        def screenshot(path, **_):
-            Path(path).write_bytes(b"PNG")
+        def screenshot(path=None, **_):
+            if path is not None:
+                Path(path).write_bytes(b"PNG")
+            return b"PNG"
 
-        page.screenshot.side_effect = screenshot
+        page.screenshot.side_effect = (
+            RuntimeError("browser screenshot failed") if browser_failure else screenshot
+        )
         with (
             mock.patch.object(measure_mod, "SCROLL_STEPS", 1),
             mock.patch.object(measure_mod, "DENSE_MS", (0,)),
@@ -531,11 +536,6 @@ class ScrollPublishTests(unittest.TestCase):
             mock.patch.object(measure_mod, "_refuse_if_replaced"),
             mock.patch.object(measure_mod, "_replaced", return_value=False),
             mock.patch.object(measure_mod, "_scroll_to", return_value=0),
-            mock.patch.object(
-                measure_mod,
-                "_dense_samples",
-                side_effect=lambda _page, _origin, path: Path(path).write_bytes(b"PNG") or [],
-            ),
             mock.patch.object(measure_mod, "_sample", return_value={"scroll_y": 0}),
         ):
             return measure_mod._capture_scroll(ctx, req, mock.Mock())
@@ -560,6 +560,57 @@ class ScrollPublishTests(unittest.TestCase):
                 sorted(path.name for path in frames.iterdir()),
                 ["frame-0-arrival.png", "frame-0.png"],
             )
+
+    def test_arrival_screenshot_write_failure_reports_output_folder(self):
+        self.assert_screenshot_write_failure("arrival")
+
+    def test_frame_screenshot_write_failure_reports_output_folder(self):
+        self.assert_screenshot_write_failure("frame")
+
+    def assert_screenshot_write_failure(self, kind):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp) / "scroll"
+            frames.mkdir()
+            real_write_bytes = Path.write_bytes
+
+            def fail_screenshot_write(path, data):
+                if (kind == "arrival" and "arrival" in path.name) or (
+                    kind == "frame" and "arrival" not in path.name
+                ):
+                    raise OSError("disk full")
+                return real_write_bytes(path, data)
+
+            out = io.StringIO()
+            with (
+                mock.patch.object(Path, "write_bytes", fail_screenshot_write),
+                mock.patch.object(sys, "stdin", io.StringIO("{}")),
+                mock.patch.object(sys, "stdout", out),
+                mock.patch.object(measure_mod.signal, "signal"),
+                mock.patch.object(
+                    measure_mod, "_capture", side_effect=lambda _req: self.capture_scroll(frames)
+                ),
+            ):
+                self.assertEqual(measure_mod._worker(), 1)
+            self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE)
+            self.assertEqual(sorted(path.name for path in frames.iterdir()), [])
+
+    def test_browser_screenshot_failure_remains_browser_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp) / "scroll"
+            frames.mkdir()
+            out = io.StringIO()
+            with (
+                mock.patch.object(sys, "stdin", io.StringIO("{}")),
+                mock.patch.object(sys, "stdout", out),
+                mock.patch.object(measure_mod.signal, "signal"),
+                mock.patch.object(
+                    measure_mod,
+                    "_capture",
+                    side_effect=lambda _req: self.capture_scroll(frames, True),
+                ),
+            ):
+                self.assertEqual(measure_mod._worker(), 1)
+            self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.BROWSER_FAILED)
 
     def test_a_writable_destination_publishes_every_scroll_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -676,10 +727,13 @@ class DenseArrivalTests(unittest.TestCase):
             def wait_for_timeout(self, ms):
                 time.sleep(ms / 1000)
 
-            def screenshot(self, path, type):
+            def screenshot(self, type):
                 events.append("shot")
+                return b"PNG"
 
-        measure_mod._dense_samples(Page(), time.monotonic(), "arrival.tmp")
+        with tempfile.TemporaryDirectory() as tmp:
+            arrival = Path(tmp) / "arrival.tmp"
+            measure_mod._dense_samples(Page(), time.monotonic(), arrival)
         self.assertEqual(events, ["sample", "shot", "sample", "sample", "sample"])
 
 

@@ -350,8 +350,8 @@ class MeasureEvidence(unittest.TestCase):
             class Moved:
                 url = "https://other.example/"
 
-                def screenshot(self, path, type):  # noqa: A002
-                    Path(path).write_bytes(b"png")
+                def screenshot(self, type):  # noqa: A002
+                    return b"png"
 
             req = {
                 "url": "https://ref.example/",
