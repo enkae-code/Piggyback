@@ -282,21 +282,6 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(notes, "1 workspace files skipped (links, special, unreadable).")
         self.assertFalse((target / "junction" / "outside.txt").exists())
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows junction integration test")
-    def test_windows_workspace_junction_is_not_copied(self):
-        import _winapi
-
-        outside = self.root / "outside"
-        outside.mkdir()
-        (outside / "outside.txt").write_text("outside", encoding="utf-8")
-        junction = self.workspace / "junction"
-        _winapi.CreateJunction(str(outside), str(junction))
-        target = self.root / "stage"
-        target.mkdir()
-        notes = kit._copy_tree(self.workspace, target)
-        self.assertIn("1 workspace files skipped", notes)
-        self.assertFalse((target / "junction" / "outside.txt").exists())
-
     def test_check_runs_the_verified_engine_not_the_shim(self):
         self.check()
         self.assertTrue((self.root / "engine-marker").exists())
@@ -2124,6 +2109,30 @@ class KitCheckTests(unittest.TestCase):
                     self.assertEqual(note, "")
                 else:
                     self.assertEqual((history, note), expected_history)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows junction integration test")
+class WindowsWorkspaceJunctionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.workspace = self.root / "site"
+        self.workspace.mkdir()
+
+    def test_windows_workspace_junction_is_not_copied(self):
+        import _winapi
+
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "outside.txt").write_text("outside", encoding="utf-8")
+        junction = self.workspace / "junction"
+        _winapi.CreateJunction(str(outside), str(junction))
+        target = self.root / "stage"
+        target.mkdir()
+        notes = kit._copy_tree(self.workspace, target)
+        self.assertIn("1 workspace files skipped", notes)
+        self.assertFalse((target / "junction" / "outside.txt").exists())
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX only: the staging and home paths")
