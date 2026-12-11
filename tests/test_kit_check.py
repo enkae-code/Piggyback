@@ -930,7 +930,13 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn(
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
-        self.assertIn("Source  Sans", text)
+        finding_line = "Overused font: Source  Sans (warning) at index.html: Source  Sans"
+        self.assertIn(f"```page-data\n{finding_line}\n```", text)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            "```page-data\nSource  Sans\n```",
+            text,
+        )
 
     def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
@@ -955,6 +961,91 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn(
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
+
+    def test_check_does_not_mark_colour_beyond_display_cut_after_spaces(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        snippet = "a" * 110 + " " * 10 + "#fff"
+        finding = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps([{finding!r}])){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("All 1 listed.", text)
+        self.assertIn(
+            "```page-data"
+            + chr(10)
+            + "Colour (warning) at index.html: "
+            + snippet[: kit.TEXT_MAX].rstrip()
+            + chr(10)
+            + "```",
+            text,
+        )
+        self.assertNotIn("#fff", text.split("## Impeccable detect", 1)[1].split("## ", 1)[0])
+        self.assertNotIn("Possible borrow conflict", text)
+
+    def test_check_marks_colour_ending_at_display_cut_after_spaces(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        visible_length = kit.TEXT_MAX
+        prefix = "a" * (visible_length - 8) + " " * 4
+        snippet = prefix + "#fff"
+        shown = kit._page_text(snippet, kit.TEXT_MAX, preserve_spaces=True)
+        lookahead = kit._page_text(snippet, kit.TEXT_MAX + 32, preserve_spaces=True)
+        self.assertEqual(shown, lookahead[: len(shown)])
+        finding = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps([{finding!r}])){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertEqual(len(prefix + "#fff"), visible_length)
+        self.assertIn(
+            "```page-data"
+            + chr(10)
+            + "Colour (warning) at index.html: "
+            + snippet
+            + chr(10)
+            + "```",
+            text,
+        )
+        self.assertIn(
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:",
+            text,
+        )
+        self.assertIn("```page-data" + chr(10) + "#ffffff" + chr(10) + "```", text)
+        self.assertIn("#fff", text)
 
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}

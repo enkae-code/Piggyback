@@ -776,13 +776,13 @@ def _finding(item, stage, reference=None):
     colour_text = tuple(
         (
             shown,
-            _page_text(item[key], TEXT_MAX + lookahead, roots=roots),
+            _page_text(item[key], TEXT_MAX + lookahead, roots=roots, preserve_spaces=True),
         )
         for key, shown in fields.items()
     )
     marks = _font_marks(fonts, font_text)
     marks.extend(_colour_marks(colour_text, colours))
-    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX), *marks])
+    return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX, preserve_spaces=True), *marks])
 
 
 def _detect(stage, workspace, skipped, reference):
