@@ -1045,7 +1045,44 @@ raise SystemExit(main())
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
                 self.assertNotIn("offset", [row["property"] for row in result["values"]])
-                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_publishes_dollar_prefixed_indirect_use_scroll(self):
+        result = recon.recover(
+            [';(0,$motion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+        self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_dollar_prefixed_indirect_factory_call(self):
+        result = recon.recover(
+            ['f(0,$motion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_publishes_export_default_indirect_use_scroll(self):
+        result = recon.recover(
+            ['export default(0,motion.useScroll)({offset:["start end","end start"]})'],
+            CAPTURE,
+        )
+        self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+        self.assertEqual(result["unvalidated"], 0)
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -1071,4 +1108,62 @@ raise SystemExit(main())
 
         result = recon.recover(["if(true)" + call], CAPTURE)
         self.assertFalse(result["values"])
-        self.assertGreaterEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unvalidated"], 1)
+
+        for source in (
+            "default" + call,
+            "x.default" + call,
+            "x#default" + call,
+            "x?.default" + call,
+        ):
+            result = recon.recover([source], CAPTURE)
+            self.assertEqual(result["values"], [])
+            self.assertEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_does_not_publish_tween_defaults(self):
+        source = "gsap.to('.box',{x:100,duration:1,defaults:{duration:2,ease:'linear'}})"
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [
+                (row["target"], row["property"], row["value"], row["unit"])
+                for row in result["values"]
+            ],
+            [(".box", "duration", 1.0, "s")],
+        )
+        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_keyframed_tween_defaults_as_unvalidated(self):
+        source = "gsap.to('.box',{keyframes:[{x:100}],defaults:{duration:2}})"
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(result["values"], [])
+        self.assertEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_still_publishes_timeline_defaults(self):
+        source = "gsap.timeline({defaults:{duration:2}}).to('.box',{x:100})"
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [
+                (row["target"], row["property"], row["value"], row["unit"])
+                for row in result["values"]
+            ],
+            [("unknown", "duration", 2.0, "s")],
+        )
+        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unmeasured_scripts"], 0)

@@ -94,7 +94,7 @@ _CONTEXTUAL = {"of", "await", "yield", "break", "continue", "debugger"}
 _PREFIX = set(
     "return throw case delete void typeof new in instanceof else do extends default".split()
 )
-_GROUP_PREFIX = set("return throw case delete void typeof in instanceof else do".split())
+_GROUP_PREFIX = set("return throw case delete void typeof in instanceof else do default".split())
 _OPERATOR = set("=,:([{;!?&|+-*/%^~<>") | {"", "${", "=>", "...", "<<", "<="}
 _OBJECT_PREFIX = _OPERATOR - {":", "", ";", "{"}
 
@@ -108,7 +108,11 @@ def _grouped_expression(words, index):
     member = index > 0 and (
         words[index - 1] in (".", "#") or words[index - 2 : index] == ["?", "."]
     )
-    return word in _GROUP_PREFIX and not member
+    return (
+        word in _GROUP_PREFIX
+        and not member
+        and (word != "default" or index > 0 and words[index - 1] == "export")
+    )
 
 
 def _finite(x):
@@ -787,14 +791,15 @@ class _Scan:
 
     def gsap(self, g, t, clearly_gsap=False):
         self.props(g, t, _GSAP, "gsap")
-        self.gsap_nested(g, t, clearly_gsap)
+        keyframed = any(key == "keyframes" for key, _, _ in self.items(g))
+        self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
 
     def timeline(self, g, t, clearly_gsap=False):
         self.props(g, t, {"delay"}, "gsap")
         self.missed += sum(key in _GSAP - {"delay"} for key, _, _ in self.items(g))
-        self.gsap_nested(g, t, clearly_gsap)
+        self.gsap_nested(g, t, clearly_gsap, timeline=True)
 
-    def gsap_nested(self, g, t, clearly_gsap):
+    def gsap_nested(self, g, t, clearly_gsap, timeline=False, keyframed=False):
         for key, x, y in self.items(g):
             if not self.object(x, y):
                 if clearly_gsap and key in {"scrollTrigger", "defaults"}:
@@ -805,7 +810,13 @@ class _Scan:
             if key == "scrollTrigger":
                 self.scroll(x)
             elif key == "defaults":
-                self.props(x, t, _GSAP, "gsap")
+                self.gsap_defaults(x, t, timeline, keyframed)
+
+    def gsap_defaults(self, defaults, target, timeline, keyframed):
+        if timeline:
+            self.props(defaults, target, _GSAP, "gsap")
+        elif keyframed:
+            self.missed += len(self.items(defaults))
 
     def lenis_props(self, g):
         options = {key: (a, b) for key, a, b in self.items(g)}
@@ -1012,7 +1023,6 @@ class _Scan:
             word == "useScroll"
             and i >= 5
             and self.w[i - 5 : i - 2] == ["(", "0", ","]
-            and self.w[i - 2].isidentifier()
             and self.w[i - 1 : i + 2] == [".", "useScroll", ")"]
         ):
             return None
