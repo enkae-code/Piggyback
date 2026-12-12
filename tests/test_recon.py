@@ -1088,6 +1088,36 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_rejects_literal_use_scroll_receivers(self):
+        offset = '{offset:["start end","end start"]}'
+        rejected = (
+            "null?.useScroll(" + offset + ")",
+            "null.useScroll(" + offset + ")",
+            "undefined.useScroll(" + offset + ")",
+            "(0,undefined.useScroll)(" + offset + ")",
+            "(0,NaN.useScroll)?.(" + offset + ")",
+            "(0,Infinity.useScroll)(" + offset + ")",
+        )
+        for source in rejected:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+        for source in (
+            "useScroll(" + offset + ")",
+            "motion.useScroll(" + offset + ")",
+            "obj.null.useScroll(" + offset + ")",
+        ):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual([row["property"] for row in result["values"]], ["offset"])
+                self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_counts_unvalidated_indirect_use_scroll_calls(self):
         offset = '({offset:["start end","end start"]})'
         sources = (

@@ -10,7 +10,8 @@ MAX_REPLY = 96 * 1024
 _JS_RESERVED_WORDS = frozenset(
     "break case catch continue debugger default do else finally for function if return "
     "switch throw try var const while with new this super class extends export import "
-    "null true false in instanceof typeof void delete enum implements interface "
+    "null true false undefined NaN Infinity in instanceof typeof void delete enum "
+    "implements interface "
     "package private protected public static".split()
 ) - {"this", "super"}
 _TIME = {"duration", "delay", "stagger"}
@@ -1059,6 +1060,18 @@ class _Scan:
 
     def is_call(self, i, name):
         if name == "useScroll":
+            receiver = (
+                i - 3
+                if i > 2 and self.w[i - 2 : i] == ["?", "."]
+                else i - 2
+                if i > 1 and self.w[i - 1] == "."
+                else None
+            )
+            if receiver is not None and self.w[receiver] in _JS_RESERVED_WORDS:
+                if receiver == 0 or self.w[receiver - 1] != ".":
+                    if self.call_paren(i) is not None:
+                        self.missed += 1
+                    return False
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
