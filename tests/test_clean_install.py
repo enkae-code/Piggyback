@@ -307,7 +307,7 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_browser_outcome_distinguishes_install_states(self):
         start = "browser: starts with sandbox (chromium)"
         self.assertEqual(
-            clean_install.browser_outcome(start, {"argv": None}, ""),
+            clean_install.browser_outcome(start, {"argv": None}, "", None),
             ("preinstalled (chromium), not a cold install", False),
         )
         self.assertEqual(
@@ -336,14 +336,31 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "browser: FAILED chrome: missing",
                 record,
                 "browser: starts with sandbox (bundled chromium)",
+                0,
             ),
             ("installed cold", True),
         )
         self.assertEqual(
             clean_install.browser_outcome(
-                "browser: FAILED chrome: missing", record, "browser: FAILED chrome: no sandbox"
+                "browser: FAILED chrome: missing", record, "browser: FAILED chrome: no sandbox", 0
             ),
             ("installed, but the browser did not start after install", False),
+        )
+
+    def test_browser_outcome_requires_successful_doctor_after(self):
+        cold_line = "browser: starts with sandbox (bundled chromium)"
+        install = {"argv": ["uvx"], "exit_code": 0}
+        self.assertEqual(
+            clean_install.browser_outcome("browser: FAILED chrome: missing", install, cold_line, 0),
+            ("installed cold", True),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome("browser: FAILED chrome: missing", install, cold_line, 1),
+            ("installed, but doctor did not confirm the browser after install", False),
+        )
+        self.assertEqual(
+            clean_install.browser_outcome("browser: FAILED chrome: missing", install, cold_line),
+            ("installed, but doctor did not confirm the browser after install", False),
         )
 
     def test_ci_clean_install_never_allows_preinstalled_browser(self):
@@ -549,6 +566,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "browser: FAILED chrome: missing",
                 {"argv": ["uvx"], "exit_code": 0},
                 "browser: starts with sandbox (bundled chromium)",
+                0,
             ),
             ("installed cold", True),
         )
@@ -1422,6 +1440,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         doctor_exit=1,
         expect_browser_install=True,
         doctor_timeout=False,
+        doctor_after_exit=0,
     ):
         import json
         import sys
@@ -1514,7 +1533,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                         kit.rename(real_kit)
                         kit.symlink_to(real_kit, target_is_directory=True)
                 return SimpleNamespace(
-                    returncode=doctor_exit if "doctor" in argv and doctor_calls == 1 else 0,
+                    returncode=(doctor_exit if doctor_calls == 1 else doctor_after_exit)
+                    if "doctor" in argv
+                    else 0,
                     stdout=output,
                 )
 
@@ -1545,7 +1566,15 @@ class CleanInstallParsingTests(unittest.TestCase):
 
             self.assertEqual(status, expected_status)
             engine = f"piggyback-design[measure] @ {wheel.as_uri()}"
-            engine_calls = [argv for argv in calls if argv[0] == "uvx" and "piggyback" in argv]
+            doctor_calls = [argv for argv in calls if "doctor" in argv]
+            kit_calls = [argv for argv in calls if "kit" in argv and "check" not in argv]
+            check_calls = [argv for argv in calls if "kit" in argv and "check" in argv]
+            self.assertEqual(len(doctor_calls), 2)
+            self.assertEqual(len(kit_calls), 2)
+            self.assertEqual(
+                len(check_calls), 2 if not kit_root_link and not kit_root_reparse else 0
+            )
+            engine_calls = doctor_calls + kit_calls + check_calls
             if kit_root_link or kit_root_reparse:
                 self.assertEqual(reads, [])
                 self.assertFalse((out / "CHECK.md").exists())
@@ -1632,6 +1661,16 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_main_reports_a_cold_browser_started_after_install(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
             "browser: starts with sandbox (bundled chromium)", True, "installed cold"
+        )
+
+    def test_main_does_not_record_cold_browser_after_doctor_exit_failure(self):
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "installed, but doctor did not confirm the browser after install",
+            expected_status=1,
+            expected_failure="doctor-after",
+            doctor_after_exit=1,
         )
 
     def test_main_reports_an_install_whose_browser_still_fails(self):
@@ -1852,12 +1891,12 @@ class CleanInstallParsingTests(unittest.TestCase):
         install = {"argv": ["uvx"], "exit_code": 0}
 
         report, cold = clean_install.browser_outcome(
-            "", install, "browser: starts with sandbox (chrome, chromium 158.0.8127.36)"
+            "", install, "browser: starts with sandbox (chrome, chromium 158.0.8127.36)", 0
         )
         self.assertFalse(cold)
         self.assertIn("different browser (chrome", report)
         # A browser line without the parenthesised name still reports, never raises.
-        report, cold = clean_install.browser_outcome("", install, "browser: starts with sandbox")
+        report, cold = clean_install.browser_outcome("", install, "browser: starts with sandbox", 0)
         self.assertEqual(
             (report, cold),
             ("installed, but a different browser (unnamed) started after install", False),
@@ -1868,6 +1907,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 "",
                 install,
                 "browser: starts with sandbox (bundled chromium, chromium 159.0.8154.6)",
+                0,
             ),
             ("installed cold", True),
         )
@@ -1899,6 +1939,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             {"argv": ["uvx"], "exit_code": 0},
             "browser: starts with sandbox (chrome, chromium 158.0.8127.36)\n"
             "plug output: browser: starts with sandbox (bundled chromium)",
+            0,
         )
         self.assertFalse(cold)
         self.assertIn("different browser (chrome", report)
@@ -2706,6 +2747,26 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(open_fence), url, windows=False, plugs=True
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_validation_rejects_blank_line_before_borrow_mark(self):
+        url = "http://127.0.0.1:41827/"
+        mark = "Borrow conflict: font mark\n" + kit_mod.fingerprints.page_data("Mona Sans")
+        item = {"name": "x", "severity": "warning", "file": "index.html", "snippet": "detail"}
+        finding = kit_mod._finding(item, Path.cwd())
+        text = _writer_check(url, [finding + "\n" + mark], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=True
+            ),
+            [],
+        )
+        separated = text.replace(finding + "\n" + mark, finding + "\n\n" + mark, 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(separated), url, windows=False, plugs=True
             ),
             ["check-validation"],
         )
