@@ -442,6 +442,39 @@ class CappedMotionTests(unittest.TestCase):
         self.assertEqual(data_block.count(hostile), 2)
         self.assertNotIn(hostile, "\n".join(lines[:start] + lines[end + 1 :]))
 
+    def test_matched_build_pin_keeps_complete_bounded_anchor_label(self):
+        prefix = "A" * 65
+        labels = (prefix + " billing", prefix + " support")
+
+        def pin_for(label):
+            ref = {"anchors": {"heading": {"font_size": "56px"}}}
+            build = {
+                "anchors": {
+                    "heading": {
+                        "font_size": "36px",
+                        "tag": "h1",
+                        "text": label,
+                    }
+                }
+            }
+            pins = [pin for pin in gap_mod.gap(ref, build) if pin.concept == "heading_type"]
+            self.assertEqual(len(pins), 1)
+            return pins[0].detail
+
+        first, second = (pin_for(label) for label in labels)
+        self.assertIn(f'h1 "{labels[0]}"', first)
+        self.assertIn(f'h1 "{labels[1]}"', second)
+        self.assertTrue(first.endswith("```"))
+        self.assertTrue(second.endswith("```"))
+        self.assertNotEqual(first, second)
+
+        short = pin_for("Short label")
+        self.assertEqual(
+            short,
+            "Heading at heading anchor: 36/normal → 56/normal\n"
+            'matched in the build:\n```page-data\nh1 "Short label"\n```',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

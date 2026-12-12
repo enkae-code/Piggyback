@@ -656,12 +656,19 @@ def _colour(value):
     """A supported opaque CSS colour as lowercase #rrggbb, or None."""
     if not isinstance(value, str):
         return None
-    if re.fullmatch(r"#[0-9a-fA-F]{3}", value):
-        return "#" + "".join(char * 2 for char in value[1:].lower())
-    if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-        return value.lower()
+    if re.fullmatch(r"#[0-9a-fA-F]{3}(?:[fF])?", value):
+        digits = value[1:4].lower()
+        if len(value) == 5 and value[-1].lower() != "f":
+            return None
+        return "#" + "".join(char * 2 for char in digits)
+    if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[fF]{2})?", value):
+        return "#" + value[1:7].lower()
     match = re.fullmatch(
         r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(1(?:\.0*)?))?\s*\)",
+        value,
+        re.I,
+    ) or re.fullmatch(
+        r"rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*/\s*(1|100%))?\s*\)",
         value,
         re.I,
     )
@@ -730,7 +737,7 @@ def _font_marks(fonts, font_text):
 def _colour_marks(colour_text, colours):
     """Mark complete reference colours that survive each field's display cut."""
     pattern = (
-        r"#[0-9a-fA-F]{3,6}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|"
+        r"#[0-9a-fA-F]{3,8}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|"
         r"(?<![0-9A-Za-z_\-\x80-\U0010ffff])(?<!#)(?<!\\)(?<!\\.)rgba?\([^)]*\)"
     )
     marked = dict.fromkeys(

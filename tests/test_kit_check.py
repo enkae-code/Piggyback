@@ -397,21 +397,75 @@ class KitCheckTests(unittest.TestCase):
             f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
         )
         text = self.check().read_text(encoding="utf-8")
-        expected_marks = [
-            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
-            f"```page-data\n{family}\n```"
-            for family in families
-        ]
-        for index, family in enumerate(families):
-            mark = expected_marks[index]
+        for family in families:
             finding = f"Overused font: {family} (warning) at index.html: {family}"
-            self.assertIn(f"```page-data\n{finding}\n```", text)
-            self.assertIn(mark, text)
+            mark = (
+                "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+                f"```page-data\n{family}\n```"
+            )
+            self.assertIn(f"```page-data\n{finding}\n```\n{mark}", text)
         self.assertEqual(
             text.count("Borrow conflict: the reference's frozen fingerprint.json uses this font:"),
             2,
         )
-        self.assertNotEqual(expected_marks[0], expected_marks[1])
+
+    def test_colour_spellings_get_borrow_marks_only_when_opaque_and_complete(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {
+            "text": [],
+            "background": [{"value": "#ffffff", "share": 1}],
+        }
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        spellings = (
+            "rgb(255 255 255)",
+            "rgb(255 255 255 / 1)",
+            "rgba(255 255 255 / 100%)",
+            "#ffffffff",
+            "#ffff",
+            "rgb(255, 255, 255)",
+            "rgb(255 255 255 / 0.5)",
+            "#ffffff80",
+            "rgb(256 0 0)",
+        )
+        items = [
+            {
+                "name": f"Colour {value}",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for value in spellings
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+            "```page-data\n#ffffff\n```"
+        )
+        for value in spellings[:6]:
+            finding = f"Colour {value} (warning) at index.html: {value}"
+            self.assertIn(f"```page-data\n{finding}\n```\n{mark}", text)
+        for value in spellings[6:]:
+            finding = f"Colour {value} (warning) at index.html: {value}"
+            fence = f"```page-data\n{finding}\n```"
+            self.assertIn(fence, text)
+            self.assertNotIn(f"{fence}\n{mark}", text)
+        self.assertEqual(
+            text.count(
+                "Possible borrow conflict: the reference's frozen fingerprint.json "
+                "uses this colour:"
+            ),
+            6,
+        )
 
     def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):
         accepted = "A" * 63 + "B"
