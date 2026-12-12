@@ -650,10 +650,10 @@ def _main():
     cold_exit = records[-1]["exit_code"]
     cold_status, _ = browser_status(cold)
     browser_diagnosed_missing = (
-        cold_exit != 0
+        cold_exit == 1
         and cold_status is not None
         and cold_status.startswith("browser: FAILED ")
-        and "executable doesn't exist" in cold_status.lower()
+        and "executable doesn't exist" in cold_status.partition("bundled chromium:")[2].lower()
     )
     label = re.search(r"browser: starts with sandbox \(([^)]+)\)", cold)
     browser_label = label.group(1) if label else "missing"

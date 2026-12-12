@@ -1413,6 +1413,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         doctor_output=None,
         doctor_exit=1,
         expect_browser_install=True,
+        doctor_timeout=False,
     ):
         import json
         import sys
@@ -1462,13 +1463,22 @@ class CleanInstallParsingTests(unittest.TestCase):
                     )
                 elif "doctor" in argv:
                     doctor_calls += 1
+                    if doctor_timeout and doctor_calls == 1:
+                        raise clean_install.subprocess.TimeoutExpired(
+                            argv, 300, output=doctor_output
+                        )
                     output = (
                         doctor_output
                         if doctor_output is not None and doctor_calls == 1
                         else (
-                            "browser: FAILED chromium: executable doesn't exist\n"
-                            'Install the browser with: uvx --from "piggyback-design[measure]=='
-                            f'{__version__}" playwright install chromium'
+                            "browser: FAILED chrome: BrowserType.launch: Chromium distribution "
+                            "'chrome' is not found at /opt/google/chrome/chrome; bundled chromium: "
+                            "BrowserType.launch: Executable doesn't exist at "
+                            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+                            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+                            "Install the browser with: uvx --from "
+                            f'"piggyback-design[measure]=={__version__}" '
+                            "playwright install chromium"
                         )
                         if doctor_calls == 1
                         else after_output
@@ -1627,6 +1637,58 @@ class CleanInstallParsingTests(unittest.TestCase):
             "browser: starts with sandbox (bundled chromium)", True, "installed cold"
         )
 
+    def test_main_rejects_chrome_executable_missing_when_bundled_chromium_has_no_sandbox(self):
+        mixed = (
+            "browser: FAILED chrome: executable doesn't exist; "
+            "bundled chromium: No usable sandbox!\n"
+            f'Install the browser with: uvx --from "piggyback-design[measure]=={__version__}" '
+            "playwright install chromium"
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=mixed,
+            expect_browser_install=False,
+        )
+
+    def test_main_does_not_record_cold_browser_after_doctor_timeout(self):
+        valid = (
+            "browser: FAILED chrome: executable doesn't exist; bundled chromium: "
+            "Executable doesn't exist at /tmp/chrome-headless-shell\n"
+            f'Install the browser with: uvx --from "piggyback-design[measure]=={__version__}" '
+            "playwright install chromium"
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=valid,
+            doctor_timeout=True,
+            expect_browser_install=False,
+        )
+
+    def test_main_accepts_hosted_doctor_bundled_chromium_missing_executable(self):
+        hosted = (
+            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' "
+            "is not found at /opt/google/chrome/chrome; bundled chromium: "
+            "BrowserType.launch: Executable doesn't exist at "
+            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+            "Install the browser with: uvx --from "
+            f'"piggyback-design[measure]=={__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            doctor_output=hosted,
+        )
+
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
         import json
         import sys
@@ -1674,8 +1736,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif "doctor" in argv:
                         doctor_calls += 1
                         output = (
-                            "browser: FAILED chromium: executable doesn't exist\n"
-                            f"Install the browser with: uvx --from "
+                            "browser: FAILED chrome: BrowserType.launch: Chromium distribution "
+                            "'chrome' is not found at /opt/google/chrome/chrome; bundled chromium: "
+                            "BrowserType.launch: Executable doesn't exist at "
+                            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+                            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+                            "Install the browser with: uvx --from "
                             f'"piggyback-design[measure]=={__version__}" '
                             "playwright install chromium"
                             if doctor_calls == 1
@@ -2692,7 +2758,11 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
 
     def test_cold_browser_install_uses_after_output_on_second_doctor_call(self):
-        diagnosis = "browser: FAILED chromium: executable doesn't exist"
+        diagnosis = (
+            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' "
+            "is not found at /opt/google/chrome/chrome; bundled chromium: "
+            "BrowserType.launch: Executable doesn't exist at /tmp/chrome-headless-shell"
+        )
         advice = (
             'Install the browser with: uvx --from "piggyback-design[measure]=='
             f'{__version__}" playwright install chromium'
