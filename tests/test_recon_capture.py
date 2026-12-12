@@ -105,6 +105,8 @@ class ReconCaptureTests(unittest.TestCase):
             self.assertIn("Values that couldn't be validated: 1.", md)
             self.assertIn("2 scripts not measured", md)
             self.assertNotIn("42 s", md)
+            self.assertNotIn("42.0 s", md)
+            self.assertNotIn(hashlib.sha256(sources[0]["source"]["text"].encode()).hexdigest(), md)
             self.assertNotIn(
                 b"PRIVATE_CANARY",
                 b"".join(p.read_bytes() for p in folder.rglob("*") if p.is_file()),

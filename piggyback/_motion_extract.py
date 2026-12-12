@@ -10,7 +10,8 @@ MAX_REPLY = 96 * 1024
 _JS_RESERVED_WORDS = frozenset(
     "break case catch continue debugger default do else finally for function if return "
     "switch throw try var const while with new this super class extends export import "
-    "null true false in instanceof typeof void delete enum implements interface "
+    "null true false undefined NaN Infinity in instanceof typeof void delete enum "
+    "implements interface "
     "package private protected public static".split()
 ) - {"this", "super"}
 _TIME = {"duration", "delay", "stagger"}
@@ -822,17 +823,20 @@ class _Scan:
 
     def falsy_keyframes(self, keyframes):
         a, b = keyframes
-        return a + 1 == b and (
-            self.w[a] in {"null", "false", "undefined"}
-            or _string(self.w[a]) == ""
-            or self.numeric_value(keyframes) == 0
-        )
+        return (
+            a + 1 == b and (self.w[a] in {"null", "false", "undefined"} or _string(self.w[a]) == "")
+        ) or self.numeric_value(keyframes) == 0
 
     def keyframes_override_ease(self, a, b):
         is_object = self.object(a, b)
         is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
         return not (is_object or is_array) or (
-            is_object and any(key == "ease" for key, _, _ in self.items(a))
+            is_object
+            and (
+                any(key == "ease" for key, _, _ in self.items(a))
+                or bool(list(self.fields(a)))
+                and not list(self.items(a))
+            )
         )
 
     def keyframe_options(self, items):
@@ -1054,8 +1058,26 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
+    def rejects_literal_scroll_receiver(self, i):
+        receiver = (
+            i - 3
+            if i > 2 and self.w[i - 2 : i] == ["?", "."]
+            else i - 2
+            if i > 1 and self.w[i - 1] == "."
+            else None
+        )
+        if receiver is None or self.w[receiver] not in _JS_RESERVED_WORDS:
+            return False
+        if receiver and self.w[receiver - 1] == ".":
+            return False
+        if self.call_paren(i) is not None:
+            self.missed += 1
+        return True
+
     def is_call(self, i, name):
         if name == "useScroll":
+            if self.rejects_literal_scroll_receiver(i):
+                return False
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
