@@ -45,6 +45,14 @@ def _check_report(url, body):
     return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
 
 
+# What `kit check` writes on this host: Windows skips the unverified Impeccable plug.
+HOST_IMPECCABLE = (
+    f"Impeccable: skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
+    if os.name == "nt"
+    else None
+)
+
+
 def _valid_check(url, impeccable=None, attempt=None):
     if impeccable is None:
         impeccable = (
@@ -1490,7 +1498,9 @@ class CleanInstallParsingTests(unittest.TestCase):
                         kit.rename(real_kit)
                         kit.symlink_to(real_kit, target_is_directory=True)
                     url = argv[argv.index("--build") + 1]
-                    (kit / "CHECK.md").write_text(_valid_check(url), encoding="utf-8")
+                    (kit / "CHECK.md").write_text(
+                        _valid_check(url, HOST_IMPECCABLE), encoding="utf-8"
+                    )
                 elif argv[0].endswith("uvx") and "--out" in argv:
                     kit = Path(argv[argv.index("--out") + 1])
                     kit.mkdir()
@@ -1756,7 +1766,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         if _record_kind == "placeholder" and target_record:
                             text = "# Check\n\nNot run.\n"
                         elif _record_kind == "missing-differences" and target_record:
-                            text = _valid_check(url).replace(
+                            text = _valid_check(url, HOST_IMPECCABLE).replace(
                                 "## Differences (build → reference)\n\n"
                                 "No differences above the thresholds.\n\n",
                                 "",
@@ -1774,7 +1784,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                                 attempt = {"n": 1}
                             if _record_kind == "attempt-two" and target_record:
                                 attempt["n"] = 2
-                            text = _valid_check(url, attempt=attempt)
+                            text = _valid_check(url, HOST_IMPECCABLE, attempt)
                         (kit / "CHECK.md").write_text(text, encoding="utf-8")
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["CHECK.md"] = (kit / "CHECK.md").read_bytes()
