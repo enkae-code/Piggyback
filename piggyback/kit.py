@@ -663,12 +663,13 @@ def _colour(value):
         return "#" + "".join(char * 2 for char in digits)
     if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[fF]{2})?", value):
         return "#" + value[1:7].lower()
+    opaque_alpha = r"(?:1(?:\.0*)?|100(?:\.0*)?%)"
     match = re.fullmatch(
-        r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(1(?:\.0*)?))?\s*\)",
+        rf"rgba?\(\s*(\d{{1,3}})\s*,\s*(\d{{1,3}})\s*,\s*(\d{{1,3}})(?:\s*,\s*({opaque_alpha}))?\s*\)",
         value,
         re.I,
     ) or re.fullmatch(
-        r"rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*/\s*(1|100%))?\s*\)",
+        rf"rgba?\(\s*(\d{{1,3}})\s+(\d{{1,3}})\s+(\d{{1,3}})(?:\s*/\s*({opaque_alpha}))?\s*\)",
         value,
         re.I,
     )

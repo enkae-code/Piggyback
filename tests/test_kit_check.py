@@ -497,6 +497,79 @@ class KitCheckTests(unittest.TestCase):
             6,
         )
 
+    def test_colour_alpha_spellings_mark_snippet_only_findings_and_keep_range_guard(self):
+        self.assertIsNone(kit._colour("rgb(256 255 255)"))
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {
+            "text": [],
+            "background": [{"value": "#ffffff", "share": 1}],
+        }
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        marked = (
+            "rgb(255 255 255 / 1)",
+            "rgb(255 255 255 / 1.)",
+            "rgb(255 255 255 / 1.0)",
+            "rgb(255 255 255 / 1.00)",
+            "rgb(255 255 255 / 100%)",
+            "rgb(255 255 255 / 100.0%)",
+            "rgba(255, 255, 255, 1)",
+            "rgba(255, 255, 255, 1.)",
+            "rgba(255, 255, 255, 1.0)",
+            "rgba(255, 255, 255, 1.00)",
+            "rgba(255, 255, 255, 100%)",
+            "rgba(255, 255, 255, 100.0%)",
+            "rgba(255 255 255 / 100%)",
+        )
+        controls = (
+            "rgb(255 255 255 / 0.5)",
+            "rgb(255 255 255 / 99%)",
+            "#ffffff80",
+            "rgba(255, 255, 255, 0.99)",
+        )
+        items = [
+            {
+                "name": "Neutral detector finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for value in (*marked, *controls)
+        ] + [
+            {
+                "name": "Colour #ffffff",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "neutral snippet",
+            }
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+            "```page-data\n#ffffff\n```"
+        )
+        self.assertEqual(text.count(mark), len(marked) + 1)
+        for value in marked:
+            fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
+            self.assertIn(f"{fence}\n{mark}", text)
+        for value in controls:
+            fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
+            self.assertIn(fence, text)
+            self.assertNotIn(f"{fence}\n{mark}", text)
+        self.assertIn(
+            f"```page-data\nColour #ffffff (warning) at index.html: neutral snippet\n```\n{mark}",
+            text,
+        )
+
     def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):
         accepted = "A" * 63 + "B"
         rejected = "A" * 64 + "B"
