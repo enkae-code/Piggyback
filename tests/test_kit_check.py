@@ -293,6 +293,33 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("## Attempt 1", text)
         self.assertIn("Side-tab accent border", text)
 
+    def test_projected_invalid_tag_still_writes_a_gap_and_fenced_fallback_label(self):
+        reference = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        anchor = build["anchors"]["heading"]
+        anchor.update(tag="h1", font_size="20px", text="Build heading")
+        projected_valid = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        self.assertEqual(projected_valid["tag"], "h1")
+        anchor.update(tag="x:" + "a" * 70)
+        build["anchors"]["heading"] = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        self.assertIsNone(build["anchors"]["heading"]["tag"])
+        reference["anchors"]["heading"]["font_size"] = "14px"
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
+
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+            result = kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
+
+        text = result.read_text(encoding="utf-8")
+        self.assertEqual(text.count('unknown tag "Build heading"'), 1)
+        self.assertIn("Still open: accent, container, heading_type, motion_only_one_page", text)
+
     def test_design_md_is_visible_to_impeccable_during_the_check(self):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("Side-tab accent border", text)
