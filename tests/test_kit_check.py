@@ -1483,22 +1483,25 @@ class KitCheckTests(unittest.TestCase):
             (load("ref.json"), None, None, False),
             (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", True),
             (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", False),
+            (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", False),
         ):
             if path is None:
                 data["anchors"].pop("heading", None)
             else:
                 data["anchors"]["heading"].update(path=path, text=text, repeated=repeated)
             pages.append(data)
-        before, prior = set(), None
+        before, prior, anchor_repeated = set(), None, set()
         results = []
         for page in pages:
-            found = kit.compare(ref, page, before, prior)
+            found = kit.compare(ref, page, before, prior, anchor_repeated)
             results.append(found)
             before = kit.tracked_differences(found)
             prior = found["anchors"]
+            anchor_repeated = found["anchor_repeated"]
         self.assertIn("heading_type", results[1]["tracked"])
         self.assertIn("heading_type", results[2]["uncomparable"])
-        self.assertIn("heading_type", results[3]["fixed"])
+        self.assertNotIn("heading_type", results[3]["fixed"])
+        self.assertIn("heading_type", results[3]["uncomparable"])
 
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its
