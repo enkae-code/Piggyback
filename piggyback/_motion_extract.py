@@ -1058,7 +1058,28 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
-    def rejects_literal_scroll_receiver(self, i):
+    def grouped_receiver(self, close):
+        opening = next(
+            (j for j, end in self.ends.items() if end == close and self.w[j] == "("),
+            None,
+        )
+        if opening is None:
+            return True
+        return _grouped_expression(self.w, opening - 1)
+
+    def literal_member_receiver(self, receiver):
+        word = self.w[receiver]
+        if len(word) > 1 and (word[0] in "'\"`/" or word[:1].isdigit()):
+            return True
+        if word in _JS_RESERVED_WORDS and word not in {"this", "super"}:
+            return not (receiver > 0 and self.w[receiver - 1] in (".", "#"))
+        if word == ")":
+            return self.grouped_receiver(receiver)
+        if word == "]":
+            return False
+        return not _valid_receiver(word)
+
+    def rejects_literal_member_receiver(self, i):
         receiver = (
             i - 3
             if i > 2 and self.w[i - 2 : i] == ["?", "."]
@@ -1066,18 +1087,19 @@ class _Scan:
             if i > 1 and self.w[i - 1] == "."
             else None
         )
-        if receiver is None or self.w[receiver] not in _JS_RESERVED_WORDS:
+        if receiver is None:
             return False
-        if receiver and self.w[receiver - 1] == ".":
-            return False
-        if self.call_paren(i) is not None:
+        rejected = self.literal_member_receiver(receiver)
+        rejected = rejected or receiver > 0 and self.w[receiver - 1] == "void"
+        if rejected and self.call_paren(i) is not None:
             self.missed += 1
-        return True
+        return rejected
 
     def is_call(self, i, name):
-        if name == "useScroll":
-            if self.rejects_literal_scroll_receiver(i):
+        if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate"):
+            if self.rejects_literal_member_receiver(i):
                 return False
+        if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."

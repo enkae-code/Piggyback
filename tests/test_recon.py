@@ -1118,6 +1118,52 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_applies_receiver_rule_to_every_member_call(self):
+        offset = '{offset:["start end","end start"]}'
+        rejected = (
+            ('"s".useScroll(' + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("/x/.useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("1..useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("`t`.useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("(null)?.useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("(null).useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("void 0?.useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            (r"u\u006edefined?.useScroll(" + offset + ")", "motion.useScroll(" + offset + ")"),
+            ("null?.to('.box',{duration:2})", "gsap.to('.box',{duration:2})"),
+            (
+                "null?.animate('.box',{x:1},{duration:2})",
+                "animate('.box',{x:1},{duration:2})",
+            ),
+            ("(null).to('.box',{duration:2})", "gsap.to('.box',{duration:2})"),
+        )
+        for source, accepted_source in rejected:
+            with self.subTest(source=source):
+                accepted = recon.recover([accepted_source], CAPTURE)
+                self.assertTrue(accepted["values"])
+                self.assertEqual(accepted["unvalidated"], 0)
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+        controls = (
+            "useScroll(" + offset + ")",
+            "motion.useScroll(" + offset + ")",
+            "obj.null.useScroll(" + offset + ")",
+            "this.#null.useScroll(" + offset + ")",
+            "gsap.to('.box',{duration:2})",
+            "gsap.timeline().to('.box',{duration:2})",
+            "tl[0].to('.box',{duration:2})",
+        )
+        for source in controls:
+            with self.subTest(control=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertTrue(result["values"])
+                self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_counts_unvalidated_indirect_use_scroll_calls(self):
         offset = '({offset:["start end","end start"]})'
         sources = (
