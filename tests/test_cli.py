@@ -170,6 +170,12 @@ class SkillOptionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
 
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        self.assertIn(
+            'In Windows PowerShell 5.1 or Legacy argument passing, also write each `"` '
+            'inside the value as `\\"`.',
+            skill.read_text(encoding="utf-8"),
+        )
         expected = [f"--request={value}"]
         self.assertEqual(run("Standard"), expected)
         self.assertEqual(run("Legacy", legacy_quotes=True), expected)
