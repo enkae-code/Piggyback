@@ -766,6 +766,34 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ["check-validation"],
                 )
 
+    def test_check_validation_requires_writer_summary_to_match_attempt(self):
+        url = "http://127.0.0.1:41827/"
+        text = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=False
+            ),
+            [],
+        )
+        altered = {
+            "deleted lines": text.replace(
+                "Fixed: none\nStill open: none\nUncomparable: none\n", ""
+            ),
+            "contradiction": text.replace("Still open: none", "Still open: nav_type"),
+            "reordered": text.replace(
+                "Fixed: none\nStill open: none\nUncomparable: none",
+                "Still open: none\nFixed: none\nUncomparable: none",
+            ),
+        }
+        for reason, bad_text in altered.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(bad_text), url, windows=False, plugs=False
+                    ),
+                    ["check-validation"],
+                )
+
     def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
         import hashlib
         import json
@@ -818,7 +846,8 @@ class CleanInstallParsingTests(unittest.TestCase):
             ):
                 with self.subTest(pass_name=pass_name, windows=windows):
                     text = (
-                        "# Check\n\n## Attempt 1\n\n## Differences (build → reference)\n"
+                        "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
+                        "Uncomparable: none\n\n## Differences (build → reference)\n"
                         "\nNo differences above the thresholds.\n## Impeccable detect\n"
                         + line
                         + "\nStop: no actionable gaps remain.\n"
@@ -1593,7 +1622,11 @@ class CleanInstallParsingTests(unittest.TestCase):
                 not kit_root_link and not kit_root_reparse,
             )
             for argv in engine_calls:
-                self.assertEqual(argv[argv.index("--from") + 1], engine)
+                subcommand = "doctor" if "doctor" in argv else "kit"
+                expected_prefix = ["uvx", "--from", engine, "piggyback", subcommand]
+                if subcommand == "kit" and "check" in argv:
+                    expected_prefix.append("check")
+                self.assertEqual(argv[: len(expected_prefix)], expected_prefix)
             browser_calls = [argv for argv in calls if "playwright" in argv and "install" in argv]
             self.assertEqual(len(browser_calls), int(expect_browser_install))
             if expect_browser_install:
