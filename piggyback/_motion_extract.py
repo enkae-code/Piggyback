@@ -7,6 +7,12 @@ import re
 MAX_ROWS = 256
 MAX_SOURCE = 1024 * 1024
 MAX_REPLY = 96 * 1024
+_JS_RESERVED_WORDS = frozenset(
+    "break case catch continue debugger default do else finally for function if return "
+    "switch throw try var const while with new this super class extends export import "
+    "null true false in instanceof typeof void delete enum implements interface "
+    "package private protected public static".split()
+) - {"this", "super"}
 _TIME = {"duration", "delay", "stagger"}
 _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
@@ -562,6 +568,15 @@ def _literal_key(raw):
     return _decode_key(literal) if "\\u" in literal else literal
 
 
+def _valid_receiver(receiver):
+    decoded = _decode_key(receiver) if "\\u" in receiver else receiver
+    return (
+        decoded is not None
+        and decoded.replace("$", "a").isidentifier()
+        and decoded not in _JS_RESERVED_WORDS
+    )
+
+
 class _Scan:
     def __init__(self, text):
         self.text = text
@@ -791,13 +806,40 @@ class _Scan:
 
     def gsap(self, g, t, clearly_gsap=False):
         items = self.items(g)
-        keyframed = any(key == "keyframes" for key, _, _ in items)
-        zero_duration = keyframed and any(
-            key == "duration" and self.numeric_value((a, b)) == 0 for key, a, b in items
+        keyframed, overrides_ease = self.keyframe_options(items)
+        withheld = (
+            {"duration"}
+            if keyframed
+            and any(key == "duration" and self.numeric_value((a, b)) == 0 for key, a, b in items)
+            else set()
         )
-        self.props(g, t, _GSAP - {"duration"} if zero_duration else _GSAP, "gsap")
-        self.missed += zero_duration
+        if overrides_ease and any(key == "ease" for key, _, _ in items):
+            withheld.add("ease")
+            self.missed += 1
+        self.props(g, t, _GSAP - withheld, "gsap")
+        self.missed += "duration" in withheld
         self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
+
+    def falsy_keyframes(self, keyframes):
+        a, b = keyframes
+        return a + 1 == b and (
+            self.w[a] in {"null", "false", "undefined"}
+            or _string(self.w[a]) == ""
+            or self.numeric_value(keyframes) == 0
+        )
+
+    def keyframes_override_ease(self, a, b):
+        is_object = self.object(a, b)
+        is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
+        return not (is_object or is_array) or (
+            is_object and any(key == "ease" for key, _, _ in self.items(a))
+        )
+
+    def keyframe_options(self, items):
+        keyframes = next(((a, b) for key, a, b in items if key == "keyframes"), None)
+        keyframed = keyframes is not None and not self.falsy_keyframes(keyframes)
+        overrides_ease = keyframed and self.keyframes_override_ease(*keyframes)
+        return keyframed, overrides_ease
 
     def timeline(self, g, t, clearly_gsap=False):
         self.props(g, t, {"delay"}, "gsap")
@@ -1032,7 +1074,7 @@ class _Scan:
         ):
             return None
         j = i - 6
-        if not self.w[i - 2].replace("$", "a").isidentifier():
+        if not _valid_receiver(self.w[i - 2]):
             if self.call_paren(i + 1) is not None:
                 self.missed += 1
             return None

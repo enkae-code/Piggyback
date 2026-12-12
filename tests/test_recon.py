@@ -596,6 +596,64 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(durations, [(".box", 1.5), (".box", 0.8)])
         self.assertEqual(result["unmeasured_scripts"], 0)
 
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_publishes_zero_duration_for_falsy_keyframes(self):
+        for keyframes in ("null", "false"):
+            with self.subTest(keyframes=keyframes):
+                result = recon.recover(
+                    [f"gsap.to('.box',{{duration:0,x:100,keyframes:{keyframes}}})"], CAPTURE
+                )
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                    [("duration", 0.0, "s")],
+                )
+                self.assertEqual(result["unvalidated"], 0)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_withholds_outer_ease_overridden_by_keyframes(self):
+        source = (
+            "gsap.to('.box',{duration:1,keyframes:{x:[0,100],ease:'none',"
+            "easeEach:'none'},ease:'power2.out'})"
+        )
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+            [("duration", 1.0, "s")],
+        )
+        self.assertEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_withholds_outer_ease_for_unresolved_keyframes(self):
+        result = recon.recover(
+            ["gsap.to('.box',{duration:1,keyframes:frames,ease:'power2.out'})"], CAPTURE
+        )
+        self.assertEqual([row["property"] for row in result["values"]], ["duration"])
+        self.assertEqual(result["unvalidated"], 1)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_keeps_outer_ease_for_non_overriding_keyframes(self):
+        for keyframes in ("[{x:100},{x:0}]", "{x:[0,100]}"):
+            with self.subTest(keyframes=keyframes):
+                result = recon.recover(
+                    [f"gsap.to('.box',{{duration:1,keyframes:{keyframes},ease:'power2.out'}})"],
+                    CAPTURE,
+                )
+                self.assertEqual(
+                    [(row["property"], row["value"]) for row in result["values"]],
+                    [("duration", 1.0), ("ease", "power2.out")],
+                )
+                self.assertEqual(result["unvalidated"], 0)
+
+        zero = recon.recover(
+            ["gsap.to('.box',{duration:0,x:100,keyframes:[{x:100},{x:0}]})"], CAPTURE
+        )
+        self.assertEqual(zero["values"], [])
+        self.assertEqual(zero["unvalidated"], 1)
+        self.assertEqual(zero["unmeasured_scripts"], 0)
+
     @unittest.skipIf(
         sys.platform == "win32",
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
@@ -1208,6 +1266,25 @@ raise SystemExit(main())
         result = recon.recover([';(0,"s".useScroll)'], CAPTURE)
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 0)
+        escaped = recon.recover(
+            [';(0,\\u006dotion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual(len(escaped["values"]), 1)
+        self.assertEqual(escaped["unvalidated"], 0)
+        for receiver in ("this", "$motion", "_m"):
+            with self.subTest(receiver=receiver):
+                valid = recon.recover(
+                    [f';(0,{receiver}.useScroll)({{offset:["start end","end start"]}})'], CAPTURE
+                )
+                self.assertEqual(len(valid["values"]), 1)
+                self.assertEqual(valid["unvalidated"], 0)
+        for receiver in ("null", "true", "false", "typeof"):
+            for call in ("?.(", "("):
+                with self.subTest(receiver=receiver, call=call):
+                    source = f';(0,{receiver}.useScroll){call}{{offset:["start end","end start"]}})'
+                    result = recon.recover([source], CAPTURE)
+                    self.assertEqual(result["values"], [])
+                    self.assertEqual(result["unvalidated"], 1)
 
     @unittest.skipIf(
         sys.platform == "win32",
