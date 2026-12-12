@@ -1413,6 +1413,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         doctor_output=None,
         doctor_exit=1,
         expect_browser_install=True,
+        doctor_timeout=False,
     ):
         import json
         import sys
@@ -1462,13 +1463,22 @@ class CleanInstallParsingTests(unittest.TestCase):
                     )
                 elif "doctor" in argv:
                     doctor_calls += 1
+                    if doctor_timeout and doctor_calls == 1:
+                        raise clean_install.subprocess.TimeoutExpired(
+                            argv, 300, output=doctor_output
+                        )
                     output = (
                         doctor_output
                         if doctor_output is not None and doctor_calls == 1
                         else (
-                            "browser: FAILED chromium: executable doesn't exist\n"
-                            'Install the browser with: uvx --from "piggyback-design[measure]=='
-                            f'{__version__}" playwright install chromium'
+                            "browser: FAILED chrome: BrowserType.launch: Chromium distribution "
+                            "'chrome' is not found at /opt/google/chrome/chrome; bundled chromium: "
+                            "BrowserType.launch: Executable doesn't exist at "
+                            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+                            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+                            "Install the browser with: uvx --from "
+                            f'"piggyback-design[measure]=={__version__}" '
+                            "playwright install chromium"
                         )
                         if doctor_calls == 1
                         else after_output
@@ -1627,6 +1637,58 @@ class CleanInstallParsingTests(unittest.TestCase):
             "browser: starts with sandbox (bundled chromium)", True, "installed cold"
         )
 
+    def test_main_rejects_chrome_executable_missing_when_bundled_chromium_has_no_sandbox(self):
+        mixed = (
+            "browser: FAILED chrome: executable doesn't exist; "
+            "bundled chromium: No usable sandbox!\n"
+            f'Install the browser with: uvx --from "piggyback-design[measure]=={__version__}" '
+            "playwright install chromium"
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=mixed,
+            expect_browser_install=False,
+        )
+
+    def test_main_does_not_record_cold_browser_after_doctor_timeout(self):
+        valid = (
+            "browser: FAILED chrome: executable doesn't exist; bundled chromium: "
+            "Executable doesn't exist at /tmp/chrome-headless-shell\n"
+            f'Install the browser with: uvx --from "piggyback-design[measure]=={__version__}" '
+            "playwright install chromium"
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            False,
+            "missing; browser install not run",
+            expected_status=1,
+            expected_failure="doctor-cold-browser-missing-diagnosis",
+            doctor_output=valid,
+            doctor_timeout=True,
+            expect_browser_install=False,
+        )
+
+    def test_main_accepts_hosted_doctor_bundled_chromium_missing_executable(self):
+        hosted = (
+            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' "
+            "is not found at /opt/google/chrome/chrome; bundled chromium: "
+            "BrowserType.launch: Executable doesn't exist at "
+            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+            "Install the browser with: uvx --from "
+            f'"piggyback-design[measure]=={__version__}" playwright install chromium'
+        )
+        self._main_runs_every_engine_call_from_candidate_wheel(
+            "browser: starts with sandbox (bundled chromium)",
+            True,
+            "installed cold",
+            doctor_output=hosted,
+        )
+
     def test_main_validates_check_records_on_cold_and_warm_passes(self):
         import json
         import sys
@@ -1674,8 +1736,12 @@ class CleanInstallParsingTests(unittest.TestCase):
                     elif "doctor" in argv:
                         doctor_calls += 1
                         output = (
-                            "browser: FAILED chromium: executable doesn't exist\n"
-                            f"Install the browser with: uvx --from "
+                            "browser: FAILED chrome: BrowserType.launch: Chromium distribution "
+                            "'chrome' is not found at /opt/google/chrome/chrome; bundled chromium: "
+                            "BrowserType.launch: Executable doesn't exist at "
+                            "/tmp/pb-clean/home/.cache/ms-playwright/chromium_headless_shell-1255/"
+                            "chrome-headless-shell-linux64/chrome-headless-shell\n"
+                            "Install the browser with: uvx --from "
                             f'"piggyback-design[measure]=={__version__}" '
                             "playwright install chromium"
                             if doctor_calls == 1
@@ -2078,10 +2144,14 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
             for plugs in (False, True):
                 for windows in (False, True):
-                    expected = not plugs or (
-                        status.startswith("Impeccable: skipped: unverified:")
-                        if windows
-                        else status == "ran"
+                    expected = (not windows and (not plugs or status == "ran")) or (
+                        windows
+                        and (
+                            not plugs
+                            and status.startswith("not run:")
+                            or plugs
+                            and status.startswith("skipped: unverified:")
+                        )
                     )
                     with self.subTest(output=name, plugs=plugs, windows=windows):
                         result = clean_install.check_validation_findings(
@@ -2128,13 +2198,50 @@ class CleanInstallParsingTests(unittest.TestCase):
                 text = kit_mod._check_text(
                     hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
                 )
-                with self.subTest(windows=windows, plugs=plugs):
-                    self.assertEqual(
-                        clean_install.check_validation_findings(
-                            self.check_folder(text), url, windows=windows, plugs=plugs
-                        ),
-                        [],
-                    )
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=windows, plugs=plugs
+                    ),
+                    ["check-validation"] if windows and status == "ran" else [],
+                )
+
+    def test_check_validation_rejects_windows_impeccable_count_without_plugs(self):
+        url = "http://127.0.0.1:41827/"
+        finding = kit_mod._finding(
+            {"name": "finding", "severity": "warning", "file": "index.html", "snippet": "detail"},
+            Path.cwd(),
+        )
+        report = _writer_check(url, [finding], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=False, plugs=False
+            ),
+            [],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=True, plugs=False
+            ),
+            ["check-validation"],
+        )
+        skipped = _writer_check(
+            url, [], 0, f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
+        )
+        not_run = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(not_run), url, windows=True, plugs=False
+            ),
+            [],
+        )
+        for plugs in (False, True):
+            with self.subTest(skipped=True, plugs=plugs):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(skipped), url, windows=True, plugs=plugs
+                    ),
+                    [],
+                )
 
     def test_check_validation_rejects_malformed_attempt_one_output(self):
         import json
@@ -2363,6 +2470,45 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
         linux_extra = valid.replace(count_line, count_line + "\nImpeccable: not run", 1)
         self.assertEqual(validate(linux_extra, plugs=True), ["check-validation"])
+
+    def test_check_validation_requires_marks_after_readable_records(self):
+        url = "http://127.0.0.1:41827/"
+        marked_finding = kit_mod._finding(
+            {
+                "name": "finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "color: #ffffff",
+            },
+            Path.cwd(),
+            {"palette": {"text": [{"value": "#ffffff", "share": 1}]}},
+        )
+        text = _writer_check(url, [marked_finding, kit_mod._finding(None, Path.cwd())], 2)
+
+        def validate(report, plugs=True):
+            return clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=False, plugs=plugs
+            )
+
+        self.assertEqual(validate(text), [])
+        marker_line = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:"
+        )
+        mark_start = text.index(marker_line)
+        mark_end = text.index("```\n", text.index("```page-data", mark_start)) + 4
+        mark_block = text[mark_start:mark_end]
+        moved = text[:mark_start] + text[mark_end:]
+        unreadable = moved.index("unreadable finding") + len("unreadable finding")
+        moved = moved[:unreadable] + "\n" + mark_block.rstrip("\n") + moved[unreadable:]
+        self.assertEqual(validate(moved), ["check-validation"])
+
+        not_run = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(validate(not_run, plugs=False), [])
+        status = "Impeccable: not run: impeccable not found\n"
+        extra = not_run.replace(
+            status, status + "Impeccable's own findings, a separate tool. All 0 listed.\n", 1
+        )
+        self.assertEqual(validate(extra, plugs=False), ["check-validation"])
 
     def test_check_validation_parses_writer_findings_and_sections(self):
         url = "http://127.0.0.1:41827/"
@@ -2692,7 +2838,11 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
 
     def test_cold_browser_install_uses_after_output_on_second_doctor_call(self):
-        diagnosis = "browser: FAILED chromium: executable doesn't exist"
+        diagnosis = (
+            "browser: FAILED chrome: BrowserType.launch: Chromium distribution 'chrome' "
+            "is not found at /opt/google/chrome/chrome; bundled chromium: "
+            "BrowserType.launch: Executable doesn't exist at /tmp/chrome-headless-shell"
+        )
         advice = (
             'Install the browser with: uvx --from "piggyback-design[measure]=='
             f'{__version__}" playwright install chromium'
