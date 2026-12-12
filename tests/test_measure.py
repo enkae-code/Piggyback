@@ -113,6 +113,9 @@ class FakePage:
     def goto(self, url, **_):
         return types.SimpleNamespace(status=200)
 
+    def on(self, *_):
+        pass
+
     def evaluate(self, script):
         if "playState" in script:
             return {"still_running": 0, "groups": []}

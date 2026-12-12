@@ -34,6 +34,34 @@ def serve(hits=None, host="127.0.0.1", port=0):
         def do_GET(self):
             if hits is not None:
                 hits.append(self.path)
+            if self.path == "/late-404-start":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"<!doctype html><script>"
+                    b"setTimeout(() => location.href='/late-404', 50)</script>"
+                )
+                return
+            if self.path == "/late-404":
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b"not found")
+                return
+            if self.path == "/redirect-to-ok":
+                self.send_response(302)
+                self.send_header("Location", "/plain.html")
+                self.end_headers()
+                return
+            if self.path == "/push-state":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"<!doctype html><script>"
+                    b"setTimeout(() => history.pushState({}, '', '/pushed'), 50)</script>"
+                )
+                return
             if self.path == "/bounce":
                 self.send_response(302)
                 self.send_header("Location", "http://10.0.0.1/")
@@ -581,6 +609,23 @@ class MeasureIntegration(unittest.TestCase):
             with self.assertRaises(MeasureError):
                 measure(f"{self.base}/late-redirect.html", allow_loopback=True, screenshot=shot)
             self.assertFalse(shot.exists())
+
+    def test_late_same_host_404_is_refused_and_leaves_no_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            with self.assertRaisesRegex(MeasureError, "page answered HTTP 404"):
+                measure(f"{self.base}/late-404-start", allow_loopback=True, screenshot=shot)
+            self.assertFalse(shot.exists())
+
+    def test_initial_same_host_redirect_records_the_final_200(self):
+        result = measure(f"{self.base}/redirect-to-ok", allow_loopback=True)
+        self.assertEqual(result["capture"]["status"], 200)
+        self.assertTrue(result["capture"]["final_url"].endswith("/plain.html"))
+
+    def test_same_document_push_state_does_not_change_the_response_receipt(self):
+        result = measure(f"{self.base}/push-state", allow_loopback=True)
+        self.assertEqual(result["capture"]["status"], 200)
+        self.assertTrue(result["capture"]["final_url"].endswith("/pushed"))
 
     def test_websocket_to_private_range_is_refused(self):
         result = measure(f"{self.base}/socket.html", allow_loopback=True)
