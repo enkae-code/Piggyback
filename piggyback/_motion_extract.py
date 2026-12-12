@@ -820,24 +820,25 @@ class _Scan:
         self.missed += "duration" in withheld
         self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
 
+    def falsy_keyframes(self, keyframes):
+        a, b = keyframes
+        return a + 1 == b and (
+            self.w[a] in {"null", "false", "undefined"}
+            or _string(self.w[a]) == ""
+            or self.numeric_value(keyframes) == 0
+        )
+
+    def keyframes_override_ease(self, a, b):
+        is_object = self.object(a, b)
+        is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
+        return not (is_object or is_array) or (
+            is_object and any(key == "ease" for key, _, _ in self.items(a))
+        )
+
     def keyframe_options(self, items):
         keyframes = next(((a, b) for key, a, b in items if key == "keyframes"), None)
-        keyframed = keyframes is not None and not (
-            keyframes[0] + 1 == keyframes[1]
-            and (
-                self.w[keyframes[0]] in {"null", "false", "undefined"}
-                or _string(self.w[keyframes[0]]) == ""
-                or self.numeric_value(keyframes) == 0
-            )
-        )
-        overrides_ease = False
-        if keyframed:
-            a, b = keyframes
-            is_object = self.object(a, b)
-            is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
-            overrides_ease = not (is_object or is_array) or (
-                is_object and any(key == "ease" for key, _, _ in self.items(a))
-            )
+        keyframed = keyframes is not None and not self.falsy_keyframes(keyframes)
+        overrides_ease = keyframed and self.keyframes_override_ease(*keyframes)
         return keyframed, overrides_ease
 
     def timeline(self, g, t, clearly_gsap=False):
