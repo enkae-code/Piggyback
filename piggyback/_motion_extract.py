@@ -806,13 +806,39 @@ class _Scan:
 
     def gsap(self, g, t, clearly_gsap=False):
         items = self.items(g)
-        keyframed = any(key == "keyframes" for key, _, _ in items)
-        zero_duration = keyframed and any(
-            key == "duration" and self.numeric_value((a, b)) == 0 for key, a, b in items
+        keyframed, overrides_ease = self.keyframe_options(items)
+        withheld = (
+            {"duration"}
+            if keyframed
+            and any(key == "duration" and self.numeric_value((a, b)) == 0 for key, a, b in items)
+            else set()
         )
-        self.props(g, t, _GSAP - {"duration"} if zero_duration else _GSAP, "gsap")
-        self.missed += zero_duration
+        if overrides_ease and any(key == "ease" for key, _, _ in items):
+            withheld.add("ease")
+            self.missed += 1
+        self.props(g, t, _GSAP - withheld, "gsap")
+        self.missed += "duration" in withheld
         self.gsap_nested(g, t, clearly_gsap, keyframed=keyframed)
+
+    def keyframe_options(self, items):
+        keyframes = next(((a, b) for key, a, b in items if key == "keyframes"), None)
+        keyframed = keyframes is not None and not (
+            keyframes[0] + 1 == keyframes[1]
+            and (
+                self.w[keyframes[0]] in {"null", "false", "undefined"}
+                or _string(self.w[keyframes[0]]) == ""
+                or self.numeric_value(keyframes) == 0
+            )
+        )
+        overrides_ease = False
+        if keyframed:
+            a, b = keyframes
+            is_object = self.object(a, b)
+            is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
+            overrides_ease = not (is_object or is_array) or (
+                is_object and any(key == "ease" for key, _, _ in self.items(a))
+            )
+        return keyframed, overrides_ease
 
     def timeline(self, g, t, clearly_gsap=False):
         self.props(g, t, {"delay"}, "gsap")
