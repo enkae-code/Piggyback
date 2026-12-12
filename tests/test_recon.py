@@ -1362,3 +1362,58 @@ raise SystemExit(main())
         )
         self.assertEqual(keyed["values"][0]["value"], 1.0)
         self.assertEqual(keyed["unvalidated"], 0)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_withholds_outer_ease_for_unreadable_keyframe_objects(self):
+        cases = (
+            "{ '0%':{x:0}, '100%':{x:100}, ease:'none' }",
+            "{x:[0,100], ...opts}",
+            "{x:[0,100], ['ease']:'none'}",
+        )
+        for keyframes in cases:
+            with self.subTest(keyframes=keyframes):
+                accepted = recon.recover(
+                    [f"gsap.to('.box',{{duration:2,keyframes:{keyframes},ease:'power2.out'}})"],
+                    CAPTURE,
+                )
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in accepted["values"]],
+                    [("duration", 2.0, "s")],
+                )
+                self.assertEqual(accepted["unvalidated"], 2)
+                self.assertEqual(accepted["unmeasured_scripts"], 0)
+
+        controls = (
+            ("{x:[0,100], ease:'none'}", [("duration", 2.0, "s")], 1),
+            ("{x:[0,100]}", [("duration", 2.0, "s"), ("ease", "power2.out", "name")], 0),
+        )
+        for keyframes, expected, missed in controls:
+            with self.subTest(control=keyframes):
+                result = recon.recover(
+                    [f"gsap.to('.box',{{duration:2,keyframes:{keyframes},ease:'power2.out'}})"],
+                    CAPTURE,
+                )
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                    expected,
+                )
+                self.assertEqual(result["unvalidated"], missed)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_treats_all_numeric_zero_keyframes_as_absent(self):
+        for keyframes in ("0.0", ".0", "0e-1", "-0", "(0)", "0"):
+            with self.subTest(keyframes=keyframes):
+                source = f"gsap.to('.box',{{duration:0,x:100,keyframes:{keyframes}}})"
+                accepted = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in accepted["values"]],
+                    [("duration", 0.0, "s")],
+                )
+                self.assertEqual(accepted["unvalidated"], 0)
+                self.assertEqual(accepted["unmeasured_scripts"], 0)
+
+        truthy = recon.recover(["gsap.to('.box',{duration:0,x:100,keyframes:[{x:100}]})"], CAPTURE)
+        self.assertEqual(truthy["values"], [])
+        self.assertEqual(truthy["unvalidated"], 1)
+        self.assertEqual(truthy["unmeasured_scripts"], 0)
