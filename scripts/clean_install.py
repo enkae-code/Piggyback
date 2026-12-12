@@ -418,22 +418,26 @@ def check_validation_findings(raw, url, windows, *, plugs):
             and int(match.group(3)) == total
         )
     allowed = {status_index, terminal_index}
-    has_record = False
+    mark_indices = set()
+    previous_item = None
     for i in top:
         if i in allowed or not lines[i].strip():
             continue
         if lines[i].startswith(("Borrow conflict:", "Possible borrow conflict:")):
-            if not has_record or i + 1 not in page_data:
+            if (
+                previous_item not in section_records and previous_item not in mark_indices
+            ) or i + 1 not in page_data:
                 return invalid
             allowed.add(i)
-        elif i in section_records:
-            has_record = True
-        elif re.fullmatch(r"(?:Stop|Next): .+", lines[i]):
-            return invalid
-        elif lines[i] != "unreadable finding":
-            return invalid
-        else:
+            mark_indices.add(i)
+            previous_item = i
+        elif lines[i] == "unreadable finding":
             allowed.add(i)
+            previous_item = i
+        elif i in section_records:
+            previous_item = i
+        else:
+            return invalid
     return [] if valid_count else invalid
 
 

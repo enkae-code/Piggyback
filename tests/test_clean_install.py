@@ -2430,6 +2430,45 @@ class CleanInstallParsingTests(unittest.TestCase):
         linux_extra = valid.replace(count_line, count_line + "\nImpeccable: not run", 1)
         self.assertEqual(validate(linux_extra, plugs=True), ["check-validation"])
 
+    def test_check_validation_requires_marks_after_readable_records(self):
+        url = "http://127.0.0.1:41827/"
+        marked_finding = kit_mod._finding(
+            {
+                "name": "finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "color: #ffffff",
+            },
+            Path.cwd(),
+            {"palette": {"text": [{"value": "#ffffff", "share": 1}]}},
+        )
+        text = _writer_check(url, [marked_finding, kit_mod._finding(None, Path.cwd())], 2)
+
+        def validate(report, plugs=True):
+            return clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=False, plugs=plugs
+            )
+
+        self.assertEqual(validate(text), [])
+        marker_line = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:"
+        )
+        mark_start = text.index(marker_line)
+        mark_end = text.index("```\n", text.index("```page-data", mark_start)) + 4
+        mark_block = text[mark_start:mark_end]
+        moved = text[:mark_start] + text[mark_end:]
+        unreadable = moved.index("unreadable finding") + len("unreadable finding")
+        moved = moved[:unreadable] + "\n" + mark_block.rstrip("\n") + moved[unreadable:]
+        self.assertEqual(validate(moved), ["check-validation"])
+
+        not_run = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(validate(not_run, plugs=False), [])
+        status = "Impeccable: not run: impeccable not found\n"
+        extra = not_run.replace(
+            status, status + "Impeccable's own findings, a separate tool. All 0 listed.\n", 1
+        )
+        self.assertEqual(validate(extra, plugs=False), ["check-validation"])
+
     def test_check_validation_parses_writer_findings_and_sections(self):
         url = "http://127.0.0.1:41827/"
         stage = Path.cwd()
