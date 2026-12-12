@@ -2144,10 +2144,14 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
             for plugs in (False, True):
                 for windows in (False, True):
-                    expected = not plugs or (
-                        status.startswith("Impeccable: skipped: unverified:")
-                        if windows
-                        else status == "ran"
+                    expected = (not windows and (not plugs or status == "ran")) or (
+                        windows
+                        and (
+                            not plugs
+                            and status.startswith("not run:")
+                            or plugs
+                            and status.startswith("skipped: unverified:")
+                        )
                     )
                     with self.subTest(output=name, plugs=plugs, windows=windows):
                         result = clean_install.check_validation_findings(
@@ -2194,13 +2198,50 @@ class CleanInstallParsingTests(unittest.TestCase):
                 text = kit_mod._check_text(
                     hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
                 )
-                with self.subTest(windows=windows, plugs=plugs):
-                    self.assertEqual(
-                        clean_install.check_validation_findings(
-                            self.check_folder(text), url, windows=windows, plugs=plugs
-                        ),
-                        [],
-                    )
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(text), url, windows=windows, plugs=plugs
+                    ),
+                    ["check-validation"] if windows and status == "ran" else [],
+                )
+
+    def test_check_validation_rejects_windows_impeccable_count_without_plugs(self):
+        url = "http://127.0.0.1:41827/"
+        finding = kit_mod._finding(
+            {"name": "finding", "severity": "warning", "file": "index.html", "snippet": "detail"},
+            Path.cwd(),
+        )
+        report = _writer_check(url, [finding], 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=False, plugs=False
+            ),
+            [],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(report), url, windows=True, plugs=False
+            ),
+            ["check-validation"],
+        )
+        skipped = _writer_check(
+            url, [], 0, f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
+        )
+        not_run = _writer_check(url, [], 0, "not run: impeccable not found")
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(not_run), url, windows=True, plugs=False
+            ),
+            [],
+        )
+        for plugs in (False, True):
+            with self.subTest(skipped=True, plugs=plugs):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(skipped), url, windows=True, plugs=plugs
+                    ),
+                    [],
+                )
 
     def test_check_validation_rejects_malformed_attempt_one_output(self):
         import json

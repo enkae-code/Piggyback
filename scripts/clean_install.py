@@ -381,7 +381,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
             if attempt.get("warnings") == 0 and len(content) == 2 and not section_records
             else invalid
         )
-    if windows and plugs:
+    if windows:
         return invalid
 
     count_line = lines[status_index]
