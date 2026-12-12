@@ -1058,20 +1058,26 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
+    def rejects_literal_scroll_receiver(self, i):
+        receiver = (
+            i - 3
+            if i > 2 and self.w[i - 2 : i] == ["?", "."]
+            else i - 2
+            if i > 1 and self.w[i - 1] == "."
+            else None
+        )
+        if receiver is None or self.w[receiver] not in _JS_RESERVED_WORDS:
+            return False
+        if receiver and self.w[receiver - 1] == ".":
+            return False
+        if self.call_paren(i) is not None:
+            self.missed += 1
+        return True
+
     def is_call(self, i, name):
         if name == "useScroll":
-            receiver = (
-                i - 3
-                if i > 2 and self.w[i - 2 : i] == ["?", "."]
-                else i - 2
-                if i > 1 and self.w[i - 1] == "."
-                else None
-            )
-            if receiver is not None and self.w[receiver] in _JS_RESERVED_WORDS:
-                if receiver == 0 or self.w[receiver - 1] != ".":
-                    if self.call_paren(i) is not None:
-                        self.missed += 1
-                    return False
+            if self.rejects_literal_scroll_receiver(i):
+                return False
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
