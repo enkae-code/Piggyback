@@ -1208,6 +1208,25 @@ raise SystemExit(main())
         result = recon.recover([';(0,"s".useScroll)'], CAPTURE)
         self.assertEqual(result["values"], [])
         self.assertEqual(result["unvalidated"], 0)
+        escaped = recon.recover(
+            [';(0,\\u006dotion.useScroll)({offset:["start end","end start"]})'], CAPTURE
+        )
+        self.assertEqual(len(escaped["values"]), 1)
+        self.assertEqual(escaped["unvalidated"], 0)
+        for receiver in ("this", "$motion", "_m"):
+            with self.subTest(receiver=receiver):
+                valid = recon.recover(
+                    [f';(0,{receiver}.useScroll)({{offset:["start end","end start"]}})'], CAPTURE
+                )
+                self.assertEqual(len(valid["values"]), 1)
+                self.assertEqual(valid["unvalidated"], 0)
+        for receiver in ("null", "true", "false", "typeof"):
+            for call in ("?.(", "("):
+                with self.subTest(receiver=receiver, call=call):
+                    source = f';(0,{receiver}.useScroll){call}{{offset:["start end","end start"]}})'
+                    result = recon.recover([source], CAPTURE)
+                    self.assertEqual(result["values"], [])
+                    self.assertEqual(result["unvalidated"], 1)
 
     @unittest.skipIf(
         sys.platform == "win32",

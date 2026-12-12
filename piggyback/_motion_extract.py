@@ -7,6 +7,12 @@ import re
 MAX_ROWS = 256
 MAX_SOURCE = 1024 * 1024
 MAX_REPLY = 96 * 1024
+_JS_RESERVED_WORDS = frozenset(
+    "break case catch continue debugger default do else finally for function if return "
+    "switch throw try var const while with new this super class extends export import "
+    "null true false in instanceof typeof void delete enum implements interface "
+    "package private protected public static".split()
+) - {"this", "super"}
 _TIME = {"duration", "delay", "stagger"}
 _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
@@ -562,6 +568,15 @@ def _literal_key(raw):
     return _decode_key(literal) if "\\u" in literal else literal
 
 
+def _valid_receiver(receiver):
+    decoded = _decode_key(receiver) if "\\u" in receiver else receiver
+    return (
+        decoded is not None
+        and decoded.replace("$", "a").isidentifier()
+        and decoded not in _JS_RESERVED_WORDS
+    )
+
+
 class _Scan:
     def __init__(self, text):
         self.text = text
@@ -1032,7 +1047,7 @@ class _Scan:
         ):
             return None
         j = i - 6
-        if not self.w[i - 2].replace("$", "a").isidentifier():
+        if not _valid_receiver(self.w[i - 2]):
             if self.call_paren(i + 1) is not None:
                 self.missed += 1
             return None
