@@ -304,6 +304,9 @@ class KitCheckTests(unittest.TestCase):
         build["anchors"]["heading"] = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
         self.assertIsNone(build["anchors"]["heading"]["tag"])
         reference["anchors"]["heading"]["font_size"] = "14px"
+        compared = kit.compare(reference, build, set())
+        self.assertIn("heading_type", compared["open"])
+        self.assertEqual(compared["diffs"].count('unknown tag "Build heading"'), 1)
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
