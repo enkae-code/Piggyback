@@ -133,6 +133,54 @@ class SkillOptionTests(unittest.TestCase):
         # Doubling only the ASCII quote, the old rule, does not survive PowerShell.
         self.assertNotEqual(argv_through_powershell("'"), expected)
 
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
+    def test_skill_powershell_rule_round_trips_quotes_in_standard_and_legacy_modes(self):
+        value = "Use 'Start' and ’Begin’ as the \"label\""
+        script = "import json, sys; print(json.dumps(sys.argv[1:]))"
+
+        def run(mode, legacy_quotes=False):
+            quoted = (
+                "'"
+                + "".join(
+                    (
+                        r"\""
+                        if legacy_quotes and c == '"'
+                        else c * 2
+                        if c in self.POWERSHELL_QUOTES
+                        else c
+                    )
+                    for c in value
+                )
+                + "'"
+            )
+            words = [
+                "&",
+                "'" + sys.executable + "'",
+                "-c",
+                "'" + script + "'",
+                f"--request={quoted}",
+            ]
+            command = "$PSNativeCommandArgumentPassing='" + mode + "'; " + " ".join(words)
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        self.assertIn(
+            'In Windows PowerShell 5.1 or Legacy argument passing, also write each `"` '
+            'inside the value as `\\"`.',
+            skill.read_text(encoding="utf-8"),
+        )
+        expected = [f"--request={value}"]
+        self.assertEqual(run("Standard"), expected)
+        self.assertEqual(run("Legacy", legacy_quotes=True), expected)
+        self.assertNotEqual(run("Legacy"), expected)
+
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")

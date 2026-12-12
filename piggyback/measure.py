@@ -893,6 +893,31 @@ def _page_viewport(page):
     return {"window": list(window), "layout_width": values[2], "dpr": values[3]}
 
 
+def _main_frame_navigation_responses(page):
+    responses = []
+
+    def record(response):
+        request = response.request
+        if request.is_navigation_request() and request.frame == page.main_frame:
+            responses.append(response)
+
+    page.on("response", record)
+    return responses
+
+
+def _checked_navigation_status(status, response, navigation_responses, req, page, tmp):
+    if navigation_responses and navigation_responses[-1] is not response:
+        status = navigation_responses[-1].status
+    try:
+        _refuse_if_moved(status, req, page, tmp)
+    except MeasureError as exc:
+        if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
+            with contextlib.suppress(OSError):
+                Path(req["screenshot"]).unlink(missing_ok=True)
+        raise
+    return status
+
+
 def _capture_page(req, tmp):
     from playwright.sync_api import sync_playwright
 
@@ -914,6 +939,7 @@ def _capture_page(req, tmp):
             ctx.route("**/*", guard)
             ctx.add_init_script(NO_WEBRTC)
             page = ctx.new_page()
+            navigation_responses = _main_frame_navigation_responses(page)
             response = page.goto(req["url"], wait_until="load", timeout=NAV_MS)
             status = response.status if response else None
             _refuse_if_moved(status, req, page, tmp)
@@ -922,13 +948,9 @@ def _capture_page(req, tmp):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
             effective_viewport = _page_viewport(page)
             fingerprint = _capture_motion(page, tmp, req.get("evidence"))
-            try:
-                _refuse_if_moved(status, req, page, tmp)  # a script may redirect while it settles
-            except MeasureError as exc:
-                if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
-                    with contextlib.suppress(OSError):
-                        Path(req["screenshot"]).unlink(missing_ok=True)
-                raise
+            status = _checked_navigation_status(
+                status, response, navigation_responses, req, page, tmp
+            )
             captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             receipt = {
                 "status": status,
