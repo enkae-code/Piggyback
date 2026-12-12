@@ -8,6 +8,7 @@ import unicodedata
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT = 60
+FONT_MAX = 64
 MARKDOWN = re.compile(r"([\\`*_\[\]<>|#~!])")
 PX = re.compile(r"-?\d+(?:\.\d+)?px")
 RGB = re.compile(r"rgba?\([\d.,\s/%]{1,80}\)")
@@ -350,7 +351,7 @@ def _font_token(raw):
     name = raw.strip(" ")
     if name[:1] in ("'", '"') and name.endswith(name[0]):
         name = name[1:-1]
-    if not 1 <= len(name) <= 64 or INVISIBLE.search(name) or COMMAND_WORDS.search(name):
+    if not 1 <= len(name) <= FONT_MAX or INVISIBLE.search(name) or COMMAND_WORDS.search(name):
         return None
     return name if all(c.isalpha() or c.isdigit() or c in " ._-" for c in name) else None
 

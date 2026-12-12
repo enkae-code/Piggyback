@@ -721,7 +721,7 @@ def _complete_family(text, family, cut):
 def _font_marks(fonts, font_text):
     return [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
-        f"{fingerprints.page_data(family, preserve_spaces=True)}"
+        f"{fingerprints.page_data(family, limit=fingerprints.FONT_MAX, preserve_spaces=True)}"
         for family in fonts
         if any(_complete_family(text, family, cut) for text, cut in font_text)
     ]
