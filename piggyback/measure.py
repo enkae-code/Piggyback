@@ -906,9 +906,12 @@ def _main_frame_navigation_responses(page):
 
 
 def _checked_navigation_status(status, response, navigation_responses, req, page, tmp):
-    if navigation_responses and navigation_responses[-1] is not response:
-        status = navigation_responses[-1].status
+    response_index = next(
+        (index for index, item in enumerate(navigation_responses) if item is response), None
+    )
     try:
+        if response_index is not None and navigation_responses[response_index + 1 :]:
+            raise MeasureError(NAVIGATED, kind="load", status=status, final_url=page.url)
         _refuse_if_moved(status, req, page, tmp)
     except MeasureError as exc:
         if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
