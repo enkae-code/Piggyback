@@ -1502,6 +1502,7 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("heading_type", results[2]["uncomparable"])
         self.assertNotIn("heading_type", results[3]["fixed"])
         self.assertIn("heading_type", results[3]["uncomparable"])
+        self.assertIn("heading_type", results[4]["fixed"])
 
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its
