@@ -341,6 +341,106 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn(f"```page-data\n{line}\n```", text)
         self.assertEqual(text.count("#fff <div"), 1)
 
+    def test_check_marks_the_full_accepted_long_font_family(self):
+        family = "A" * 60 + "Two"
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": family, "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        item = {
+            "name": f"Overused font: {family}",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": family,
+        }
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps([{json.dumps(item)}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        finding = f"{item['name']} (warning) at index.html: {family}"
+        fence = f"```page-data\n{finding}\n```"
+        mark = (
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            f"```page-data\n{family}\n```"
+        )
+        self.assertIn(fence, text)
+        self.assertIn(mark, text)
+
+    def test_check_marks_distinct_fonts_with_a_shared_sixty_character_prefix(self):
+        families = ["A" * 60 + suffix for suffix in ("One", "Two")]
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": family, "share": 0.5} for family in families]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        items = [
+            {
+                "name": f"Overused font: {family}",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": family,
+            }
+            for family in families
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        expected_marks = [
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            f"```page-data\n{family}\n```"
+            for family in families
+        ]
+        for index, family in enumerate(families):
+            mark = expected_marks[index]
+            finding = f"Overused font: {family} (warning) at index.html: {family}"
+            self.assertIn(f"```page-data\n{finding}\n```", text)
+            self.assertIn(mark, text)
+        self.assertEqual(
+            text.count("Borrow conflict: the reference's frozen fingerprint.json uses this font:"),
+            2,
+        )
+        self.assertNotEqual(expected_marks[0], expected_marks[1])
+
+    def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):
+        accepted = "A" * 63 + "B"
+        rejected = "A" * 64 + "B"
+        self.assertEqual(fp.primary_font(accepted), accepted)
+        self.assertIsNone(fp.primary_font(rejected))
+
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": accepted, "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        item = {"name": accepted, "severity": "warning", "file": "index.html", "snippet": accepted}
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps([{json.dumps(item)}]))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        self.assertIn(f"```page-data\n{accepted} (warning) at index.html: {accepted}\n```", text)
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            f"```page-data\n{accepted}\n```",
+            text,
+        )
+
     def test_the_frozen_reference_is_never_refreshed(self):
         before = (self.kit / "fingerprint.json").read_bytes()
         self.check()
@@ -1383,22 +1483,26 @@ class KitCheckTests(unittest.TestCase):
             (load("ref.json"), None, None, False),
             (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", True),
             (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", False),
+            (load("ref.json"), "html:1>body:1>main:1>h1:1", "B", False),
         ):
             if path is None:
                 data["anchors"].pop("heading", None)
             else:
                 data["anchors"]["heading"].update(path=path, text=text, repeated=repeated)
             pages.append(data)
-        before, prior = set(), None
+        before, prior, anchor_repeated = set(), None, set()
         results = []
         for page in pages:
-            found = kit.compare(ref, page, before, prior)
+            found = kit.compare(ref, page, before, prior, anchor_repeated)
             results.append(found)
             before = kit.tracked_differences(found)
             prior = found["anchors"]
+            anchor_repeated = found["anchor_repeated"]
         self.assertIn("heading_type", results[1]["tracked"])
         self.assertIn("heading_type", results[2]["uncomparable"])
-        self.assertIn("heading_type", results[3]["fixed"])
+        self.assertNotIn("heading_type", results[3]["fixed"])
+        self.assertIn("heading_type", results[3]["uncomparable"])
+        self.assertIn("heading_type", results[4]["fixed"])
 
     def _projected_heading_attempt(self, extra):
         """A second attempt whose heading label, as the browser sent it, carries extra after its

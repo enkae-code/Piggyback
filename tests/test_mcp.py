@@ -380,9 +380,29 @@ class Tools(unittest.TestCase):
         self.assertIn("Heading type (size and line spacing of the main heading)", third)
 
     def test_refresh_clears_live_reference_repetition_state(self):
-        self.session.anchor_repeated = {"heading_type"}
-        exchange(self.session, call("get_brief", {"refresh": True}))
-        self.assertEqual(self.session.anchor_repeated, set())
+        ref = load("ref.json")
+        repeated = load("build.json")
+        repeated["anchors"]["heading"].update(
+            text=ref["anchors"]["heading"]["text"],
+            path="html:1>body:1>main:1>h1:1",
+            repeated=True,
+        )
+        unique = copy.deepcopy(ref)
+        unique["anchors"]["heading"]["path"] = "html:1>body:1>main:1>h1:1"
+        self.fake.ref = ref
+        self.fake.build = copy.deepcopy(repeated)
+        session = mcp.Session([REF_URL], BUILD_URL, self.fake)
+        first = exchange(session, call("check"))[0]["result"]
+        self.assertFalse(first["isError"])
+        self.assertEqual(session.anchor_repeated, {"heading_type"})
+        reads_before_refresh = sum(url == REF_URL for url, _ in self.fake.calls)
+
+        result = exchange(session, call("get_brief", {"refresh": True}))[0]["result"]
+
+        self.assertFalse(result["isError"])
+        reads_after_refresh = sum(url == REF_URL for url, _ in self.fake.calls)
+        self.assertEqual(reads_after_refresh - reads_before_refresh, len(session.refs))
+        self.assertEqual(session.anchor_repeated, set())
 
     def test_a_build_without_the_anchor_does_not_mark_its_concept_fixed(self):
         exchange(self.session, call("check"))  # heading differs
