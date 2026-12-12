@@ -142,7 +142,7 @@ def browser_status(output):
     return line, label.group(1) if label else None
 
 
-def browser_outcome(cold, install_record, after):
+def browser_outcome(cold, install_record, after, after_exit_code=None):
     cold_line, cold_label = browser_status(cold)
     present = (
         cold_line is not None
@@ -163,14 +163,19 @@ def browser_outcome(cold, install_record, after):
         return "missing, and the browser install failed", False
     after_line, after_label = browser_status(after)
     if (
-        after_line is not None
+        after_exit_code == 0
+        and after_line is not None
         and after_label is not None
         and after_label.partition(",")[0].strip() == "bundled chromium"
     ):
         return "installed cold", True
     if after_line is not None and after_line.startswith("browser: starts with sandbox"):
+        if after_exit_code != 0:
+            return "installed, but doctor did not confirm the browser after install", False
         name = after_label or "unnamed"
         return f"installed, but a different browser ({name}) started after install", False
+    if after_exit_code != 0 or after_exit_code is None:
+        return "installed, but doctor did not confirm the browser after install", False
     return "installed, but the browser did not start after install", False
 
 
@@ -291,6 +296,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
     fence = None
     records = set()
     page_data = set()
+    closing_fences = set()
     for index, line in enumerate(lines[:footer]):
         if fence is not None:
             if re.fullmatch(r"`{3,}page-data", line):
@@ -298,6 +304,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
             structure[index] = False
             if line == fence:
                 fence = None
+                closing_fences.add(index)
             continue
         opening = re.fullmatch(r"(`{3,})page-data", line)
         if opening is None:
@@ -388,15 +395,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
     prefix = "Impeccable's own findings, a separate tool from Piggyback's reference check. "
     match = re.fullmatch(re.escape(prefix) + r"(?:All (\d+)|(\d+) of (\d+)) listed\.", count_line)
     if match is None:
-        if (
-            plugs
-            or not lines[status_index].startswith(
-                ("Impeccable: not run: ", "Impeccable: skipped: ")
-            )
-            or attempt.get("warnings") != 0
-        ):
-            return invalid
-        return [] if len(content) == 2 else invalid
+        return invalid
     if not isinstance(attempt.get("warnings"), int):
         return invalid
     total = attempt["warnings"]
@@ -425,8 +424,10 @@ def check_validation_findings(raw, url, windows, *, plugs):
             continue
         if lines[i].startswith(("Borrow conflict:", "Possible borrow conflict:")):
             if (
-                previous_item not in section_records and previous_item not in mark_indices
-            ) or i + 1 not in page_data:
+                (previous_item not in section_records and previous_item not in mark_indices)
+                or i - 1 not in closing_fences | mark_indices
+                or i + 1 not in page_data
+            ):
                 return invalid
             allowed.add(i)
             mark_indices.add(i)
@@ -719,6 +720,7 @@ def _main():
                 else:
                     step("plug-" + argv[-1].split("@")[0], [npm, *argv[1:]], timeout=900)
     after = step("doctor-after", doctor_cmd, timeout=300) if doctor_cmd else ""
+    after_exit_code = records[-1]["exit_code"] if doctor_cmd else None
     after_line, after_label = browser_status(after)
     if not (
         after_line is not None
@@ -918,7 +920,9 @@ def _main():
     server.server_close()
 
     browser_install = next(record for record in records if record["name"] == "browser-install")
-    browser_report_text, browser_is_cold = browser_outcome(cold, browser_install, after)
+    browser_report_text, browser_is_cold = browser_outcome(
+        cold, browser_install, after, after_exit_code
+    )
     summary = {
         "version": version,
         "environment_keys": sorted(env),
