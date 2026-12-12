@@ -837,7 +837,8 @@ def _capture(req):
         return result
     finally:
         if tmp:
-            Path(tmp).unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                Path(tmp).unlink(missing_ok=True)
 
 
 def _pinned(req):
@@ -925,7 +926,8 @@ def _capture_page(req, tmp):
                 _refuse_if_moved(status, req, page, tmp)  # a script may redirect while it settles
             except MeasureError as exc:
                 if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
-                    Path(req["screenshot"]).unlink(missing_ok=True)
+                    with contextlib.suppress(OSError):
+                        Path(req["screenshot"]).unlink(missing_ok=True)
                 raise
             captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             receipt = {
@@ -1268,7 +1270,8 @@ def _capture_scroll(ctx, req, first_page):
         raise
     finally:
         for tmp, _ in pending:
-            Path(tmp).unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                Path(tmp).unlink(missing_ok=True)
     return {
         "version": 1,
         "viewport": {"width": width, "height": height},

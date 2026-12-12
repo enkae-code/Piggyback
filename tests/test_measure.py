@@ -531,6 +531,35 @@ class ScreenshotPublishTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE)
         self.assertEqual(sorted(path.name for path in self.out.iterdir()), ["screenshot.png"])
 
+    def test_worker_rename_and_temp_cleanup_errors_keep_output_unwritable(self):
+        self.shot.mkdir()
+        out = io.StringIO()
+        request = {
+            "url": "https://ref.example/",
+            "viewport": [1440, 900],
+            "loopback": None,
+            "screenshot": str(self.shot),
+            "failure_screenshot": True,
+        }
+        page = FakePage(lambda *_: None)
+        page.goto = lambda *_args, **_kwargs: types.SimpleNamespace(status=404)
+        browser = FakeBrowser(page)
+        browser.page.output_path = self.shot
+        api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+        fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+        with (
+            mock.patch.dict(sys.modules, fake_modules),
+            mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+            mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+            mock.patch("piggyback.measure.os.replace", side_effect=OSError("rename failed")),
+            mock.patch("piggyback.measure.os.unlink", side_effect=OSError("cleanup failed")),
+            mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))),
+            mock.patch.object(sys, "stdout", out),
+            mock.patch.object(measure_mod.signal, "signal"),
+        ):
+            self.assertEqual(measure_mod._worker(), 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], measure_mod.OUTPUT_UNWRITABLE)
+
     def test_late_output_error_keeps_existing_screenshot_bytes(self):
         self.shot.write_bytes(b"OLD PNG")
         writes = 0
@@ -602,6 +631,38 @@ class ScreenshotPublishTests(unittest.TestCase):
                 measure_mod._capture(request)
         self.assertFalse(self.shot.exists())
         self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_late_load_refusal_survives_destination_removal_failure(self):
+        self.shot.mkdir()
+
+        def move_after_capture(page, _path):
+            page.url = "https://other.example/"
+
+        page = FakePage(move_after_capture)
+        browser = FakeBrowser(page)
+        browser.page.output_path = self.shot
+        api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+        fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+        request = {
+            "url": URL,
+            "viewport": [1440, 900],
+            "loopback": None,
+            "screenshot": str(self.shot),
+            "failure_screenshot": False,
+        }
+        with (
+            mock.patch.dict(sys.modules, fake_modules),
+            mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+            mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+        ):
+            with self.assertRaises(MeasureError) as caught:
+                measure_mod._capture(request)
+        self.assertEqual(caught.exception.kind, "load")
+        self.assertEqual(
+            str(caught.exception),
+            "page redirected to another host: ask the user for the address to measure",
+        )
+        self.assertTrue(self.shot.is_dir())
 
     def test_a_failed_capture_leaves_no_temp_and_no_screenshot(self):
         def partial_then_fail(page, path):
@@ -721,6 +782,23 @@ class ScrollPublishTests(unittest.TestCase):
                 sorted(path.name for path in frames.iterdir()),
                 sorted(f"frame-{i}{suffix}.png" for i in range(2) for suffix in ("", "-arrival")),
             )
+
+    def test_scroll_temp_cleanup_failure_keeps_output_unwritable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp) / "scroll"
+            frames.mkdir()
+            (frames / "frame-0.png").mkdir()
+            with (
+                mock.patch("piggyback.measure.os.replace", side_effect=OSError("rename failed")),
+                mock.patch.object(Path, "unlink", side_effect=OSError("cleanup failed")),
+            ):
+                with self.assertRaises(MeasureError) as caught:
+                    self.capture_scroll(frames)
+            self.assertEqual(str(caught.exception), measure_mod.OUTPUT_UNWRITABLE)
+            leftovers = sorted(path.name for path in frames.iterdir())
+            self.assertEqual(len(leftovers), 4)
+            self.assertEqual(leftovers[-1], "frame-0.png")
+            self.assertTrue(all(name.endswith(".tmp") for name in leftovers[:-1]))
 
 
 @unittest.skipUnless(
