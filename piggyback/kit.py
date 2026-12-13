@@ -12,7 +12,7 @@ import re
 import shutil
 import stat
 import tempfile
-from decimal import Decimal, localcontext
+from decimal import Decimal, DecimalException, localcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -668,18 +668,23 @@ def _colour(value):
     if colour := _hex_colour(value):
         return colour
     match = _rgb_match(value)
-    if not match:
+    return _decimal_colour(match) if match else None
+
+
+def _decimal_colour(match):
+    try:
+        values = _rgb_channels(match)
+        if values is None:
+            return None
+        alpha_value, alpha_percent = match.group(7, 8)
+        if alpha_value is not None and Decimal(alpha_value) != (
+            Decimal(100) if alpha_percent else Decimal(1)
+        ):
+            return None
+        red, green, blue = values
+        return f"#{red:02x}{green:02x}{blue:02x}"
+    except DecimalException:
         return None
-    values = _rgb_channels(match)
-    if values is None:
-        return None
-    alpha_value, alpha_percent = match.group(7, 8)
-    if alpha_value is not None and Decimal(alpha_value) != (
-        Decimal(100) if alpha_percent else Decimal(1)
-    ):
-        return None
-    red, green, blue = values
-    return f"#{red:02x}{green:02x}{blue:02x}"
 
 
 def _hex_colour(value):
@@ -797,6 +802,11 @@ def _font_marks(fonts, font_text):
     ]
 
 
+def _displayed_offset(text):
+    shown = fingerprints.page_text(text, len(text) + 1, preserve_spaces=True)
+    return len(text) - len(shown)
+
+
 def _colour_marks(colour_text, colours):
     """Mark complete reference colours that survive each field's display cut."""
     pattern = (
@@ -807,7 +817,7 @@ def _colour_marks(colour_text, colours):
         colour
         for shown, candidate in colour_text
         for match in re.finditer(pattern, candidate, re.I | re.A)
-        if match.end() <= TEXT_MAX
+        if match.end() - _displayed_offset(candidate) <= TEXT_MAX
         if (colour := _colour(match.group())) in colours
     )
     return [
