@@ -365,12 +365,18 @@ def check_validation_findings(raw, url, windows, *, plugs):
         return invalid
     status_index, terminal_index = content[0], content[-1]
     attempt = attempts[0]
-    summary = [
+    expected_attempt = [
+        f"## Attempt {attempt['n']}",
+        "",
         f"Fixed: {kit_mod._names(attempt['fixed'])}",
         f"Still open: {kit_mod._names(attempt['open'])}",
         f"Uncomparable: {kit_mod._names(attempt['uncomparable'])}",
+        "",
     ]
-    if lines[attempt_sections[0][1] + 1 : attempt_sections[0][1] + 4] != summary:
+    if (
+        lines[sections[attempt_index][1] - 1 : sections[differences_index][1] - 1]
+        != expected_attempt
+    ):
         return invalid
     expected_terminal = kit_mod.stop_line({key: attempt[key] for key in ("n", *kit_mod.IDS)})
     if lines[terminal_index] != expected_terminal:
