@@ -864,6 +864,71 @@ class CleanInstallParsingTests(unittest.TestCase):
                     validate(accepted.replace(original, altered, 1)), ["check-validation"]
                 )
 
+    def test_check_validation_rejects_nonwriter_differences_lines(self):
+        url = "http://127.0.0.1:41827/"
+        accepted = _writer_check(url, [], 0, "not run: impeccable not found")
+
+        def validate(text):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=False
+            )
+
+        self.assertEqual(validate(accepted), [])
+        html_starts = (
+            "<pre>",
+            "<script>",
+            "<style>",
+            "<textarea>",
+            "<!--",
+            "<?php",
+            "<!DOCTYPE html>",
+            "<![CDATA[",
+            "<div>",
+            "<custom-tag>",
+        )
+        differences = accepted.index(gap_mod.DIFFERENCES_HEADING)
+        impeccable = accepted.index("## Impeccable detect")
+        stop = accepted.index("Stop:")
+        for opener in html_starts:
+            for location, index in (
+                ("after heading", differences + len(gap_mod.DIFFERENCES_HEADING) + 1),
+                ("before Impeccable", impeccable),
+                ("before Stop", stop),
+            ):
+                with self.subTest(opener=opener, location=location):
+                    self.assertEqual(
+                        validate(accepted[:index] + opener + "\n" + accepted[index:]),
+                        ["check-validation"],
+                    )
+        for line in (
+            "Still open: nav_type",
+            " hello",
+            "  hello",
+            "   Still open: nav_type",
+            "hello",
+            "    hello",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    validate(accepted[:impeccable] + line + "\n" + accepted[impeccable:]),
+                    ["check-validation"],
+                )
+        several = gap_mod.Pin(1, "motion_reach", "motion count differs", None, None)
+        self.assertEqual(
+            validate(_writer_check(url, [], 0, "not run: impeccable not found", pins=[several])),
+            [],
+        )
+        ran = _writer_check(url, [kit_mod._finding(None, Path.cwd())], 1, "ran")
+        self.assertEqual(validate(ran), [])
+        page_text = _writer_check(
+            url,
+            [],
+            0,
+            "not run: impeccable not found",
+            pins=[gap_mod.Pin(1, "motion_reach", "Still open: nav_type", None, None)],
+        )
+        self.assertEqual(validate(page_text), [])
+
     def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
         url = "http://127.0.0.1:41827/"
         text = _writer_check(url, [kit_mod._finding(None, Path.cwd())], 1)

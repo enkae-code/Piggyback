@@ -359,10 +359,16 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if len(sections) != impeccable_index + 1:
         return invalid
     differences_start, differences_end = sections[differences_index][1:]
-    if any(
-        structure[i] and lines[i].startswith(("Fixed:", "Still open:", "Uncomparable:"))
-        for i in range(differences_start, differences_end)
-    ):
+    for index in range(differences_start, differences_end):
+        if not structure[index]:
+            continue
+        line = lines[index]
+        if not line or line == "No differences above the thresholds.":
+            continue
+        if re.fullmatch(r"- (?:[①-⑳]|\(\d+\) )?.+", line):
+            continue
+        if re.fullmatch(r"  - Why it matters: .+", line):
+            continue
         return invalid
     if not any(
         structure[i] and lines[i].strip() for i in range(differences_start, differences_end)
