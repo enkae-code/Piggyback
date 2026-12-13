@@ -136,20 +136,16 @@ class SkillOptionTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
     def test_skill_powershell_rule_round_trips_quotes_in_standard_and_legacy_modes(self):
         value = 'Use \'Start\' and ’Begin’ as the "label" a\\"b a\\\\"b'
-        trailing_path = r"C:\My Kits\k1" + "\\"
+        trailing_path = r"C:\My Kits\k1"
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
-        def run(mode, legacy_quotes=False, double_backslashes=True):
+        def run(mode, legacy_quotes=False, kit_path=trailing_path):
             def quote(value):
                 escaped = "".join(c * 2 if c in self.POWERSHELL_QUOTES else c for c in value)
                 if legacy_quotes:
                     escaped = re.sub(
                         r"(\\*)\"",
-                        lambda match: (
-                            "\\" * (2 * len(match.group(1)) + 1) + '"'
-                            if double_backslashes
-                            else "\\" + match.group(1) + '"'
-                        ),
+                        lambda match: "\\" * (2 * len(match.group(1)) + 1) + '"',
                         escaped,
                     )
                 return "'" + escaped + "'"
@@ -160,7 +156,8 @@ class SkillOptionTests(unittest.TestCase):
                 "-c",
                 "'" + script + "'",
                 f"--request={quote(value)}",
-                f"--kit={quote(trailing_path)}",
+                f"--kit={quote(kit_path)}",
+                "--request=folder",
             ]
             command = "$PSNativeCommandArgumentPassing='" + mode + "'; " + " ".join(words)
             result = subprocess.run(
@@ -178,12 +175,25 @@ class SkillOptionTests(unittest.TestCase):
         self.assertIn(
             "Windows PowerShell 5.1, PowerShell 7.0-7.2, or Legacy argument passing", text
         )
-        self.assertIn('double every backslash that comes right before a `"` or at the end', text)
-        expected = [f"--request={value}", f"--kit={trailing_path}"]
-        self.assertEqual(run("Standard"), expected)
-        self.assertEqual(run("Windows"), expected)
-        self.assertEqual(run("Legacy", legacy_quotes=True), expected)
-        self.assertNotEqual(run("Legacy", legacy_quotes=True, double_backslashes=False), expected)
+        self.assertNotIn("at the end of the value", text)
+        self.assertIn("A path value must not end in a backslash; drop it", text)
+        expected = [f"--request={value}", f"--kit={trailing_path}", "--request=folder"]
+        for mode in ("Standard", "Windows", "Legacy"):
+            self.assertEqual(run(mode, legacy_quotes=mode == "Legacy"), expected)
+
+        doubled_path = r"C:\Kits\k1" + "\\\\"
+        doubled_expected = [f"--request={value}", f"--kit={doubled_path}", "--request=folder"]
+        for mode in ("Standard", "Windows", "Legacy"):
+            self.assertEqual(
+                run(mode, legacy_quotes=mode == "Legacy", kit_path=doubled_path),
+                doubled_expected,
+            )
+
+    def test_skill_rejects_trailing_backslash_in_path_values(self):
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        text = skill.read_text(encoding="utf-8")
+        self.assertNotIn("at the end of the value", text)
+        self.assertIn("A path value must not end in a backslash; drop it", text)
 
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"

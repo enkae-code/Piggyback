@@ -64,6 +64,7 @@ BROWSER_TIMED_OUT = "the browser timed out while loading or measuring the page"
 NAV_MS = 30_000
 SETTLE_MS = 5_000  # a page that never goes idle is still measured
 NAVIGATED = "the scroll page navigated during its capture; measure a page that stays put"
+CAPTURE_NAVIGATED = "the page navigated during its capture; measure a page that stays put"
 SCROLL_WAIT_MS = 3_000  # the scroll page settles before its first frame
 SCROLL_ARRIVE_MS = 1_000  # a wheel move that never scrolls is recorded as null, then carried on
 SCROLL_STEPS = 5  # six frames: the top, then five equal steps down to the bottom
@@ -918,10 +919,16 @@ def _remove_refused_screenshot(req, exc):
             Path(req["screenshot"]).unlink(missing_ok=True)
 
 
+def _capture_navigation_message(req):
+    return NAVIGATED if req.get("scroll_dir") else CAPTURE_NAVIGATED
+
+
 def _checked_navigation_status(status, response, navigation_responses, req, page, tmp):
     try:
         if _navigated_after(response, navigation_responses):
-            raise MeasureError(NAVIGATED, kind="load", status=status, final_url=page.url)
+            raise MeasureError(
+                _capture_navigation_message(req), kind="load", status=status, final_url=page.url
+            )
         _refuse_if_moved(status, req, page, tmp)
     except MeasureError as exc:
         _remove_refused_screenshot(req, exc)
@@ -953,17 +960,20 @@ def _capture_page(req, tmp):
             navigation_responses = _main_frame_navigation_responses(page)
             response = page.goto(req["url"], wait_until="load", timeout=NAV_MS)
             status = response.status if response else None
-            _refuse_if_moved(status, req, page, tmp)
-            page.evaluate("() => document.fonts.ready")
-            with contextlib.suppress(Exception):
-                page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
-            effective_viewport = _page_viewport(page)
             try:
+                _refuse_if_moved(status, req, page, tmp)
+                page.evaluate("() => document.fonts.ready")
+                with contextlib.suppress(Exception):
+                    page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
+                effective_viewport = _page_viewport(page)
                 fingerprint = _capture_motion(page, tmp, req.get("evidence"))
             except Exception as exc:
                 if _navigated_after(response, navigation_responses):
                     refusal = MeasureError(
-                        NAVIGATED, kind="load", status=status, final_url=page.url
+                        _capture_navigation_message(req),
+                        kind="load",
+                        status=status,
+                        final_url=page.url,
                     )
                     _remove_refused_screenshot(req, refusal)
                     raise refusal from exc
