@@ -1549,3 +1549,100 @@ raise SystemExit(main())
         )
         self.assertEqual(percentage["unvalidated"], 0)
         self.assertEqual(percentage["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_allows_only_safe_member_receiver_chains(self):
+        offset = '{offset:["start end","end start"]}'
+        rejected = (
+            ("null?.a.to('.box',{duration:2})", "gsap?.a.to('.box',{duration:2})"),
+            ("(null)?.a.to('.box',{duration:2})", "(gsap)?.a.to('.box',{duration:2})"),
+            ("null?.motion.useScroll(" + offset + ")", "gsap?.motion.useScroll(" + offset + ")"),
+            ("void 0?.a.useScroll(" + offset + ")", "gsap?.a.useScroll(" + offset + ")"),
+            ("(void 0)?.useScroll(" + offset + ")", "(gsap)?.useScroll(" + offset + ")"),
+            ("if(true)(null)?.to('.box',{duration:2})", "if(true)(gsap)?.to('.box',{duration:2})"),
+            (
+                "null?.ScrollTrigger.create({trigger:'.box',end:800})",
+                "gsap?.ScrollTrigger.create({trigger:'.box',end:800})",
+            ),
+            ("\"s\".a.to('.box',{duration:2})", "gsap.a.to('.box',{duration:2})"),
+            ("(0, x).to('.box',{duration:2})", "(x).to('.box',{duration:2})"),
+        )
+        for source, accepted_source in rejected:
+            with self.subTest(source=source):
+                accepted = recon.recover([accepted_source], CAPTURE)
+                self.assertTrue(accepted["values"])
+                self.assertEqual(accepted["unvalidated"], 0)
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+        controls = (
+            "gsap.to('.box',{duration:2})",
+            "gsap.core.to('.box',{duration:2})",
+            "gsap.timeline().to('.box',{duration:2})",
+            "tl[0].to('.box',{duration:2})",
+            "a.b().c[0].to('.box',{duration:2})",
+            "obj.null.useScroll(" + offset + ")",
+            "this.#null.useScroll(" + offset + ")",
+            "motion.useScroll(" + offset + ")",
+            "useScroll(" + offset + ")",
+            "ScrollTrigger.create({trigger:'.box',end:800})",
+            "if(x){gsap.to('.box',{duration:2})}",
+            "if(true)(gsap)?.to('.box',{duration:2})",
+            "(tl).to('.box',{duration:2})",
+        )
+        for source in controls:
+            with self.subTest(control=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertTrue(result["values"])
+                self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_does_not_reject_unary_void_before_motion_calls(self):
+        sources = (
+            "void gsap.to('.box',{duration:2})",
+            "function f(){return void gsap.to('.box',{duration:2})}",
+            "a&&void tl.fromTo('.box',{x:0},{duration:2})",
+        )
+        for source in sources:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"]) for row in result["values"]],
+                    [("duration", 2.0)],
+                )
+                self.assertEqual(result["unvalidated"], 0)
+        for source in ("void Array.from(items)", "(x).from(y)"):
+            with self.subTest(non_motion=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_trailing_value_after_large_timeline_chain(self):
+        calls = 12_000
+        source = (
+            "".join(f"gsap.timeline().to('.b{i}',{{x:1}});" for i in range(calls))
+            + "gsap.to('.z',{duration:3})"
+        )
+        self.assertGreaterEqual(len(source), 300_000)
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(row["target"], row["property"], row["value"]) for row in result["values"]],
+            [(".z", "duration", 3.0)],
+        )
+        self.assertEqual(result["unvalidated"], 0)
+        self.assertEqual(result["unmeasured_scripts"], 0)
