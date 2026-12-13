@@ -293,6 +293,36 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("## Attempt 1", text)
         self.assertIn("Side-tab accent border", text)
 
+    def test_projected_invalid_tag_still_writes_a_gap_and_fenced_fallback_label(self):
+        reference = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        anchor = build["anchors"]["heading"]
+        anchor.update(tag="h1", font_size="20px", text="Build heading")
+        projected_valid = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        self.assertEqual(projected_valid["tag"], "h1")
+        anchor.update(tag="x:" + "a" * 70)
+        build["anchors"]["heading"] = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        self.assertIsNone(build["anchors"]["heading"]["tag"])
+        reference["anchors"]["heading"]["font_size"] = "14px"
+        compared = kit.compare(reference, build, set())
+        self.assertIn("heading_type", compared["open"])
+        self.assertEqual(compared["diffs"].count('unknown tag "Build heading"'), 1)
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+        )
+
+        with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+            result = kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
+
+        text = result.read_text(encoding="utf-8")
+        self.assertEqual(text.count('unknown tag "Build heading"'), 1)
+        self.assertIn("Still open: accent, container, heading_type, motion_only_one_page", text)
+
     def test_design_md_is_visible_to_impeccable_during_the_check(self):
         text = self.check().read_text(encoding="utf-8")
         self.assertIn("Side-tab accent border", text)
@@ -465,6 +495,79 @@ class KitCheckTests(unittest.TestCase):
                 "uses this colour:"
             ),
             6,
+        )
+
+    def test_colour_alpha_spellings_mark_snippet_only_findings_and_keep_range_guard(self):
+        self.assertIsNone(kit._colour("rgb(256 255 255)"))
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {
+            "text": [],
+            "background": [{"value": "#ffffff", "share": 1}],
+        }
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        marked = (
+            "rgb(255 255 255 / 1)",
+            "rgb(255 255 255 / 1.)",
+            "rgb(255 255 255 / 1.0)",
+            "rgb(255 255 255 / 1.00)",
+            "rgb(255 255 255 / 100%)",
+            "rgb(255 255 255 / 100.0%)",
+            "rgba(255, 255, 255, 1)",
+            "rgba(255, 255, 255, 1.)",
+            "rgba(255, 255, 255, 1.0)",
+            "rgba(255, 255, 255, 1.00)",
+            "rgba(255, 255, 255, 100%)",
+            "rgba(255, 255, 255, 100.0%)",
+            "rgba(255 255 255 / 100%)",
+        )
+        controls = (
+            "rgb(255 255 255 / 0.5)",
+            "rgb(255 255 255 / 99%)",
+            "#ffffff80",
+            "rgba(255, 255, 255, 0.99)",
+        )
+        items = [
+            {
+                "name": "Neutral detector finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for value in (*marked, *controls)
+        ] + [
+            {
+                "name": "Colour #ffffff",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "neutral snippet",
+            }
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+            "```page-data\n#ffffff\n```"
+        )
+        self.assertEqual(text.count(mark), len(marked) + 1)
+        for value in marked:
+            fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
+            self.assertIn(f"{fence}\n{mark}", text)
+        for value in controls:
+            fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
+            self.assertIn(fence, text)
+            self.assertNotIn(f"{fence}\n{mark}", text)
+        self.assertIn(
+            f"```page-data\nColour #ffffff (warning) at index.html: neutral snippet\n```\n{mark}",
+            text,
         )
 
     def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):

@@ -475,6 +475,26 @@ class CappedMotionTests(unittest.TestCase):
             'matched in the build:\n```page-data\nh1 "Short label"\n```',
         )
 
+    def test_projected_invalid_tags_still_render_a_bounded_fallback_pin(self):
+        for tag in ("x-" + "a" * 70, "x:nav", "n\u00e1v"):
+            with self.subTest(tag=tag):
+                valid = fp.page_fields(
+                    {"tag": "h1", "font_size": "20px", "text": "Build"}, fp.ANCHOR_FIELDS
+                )
+                self.assertEqual(valid["tag"], "h1")
+                invalid = fp.page_fields(
+                    {"tag": tag, "font_size": "20px", "text": "Build"}, fp.ANCHOR_FIELDS
+                )
+                self.assertIsNone(invalid["tag"])
+                ref = {"anchors": {"heading": {"font_size": "14px"}}}
+                build = {"anchors": {"heading": invalid}}
+
+                pins = [pin for pin in gap_mod.gap(ref, build) if pin.concept == "heading_type"]
+
+                self.assertEqual(len(pins), 1)
+                self.assertIn('unknown tag "Build"', pins[0].detail)
+                self.assertEqual(pins[0].detail.count("unknown tag"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

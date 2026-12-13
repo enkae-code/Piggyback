@@ -82,7 +82,7 @@ def _anchor_rows(ref, build):
             continue
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
-            tag = build_anchor.get("tag", "unknown tag")
+            tag = build_anchor.get("tag") or "unknown tag"
             detail += MATCHED_IN_BUILD + fp.page_data(
                 [f'{tag} "{build_anchor.get("text", "")}"'],
                 limit=fp.ANCHOR_FIELDS["text"] + len(tag) + 3,
