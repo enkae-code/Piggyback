@@ -1324,12 +1324,12 @@ def calls_of(log):
     return out
 
 
-def failed_craft(data, reason):
+def failed_craft(data, reason, executable):
     return {
         "state": "failed",
         "reason": reason,
         "version": "0.6.1",
-        "identity": data["stages"]["craft"]["identity"],
+        "identity": {"version": "0.6.1", "sha256": sha256(executable)},
     }
 
 
@@ -1354,15 +1354,27 @@ class CraftStageTests(KitCase):
     )
     def test_each_stop_is_compared_and_the_changed_stop_gets_a_hypothesis(self):
         data, _, calls = self.make()
-        self.assertEqual(
-            data["stages"]["craft"],
-            {
-                "state": "done",
-                "version": "0.6.1",
-                "identity": data["stages"]["craft"]["identity"],
-                "changed_steps": [1],
-            },
-        )
+        expected_identity = {
+            "version": "0.6.1",
+            "sha256": sha256(self.root / "craft-anything-cli"),
+        }
+        expected_stage = {
+            "state": "done",
+            "version": "0.6.1",
+            "identity": expected_identity,
+            "changed_steps": [1],
+        }
+        self.assertEqual(data["stages"]["craft"], expected_stage)
+        for mutated_identity in (
+            None,
+            {"version": "0.6.1", "sha256": "0" * 64},
+        ):
+            with self.subTest(identity=mutated_identity):
+                mutated = dict(expected_stage)
+                mutated["identity"] = mutated_identity
+                with self.assertRaises(AssertionError):
+                    self.assertEqual(mutated, expected_stage)
+                self.assertNotEqual(mutated_identity, expected_identity)
         names = [name for name, _ in calls]
         self.assertEqual(names.count("web_pixels_compare"), 6)
         self.assertEqual(names.count("core_hypothesis_record"), 1)
@@ -1396,7 +1408,10 @@ class CraftStageTests(KitCase):
         data, out, _ = self.make(
             COMPARE={"id": "not-an-evidence-id", "result": {"comparable": True}}
         )
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "bad output", self.root / "craft-anything-cli"),
+        )
         self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1414,7 +1429,10 @@ class CraftStageTests(KitCase):
             tools.tempfile, "TemporaryDirectory", side_effect=fail_craft_scratch
         ):
             data, out, _ = self.make()
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "cannot start"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "cannot start", self.root / "craft-anything-cli"),
+        )
         self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1447,7 +1465,10 @@ class CraftStageTests(KitCase):
             },
         }
         data, _, _ = self.make(COMPARE=bad)
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "bad output", self.root / "craft-anything-cli"),
+        )
 
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
@@ -1455,14 +1476,20 @@ class CraftStageTests(KitCase):
     def test_a_pair_that_cannot_be_compared_fails_the_stage(self):
         bad = {"id": EVIDENCE, "result": {"comparable": False}}
         data, _, _ = self.make(COMPARE=bad)
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "not comparable"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "not comparable", self.root / "craft-anything-cli"),
+        )
 
     @unittest.skipUnless(
         os.name == "posix", "POSIX only: fake #! scripts, sleep, signals, symlinks"
     )
     def test_a_deep_reply_publishes_the_kit_with_craft_failed(self):
         data, out, _ = self.make(MODE="deep")
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "bad output", self.root / "craft-anything-cli"),
+        )
         self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1472,7 +1499,10 @@ class CraftStageTests(KitCase):
         for mode in ("text5", "textdict"):
             with self.subTest(mode=mode):
                 data, out, _ = self.make(out_name=mode, MODE=mode)
-                self.assertEqual(data["stages"]["craft"], failed_craft(data, "bad output"))
+                self.assertEqual(
+                    data["stages"]["craft"],
+                    failed_craft(data, "bad output", self.root / "craft-anything-cli"),
+                )
                 self.assertTrue((out / "kit.json").exists())
 
     @unittest.skipUnless(
@@ -1490,7 +1520,10 @@ class CraftStageTests(KitCase):
     )
     def test_a_symlink_left_by_a_failed_craft_is_removed_and_the_kit_publishes(self):
         data, out, _ = self.make(MODE="link")
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "craft error"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "craft error", self.root / "craft-anything-cli"),
+        )
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
         self.assertFalse(any(name.startswith("craft/") for name in data["artifacts"]))
@@ -1500,7 +1533,10 @@ class CraftStageTests(KitCase):
     )
     def test_a_symlink_left_by_a_successful_craft_fails_the_craft_stage(self):
         data, out, _ = self.make(MODE="linkok")
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "unsafe output"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "unsafe output", self.root / "craft-anything-cli"),
+        )
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
 
@@ -1729,7 +1765,10 @@ class KitUnsafeStageTests(KitCase):
         outside.write_bytes(b"outside original\n")
         craft = fake_craft(self.root, MODE="link_handoff", OUTSIDE=str(outside))
         data, out = self.run_kit("kit", craft=craft)
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "unsafe output"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "unsafe output", self.root / "craft-anything-cli"),
+        )
         self.assertEqual(outside.read_bytes(), b"outside original\n")
         self.assertFalse((out / "craft").exists())
         self.assertFalse(any(p.is_symlink() for p in out.rglob("*")))
@@ -1769,7 +1808,10 @@ class KitUnsafeStageTests(KitCase):
             return out / "fingerprint.json", out / "screenshot.png"
 
         data, out = self.run_kit("kit", write=write)
-        self.assertEqual(data["stages"]["craft"], failed_craft(data, "cannot start"))
+        self.assertEqual(
+            data["stages"]["craft"],
+            failed_craft(data, "cannot start", self.root / "craft-anything-cli"),
+        )
         self.assertFalse(os.path.lexists(out / "craft"))
         self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "keep")
 

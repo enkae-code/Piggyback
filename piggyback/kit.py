@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import tempfile
+from decimal import Decimal, localcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -635,6 +636,14 @@ def _page_text(value, limit=TEXT_MAX, roots=(), *, preserve_spaces=False):
     )
 
 
+def _raw_page_text(value, limit, roots=()):
+    text = value if isinstance(value, str) else "?"
+    for root in roots:
+        if len(root) > 1:
+            text = re.sub(re.escape(root) + RUN, "[path]", text)
+    return ABS_PATH.sub("[path]", text)[:limit]
+
+
 def redact(message, limit=TEXT_MAX):
     """An error message safe for a kit-mode reply: absolute paths removed, markdown escaped."""
     return _text(str(message), limit)
@@ -665,7 +674,9 @@ def _colour(value):
     if values is None:
         return None
     alpha_value, alpha_percent = match.group(7, 8)
-    if alpha_value is not None and float(alpha_value) != (100 if alpha_percent else 1):
+    if alpha_value is not None and Decimal(alpha_value) != (
+        Decimal(100) if alpha_percent else Decimal(1)
+    ):
         return None
     red, green, blue = values
     return f"#{red:02x}{green:02x}{blue:02x}"
@@ -683,15 +694,16 @@ def _hex_colour(value):
 
 
 def _rgb_match(value):
-    number = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+    number = r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    whitespace = r"[ \t\n\r\f]"
     channel = rf"({number})(%)?"
     alpha = rf"({number})(%)?"
     return re.fullmatch(
-        rf"rgba?\(\s*{channel}\s*,\s*{channel}\s*,\s*{channel}(?:\s*,\s*{alpha})?\s*\)",
+        rf"rgba?\({whitespace}*{channel}{whitespace}*,{whitespace}*{channel}{whitespace}*,{whitespace}*{channel}(?:{whitespace}*,{whitespace}*{alpha})?{whitespace}*\)",
         value,
         re.I,
     ) or re.fullmatch(
-        rf"rgba?\(\s*{channel}\s+{channel}\s+{channel}(?:\s*/\s*{alpha})?\s*\)",
+        rf"rgba?\({whitespace}*{channel}{whitespace}+{channel}{whitespace}+{channel}(?:{whitespace}*/{whitespace}*{alpha})?{whitespace}*\)",
         value,
         re.I,
     )
@@ -700,16 +712,35 @@ def _rgb_match(value):
 def _rgb_channels(match):
     channels = match.group(1, 3, 5)
     percentages = match.group(2, 4, 6)
+    values = _rgb_values(channels, percentages)
+    return tuple(map(int, values)) if values is not None else None
+
+
+def _rgb_values(channels, percentages):
     # ponytail: mixed percentage/number channels abstain rather than risk a false mark.
     if any(percentages) and not all(percentages):
         return None
-    values = [
-        float(item) * 255 / 100 if percent else float(item)
-        for item, percent in zip(channels, percentages, strict=True)
-    ]
-    if any(not 0 <= item <= 255 or not item.is_integer() for item in values):
+    numbers = tuple(map(Decimal, channels))
+    maximum = Decimal(100) if all(percentages) else Decimal(255)
+    if not _rgb_in_range(numbers, maximum):
         return None
-    return tuple(map(int, values))
+    values = _rgb_scaled(numbers, channels, percentages)
+    return values if all(item == item.to_integral_value() for item in values) else None
+
+
+def _rgb_in_range(numbers, maximum):
+    return all(
+        0 <= number <= maximum and (not number or number.adjusted() >= -2) for number in numbers
+    )
+
+
+def _rgb_scaled(numbers, channels, percentages):
+    with localcontext() as context:
+        context.prec = max(28, *(len(item.replace(".", "").lstrip("+-")) + 4 for item in channels))
+        return [
+            number * Decimal(255) / Decimal(100) if percent else number
+            for number, percent in zip(numbers, percentages, strict=True)
+        ]
 
 
 def _reference_values(reference):
@@ -776,7 +807,7 @@ def _colour_marks(colour_text, colours):
         colour
         for shown, candidate in colour_text
         for match in re.finditer(pattern, candidate, re.I | re.A)
-        if match.end() <= len(shown)
+        if match.end() <= TEXT_MAX
         if (colour := _colour(match.group())) in colours
     )
     return [
@@ -815,7 +846,7 @@ def _finding(item, stage, reference=None):
     colour_text = tuple(
         (
             shown,
-            _page_text(item[key], TEXT_MAX + lookahead, roots=roots, preserve_spaces=True),
+            _raw_page_text(item[key], TEXT_MAX + lookahead, roots=roots),
         )
         for key, shown in fields.items()
     )
