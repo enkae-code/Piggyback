@@ -586,6 +586,7 @@ class _Scan:
         self.rows = []
         self.missed = 0
         self.objects = {}
+        self.chains = {}
 
     def fields(self, group):
         first = i = group + 1
@@ -1094,67 +1095,56 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
-    def control_condition_before(self, opening):
-        if opening == 0 or self.w[opening - 1] != ")":
-            return False
-        head = self.openers.get(opening - 1)
-        return (
-            head is not None
-            and head > 0
-            and self.w[head - 1] in {"if", "while", "for", "switch", "catch", "with"}
-        )
+    def before_dot(self, dot):
+        """The token left of the `.` at `dot`, past the `?` of an optional `?.`."""
+        return dot - 2 if dot > 0 and self.w[dot - 1] == "?" else dot - 1
 
-    def single_group_contents(self, end, opening):
-        depth = 0
-        for token in self.w[opening + 1 : end]:
-            if token in ("(", "[", "{"):
-                depth += 1
-            elif token in (")", "]", "}"):
-                depth -= 1
-            elif token == "," and depth == 0:
-                return False
-        return self.accepted_receiver_chain(end - 1, opening + 1)
+    def before_bracket(self, opening):
+        """The token left of a `(` or `[`, past the `?.` of an optional call or index."""
+        if opening > 1 and self.w[opening - 1] == "." and self.w[opening - 2] == "?":
+            return opening - 3
+        return opening - 1
 
-    def grouped_chain(self, end, opening, lower):
-        if self.control_condition_before(opening):
-            return self.single_group_contents(end, opening)
-        if opening > lower and self.accepted_receiver_chain(opening - 1, lower):
-            return True
-        return opening == lower and self.single_group_contents(end, opening)
+    def receiver_step(self, end):
+        """One step left along a receiver chain: (next end, None), or (None, verdict) at its root.
 
-    def receiver_close(self, end, lower):
-        opening = self.openers.get(end)
-        if opening is None:
-            return False
-        if self.w[end] == "]":
-            return self.accepted_receiver_chain(opening - 1, lower)
-        return self.grouped_chain(end, opening, lower)
-
-    def receiver_prefix(self, end, lower):
-        if end <= lower:
-            return self.receiver_root(end)
-        previous = self.w[end - 1]
-        if previous == "#":
-            return self.accepted_receiver_chain(end - 3, lower)
-        if previous in (".", "?."):
-            return self.accepted_receiver_chain(end - 2, lower)
-        if previous == "[":
-            return self.accepted_receiver_chain(end - 2, lower)
-        return self.receiver_root(end)
-
-    def receiver_root(self, end):
-        word = self.w[end]
-        return word in {"this", "super"} or _valid_receiver(word)
-
-    def accepted_receiver_chain(self, end, lower=0):
-        if end < lower:
-            return False
+        A name after `.`, `?.` or `#` is a member, never a keyword or root, so `obj.if(x)`
+        is a call. A `(` is a call only when a step or identifier precedes it.
+        """
         word = self.w[end]
         if word in (")", "]"):
-            return self.receiver_close(end, lower)
-        if word == "?":
-            return self.accepted_receiver_chain(end - 1, lower)
-        return self.receiver_prefix(end, lower)
+            # ponytail: grouped receivers are counted, never read; add when a real site needs it.
+            return self.before_bracket(self.openers[end]), None
+        previous = self.w[end - 1] if end else ""
+        if previous == "#":
+            if end > 1 and self.w[end - 2] == ".":
+                return self.before_dot(end - 2), None
+            return None, False
+        if previous == ".":
+            return self.before_dot(end - 1), None
+        # `of`, `await` and `yield` can head a group that is not a call (`for await (...)`)
+        return None, word in {"this", "super"} or (
+            _valid_receiver(word) and word not in _CONTEXTUAL
+        )
+
+    def accepted_receiver_chain(self, end):
+        """Whether the receiver chain ending at token `end` walks back to an identifier root.
+
+        The walk is a loop and memoised per scan, so a long chain costs each token once.
+        """
+        walked = []
+        accepted = False
+        while end >= 0:
+            if end in self.chains:
+                accepted = self.chains[end]
+                break
+            walked.append(end)
+            end, verdict = self.receiver_step(end)
+            if verdict is not None:
+                accepted = verdict
+                break
+        self.chains.update(dict.fromkeys(walked, accepted))
+        return accepted
 
     def literal_member_receiver(self, receiver):
         return not self.accepted_receiver_chain(receiver)
