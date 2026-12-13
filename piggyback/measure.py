@@ -967,6 +967,8 @@ def _capture_page(req, tmp):
                     page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                 effective_viewport = _page_viewport(page)
                 fingerprint = _capture_motion(page, tmp, req.get("evidence"))
+            except MeasureError:
+                raise
             except Exception as exc:
                 if _navigated_after(response, navigation_responses):
                     refusal = MeasureError(
