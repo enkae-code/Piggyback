@@ -220,9 +220,21 @@ class SkillOptionTests(unittest.TestCase):
         self.assertIn(r"write a drive root as `C:\.", text)
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
+        def quote(value, legacy):
+            escaped = "".join(c * 2 if c in self.POWERSHELL_QUOTES else c for c in value)
+            if legacy:
+                escaped = re.sub(
+                    r"(\\*)\"", lambda m: "\\" * (2 * len(m.group(1)) + 1) + '"', escaped
+                )
+            return "'" + escaped + "'"
+
         def run(mode):
-            args = [f"--out={expected_values[0]}", f"--kit={expected_values[1]}"]
-            args.extend(f"--request={value}" for value in expected_values[2:])
+            legacy = mode == "Legacy"
+            args = [
+                f"--out={quote(expected_values[0], legacy)}",
+                f"--kit={quote(expected_values[1], legacy)}",
+            ]
+            args.extend(f"--request={quote(value, legacy)}" for value in expected_values[2:])
             args.append("--request=folder")
             words = ["&", "'" + sys.executable + "'", "-c", "'" + script + "'", *args]
             command = "$PSNativeCommandArgumentPassing='" + mode + "'; " + " ".join(words)
