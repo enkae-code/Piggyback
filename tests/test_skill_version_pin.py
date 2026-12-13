@@ -55,6 +55,7 @@ class VersionPinTests(unittest.TestCase):
     def test_readme_commands_match_the_pins(self):
         pins = {"rea-agents": tools.PINS["rea"]["version"]}
         pins["impeccable"] = tools.PINS["impeccable"]["version"]
+        npm_install = "install i in ins inst insta instal isnt isnta isntal isntall add".split()
 
         clean_install = (ROOT / "scripts/clean_install.py").read_text(encoding="utf-8")
         cli_version = re.search(r"skills@(\d+\.\d+\.\d+)", clean_install).group(1)
@@ -191,7 +192,7 @@ class VersionPinTests(unittest.TestCase):
                             expected = f"piggyback-design[measure]=={__version__}"
                             if target != expected:
                                 bad.append(f"{token} install unpinned or wrong: {invocation}")
-                        if token == "npm" and tokens[index + 1 : index + 2] == ["install"]:
+                        if token == "npm" and args and args[0] in npm_install:
                             for name, pin in pins.items():
                                 # Every target of the install, not just the first.
                                 for target in tokens[index + 2 :]:
@@ -298,6 +299,17 @@ class VersionPinTests(unittest.TestCase):
         skill = (ROOT / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
         self.assertEqual(drift(readme), [])
         self.assertEqual(drift(skill), [])
+        for alias in "install i in ins inst insta instal isnt isnta isntal isntall add".split():
+            command = f"npm {alias} --global --ignore-scripts impeccable"
+            pinned = f"{command}@{pins['impeccable']}"
+            with self.subTest(unpinned_npm_alias=alias):
+                control = readme + f"\n```sh\n{pinned}\n```\n"
+                self.assertEqual(drift(control), [])
+                # Both the inline and fenced snippet scans see this command.
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{command}\n```\n"),
+                    [f"impeccable install unpinned or wrong: {command}"] * 2,
+                )
         for mutated in (
             readme.replace("@v0.2.1 --skill piggyback", " --skill piggyback", 1),
             # sh runs this untagged install; prose quotes before the fence mustn't hide it.

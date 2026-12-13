@@ -10,6 +10,7 @@ import zlib
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from piggyback import __version__
 from piggyback import gap as gap_mod
@@ -35,16 +36,6 @@ def _png(width=1, height=1, bad_crc=False):
     )
 
 
-def _check_report(url, body):
-    import json
-
-    state = {
-        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
-        "attempts": [{"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 0}],
-    }
-    return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
-
-
 # What `kit check` writes on this host: Windows skips the unverified Impeccable plug.
 HOST_IMPECCABLE = (
     f"Impeccable: skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"
@@ -53,45 +44,9 @@ HOST_IMPECCABLE = (
 )
 
 
-def _valid_check(url, impeccable=None, attempt=None):
-    if impeccable is None:
-        impeccable = (
-            kit_mod.attempt_text(
-                {
-                    "n": 1,
-                    "fixed": [],
-                    "open": [],
-                    "uncomparable": [],
-                    "diffs": "\n\n".join(
-                        (
-                            "## Differences (build → reference)",
-                            "No differences above the thresholds.",
-                        )
-                    ),
-                    "impeccable": "ran",
-                    "warnings": [],
-                    "warning_total": 0,
-                }
-            )
-            .partition("## Impeccable detect\n\n")[2]
-            .rstrip()
-        )
-    body = (
-        "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
-        "Uncomparable: none\n\n## Differences (build → reference)\n\n"
-        "No differences above the thresholds.\n\n## Impeccable detect\n\n"
-        + impeccable
-        + "\nStop: no actionable gaps remain."
-    )
-    state = {
-        "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
-        "attempts": [
-            attempt or {"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 0}
-        ],
-    }
-    import json
-
-    return body + "\n<!-- piggyback-check " + json.dumps(state) + " -->\n"
+def _valid_check(url, impeccable=None):
+    status = impeccable.removeprefix("Impeccable: ") if impeccable else "ran"
+    return _writer_check(url, [], 0, status)
 
 
 def _kit_images(kit, fault=None):
@@ -139,19 +94,19 @@ clean_install = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(clean_install)
 
 
-def _writer_check(url, warnings, total, status="ran", open_=None):
+def _writer_check(url, warnings, total, status="ran", open_=None, *, pins=()):
     attempt = {
         "n": 1,
         "fixed": [],
         "open": open_ or [],
         "uncomparable": [],
-        "diffs": f"{gap_mod.DIFFERENCES_HEADING}\n\nNo differences above the thresholds.",
+        "diffs": gap_mod.render(pins),
         "impeccable": status,
         "warnings": warnings,
         "warning_total": total,
     }
     return kit_mod._check_text(
-        hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+        hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", urlsplit(url).hostname
     )
 
 
@@ -726,6 +681,7 @@ class CleanInstallParsingTests(unittest.TestCase):
         footer = "<!-- piggyback-check " + json.dumps(footer_data) + " -->"
 
         def document(heading="## Attempt 1", attempt=None, footer_lines=None):
+            body = _writer_check(url, [], 0).partition(kit_mod.MARKER)[0]
             record = footer_data["attempts"][0] if attempt is None else attempt
             record_line = (
                 "<!-- piggyback-check "
@@ -733,14 +689,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                 + " -->"
             )
             endings = [record_line] if footer_lines is None else footer_lines
-            return (
-                "# Check\n\n" + heading + "\n\nFixed: none\nStill open: none\n"
-                "Uncomparable: none\n\n## Differences (build → reference)\n\n"
-                "No differences above the thresholds.\n"
-                "## Impeccable detect\n\nImpeccable's own findings, a separate tool "
-                "from Piggyback's reference check. All 0 listed.\n"
-                "Stop: no actionable gaps remain.\n" + "\n".join(endings)
-            )
+            return body.replace("## Attempt 1", heading, 1) + "\n".join(endings)
 
         self.assertEqual(
             clean_install.check_validation_findings(
@@ -755,7 +704,7 @@ class CleanInstallParsingTests(unittest.TestCase):
             "two footer lines": document(footer_lines=[footer, footer]),
             "footer not last": document(footer_lines=[footer, "after footer"]),
             "different URL digest": document().replace(build, "0" * 64),
-            "no footer": "# Check\n\n## Attempt 1\n",
+            "no footer": document(footer_lines=[]),
         }
         for reason, text in invalid.items():
             with self.subTest(reason=reason):
@@ -851,26 +800,74 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ["check-validation"],
                 )
 
-    def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
-        import hashlib
-        import json
-
+    def test_check_validation_rejects_stray_fences_and_unwriter_preamble(self):
         url = "http://127.0.0.1:41827/"
-        state = {
-            "build": hashlib.sha256(url.encode("utf-8")).hexdigest(),
-            "attempts": [
-                {
-                    "n": 1,
-                    "open": [],
-                    "fixed": [],
-                    "uncomparable": [],
-                    "warnings": 1,
-                    "anchors": {},
-                }
-            ],
-        }
-        footer = "<!-- piggyback-check " + json.dumps(state) + " -->"
-        folder = self.check_folder("# Check\n\n## Attempt 1\n" + footer[:-4])
+        status = "not run: impeccable not found"
+
+        def validate(text):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=False
+            )
+
+        accepted = _writer_check(url, [], 0, status)
+        self.assertEqual(validate(accepted), [])
+        self.assertEqual(validate(_writer_check(url, [], 0, status, open_=["nav_type"])), [])
+        pin = gap_mod.Pin(1, "motion_reach", "Fixed: nav_type", None, None)
+        quoted = _writer_check(url, [], 0, status, pins=[pin])
+        self.assertEqual(quoted.count("```page-data\nFixed: nav_type\n```"), 1)
+        self.assertEqual(validate(quoted), [])
+        literal = gap_mod.Pin(1, "motion_reach", "```\n~~~\nStill open: nav_type", None, None)
+        wide = _writer_check(url, [], 0, status, pins=[literal])
+        self.assertEqual(wide.count("````page-data\n```\n~~~\nStill open: nav_type\n````"), 1)
+        self.assertEqual(validate(wide), [])
+        for closer in ("   ```", "````", "```\t"):
+            with self.subTest(early_close=closer):
+                text = quoted.replace("Fixed: nav_type", closer + "\nFixed: nav_type", 1)
+                self.assertEqual(validate(text), ["check-validation"])
+            with self.subTest(nonwriter_close=closer):
+                text = quoted.replace("Fixed: nav_type\n```", f"Fixed: nav_type\n{closer}", 1)
+                self.assertEqual(validate(text), ["check-validation"])
+
+        start = accepted.index("## Attempt 1")
+        end = accepted.index("## Impeccable detect")
+        for fence in ("```", "~~~", "````", "~~~~~"):
+            with self.subTest(fence=fence, location="attempt through differences"):
+                wrapped = f"{fence}\n{accepted[start:end]}{fence}\n"
+                self.assertEqual(
+                    validate(accepted[:start] + wrapped + accepted[end:]), ["check-validation"]
+                )
+            # Inside Differences the prefix alone cannot catch an ordinary fence.
+            for info in ("", "text", " sh", "~example"):
+                with self.subTest(fence=fence, info=info, location="differences"):
+                    block = f"{fence}{info}\nexample\n{fence}\n"
+                    self.assertEqual(
+                        validate(accepted[:end] + block + accepted[end:]), ["check-validation"]
+                    )
+
+        for label in ("Fixed:", "Still open:", "Uncomparable:"):
+            for location, index in (("preamble", start), ("differences", end)):
+                with self.subTest(location=location, label=label):
+                    text = accepted[:index] + f"{label} nav_type\n" + accepted[index:]
+                    self.assertEqual(validate(text), ["check-validation"])
+        for delimiter in ("   ```sh", " ~~~", "  ````\t", "~~~~`info"):
+            with self.subTest(delimiter=delimiter):
+                text = accepted[:end] + delimiter + "\n" + accepted[end:]
+                self.assertEqual(validate(text), ["check-validation"])
+        for original, altered in (
+            ("# Check", "# Other"),
+            ("127.0.0.1", "other"),
+            ("Frozen reference:", "Reference:"),
+            (gap_mod.DIFFERENCES_HEADING, "extra\n" + gap_mod.DIFFERENCES_HEADING),
+        ):
+            with self.subTest(prefix=original):
+                self.assertEqual(
+                    validate(accepted.replace(original, altered, 1)), ["check-validation"]
+                )
+
+    def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
+        url = "http://127.0.0.1:41827/"
+        text = _writer_check(url, [kit_mod._finding(None, Path.cwd())], 1)
+        folder = self.check_folder(text.removesuffix(" -->\n"))
 
         self.assertEqual(
             clean_install.check_validation_findings(folder, url, windows=False, plugs=False),
@@ -878,38 +875,14 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
 
     def test_check_validation_checks_each_pass_url_for_both_platforms(self):
-        import hashlib
-
         url = "http://127.0.0.1:41827/"
-        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
-        footer = (
-            '<!-- piggyback-check {"build": "'
-            + build
-            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
-            '"uncomparable": [], "warnings": 0, "anchors": '
-            '{"nav_type": "378116d1e2e3b702"}}]} -->'
-        )
         for pass_name in ("cold", "warm"):
-            for windows, line in (
-                (
-                    False,
-                    "Impeccable's own findings, a separate tool from Piggyback's "
-                    "reference check. All 0 listed.",
-                ),
-                (
-                    True,
-                    "Impeccable: skipped: unverified: add-on tools aren't verified on Windows yet",
-                ),
+            for windows, status in (
+                (False, "ran"),
+                (True, f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}"),
             ):
                 with self.subTest(pass_name=pass_name, windows=windows):
-                    text = (
-                        "# Check\n\n## Attempt 1\n\nFixed: none\nStill open: none\n"
-                        "Uncomparable: none\n\n## Differences (build → reference)\n"
-                        "\nNo differences above the thresholds.\n## Impeccable detect\n"
-                        + line
-                        + "\nStop: no actionable gaps remain.\n"
-                        + footer
-                    )
+                    text = _writer_check(url, [], 0, status)
                     self.assertEqual(
                         clean_install.check_validation_findings(
                             self.check_folder(text), url, windows=windows, plugs=True
@@ -917,7 +890,7 @@ class CleanInstallParsingTests(unittest.TestCase):
                         [],
                     )
                     for bad_text in (
-                        "# Check\n\n## Attempt 1\n",  # a no-op check
+                        text.partition(kit_mod.MARKER)[0],  # no recorded check
                         text.replace('"n": 1', '"n": 2'),
                     ):
                         self.assertEqual(
@@ -938,20 +911,15 @@ class CleanInstallParsingTests(unittest.TestCase):
         )
 
     def test_check_with_plugs_requires_impeccable_line(self):
-        import hashlib
-
         url = "http://127.0.0.1/"
-        build = hashlib.sha256(url.encode("utf-8")).hexdigest()
-        footer = (
-            '<!-- piggyback-check {"build": "'
-            + build
-            + '", "attempts": [{"n": 1, "open": [], "fixed": [], '
-            '"uncomparable": [], "warnings": 1, "anchors": '
-            '{"nav_type": "378116d1e2e3b702"}}]} -->'
-        )
-        text = "# Check\n\n## Attempt 1\n" + footer
         for windows in (False, True):
             with self.subTest(windows=windows):
+                status = (
+                    f"skipped: unverified: {kit_mod.tools.WINDOWS_UNVERIFIED}" if windows else "ran"
+                )
+                report = _writer_check(url, [], 0, status)
+                before, heading, after = report.partition("## Impeccable detect\n\n")
+                text = before + heading + after.partition("\n")[2]
                 self.assertEqual(
                     clean_install.check_validation_findings(
                         self.check_folder(text), url, windows=windows, plugs=True
@@ -1892,28 +1860,18 @@ class CleanInstallParsingTests(unittest.TestCase):
                         url = argv[argv.index("--build") + 1]
                         target_pass = "kit-1" if _pass_name == "cold" else "kit-2"
                         target_record = _pass_name == "both" or kit.name == target_pass
+                        text = _valid_check(url, HOST_IMPECCABLE)
                         if _record_kind == "placeholder" and target_record:
                             text = "# Check\n\nNot run.\n"
                         elif _record_kind == "missing-differences" and target_record:
-                            text = _valid_check(url, HOST_IMPECCABLE).replace(
-                                "## Differences (build → reference)\n\n"
-                                "No differences above the thresholds.\n\n",
-                                "",
-                            )
-                        else:
-                            attempt = {
-                                "n": 1,
-                                "open": [],
-                                "fixed": [],
-                                "uncomparable": [],
-                                "warnings": 0,
-                                "anchors": {},
-                            }
-                            if _record_kind == "incomplete" and target_record:
-                                attempt = {"n": 1}
-                            if _record_kind == "attempt-two" and target_record:
-                                attempt["n"] = 2
-                            text = _valid_check(url, HOST_IMPECCABLE, attempt)
+                            text = text.replace(gap_mod.render([]), "", 1)
+                        elif _record_kind == "incomplete" and target_record:
+                            state = kit_mod._parse_state(text.encode())
+                            state["attempts"] = [{"n": 1}]
+                            body, marker, _ = text.partition(kit_mod.MARKER)
+                            text = body + marker + json.dumps(state) + " -->\n"
+                        elif _record_kind == "attempt-two" and target_record:
+                            text = text.replace('"n": 1', '"n": 2', 1)
                         (kit / "CHECK.md").write_text(text, encoding="utf-8")
                         if kit.name == "kit-1" and _record_kind == "valid":
                             _snapshots["CHECK.md"] = (kit / "CHECK.md").read_bytes()
@@ -2281,7 +2239,11 @@ class CleanInstallParsingTests(unittest.TestCase):
             )
             self.assertTrue(rendered.startswith(expected_start), name)
             text = kit_mod._check_text(
-                hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+                hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                [],
+                attempt,
+                "",
+                urlsplit(url).hostname,
             )
             for plugs in (False, True):
                 for windows in (False, True):
@@ -2337,7 +2299,11 @@ class CleanInstallParsingTests(unittest.TestCase):
                     "warning_total": 1 if plugs and not windows else 0,
                 }
                 text = kit_mod._check_text(
-                    hashlib.sha256(url.encode("utf-8")).hexdigest(), [], attempt, "", "build"
+                    hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                    [],
+                    attempt,
+                    "",
+                    urlsplit(url).hostname,
                 )
                 self.assertEqual(
                     clean_install.check_validation_findings(
@@ -2883,11 +2849,7 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_check_validation_rejects_missing_differences_section(self):
         url = "http://127.0.0.1:41827/"
-        text = _check_report(
-            url,
-            "# Check\n\n## Attempt 1\n\n## Impeccable detect\n"
-            "Impeccable's own findings: All 0 listed.\n",
-        )
+        text = _writer_check(url, [], 0).replace(gap_mod.render([]), "", 1)
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, windows=False, plugs=True
@@ -2921,11 +2883,7 @@ class CleanInstallParsingTests(unittest.TestCase):
 
     def test_check_validation_requires_impeccable_count_or_skip(self):
         url = "http://127.0.0.1:41827/"
-        text = _check_report(
-            url,
-            "# Check\n\n## Attempt 1\n\n## Differences\n- none\n"
-            "## Impeccable detect\nImpeccable's own findings.\n",
-        )
+        text = _writer_check(url, [], 0).replace(" All 0 listed.", "", 1)
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, windows=False, plugs=True
