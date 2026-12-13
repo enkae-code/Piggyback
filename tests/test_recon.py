@@ -1559,17 +1559,17 @@ raise SystemExit(main())
         offset = '{offset:["start end","end start"]}'
         rejected = (
             ("null?.a.to('.box',{duration:2})", "gsap?.a.to('.box',{duration:2})"),
-            ("(null)?.a.to('.box',{duration:2})", "(gsap)?.a.to('.box',{duration:2})"),
+            ("(null)?.a.to('.box',{duration:2})", "gsap?.a.to('.box',{duration:2})"),
             ("null?.motion.useScroll(" + offset + ")", "gsap?.motion.useScroll(" + offset + ")"),
             ("void 0?.a.useScroll(" + offset + ")", "gsap?.a.useScroll(" + offset + ")"),
-            ("(void 0)?.useScroll(" + offset + ")", "(gsap)?.useScroll(" + offset + ")"),
-            ("if(true)(null)?.to('.box',{duration:2})", "if(true)(gsap)?.to('.box',{duration:2})"),
+            ("(void 0)?.useScroll(" + offset + ")", "gsap?.useScroll(" + offset + ")"),
+            ("if(true)(null)?.to('.box',{duration:2})", "if(true)gsap?.to('.box',{duration:2})"),
             (
                 "null?.ScrollTrigger.create({trigger:'.box',end:800})",
                 "gsap?.ScrollTrigger.create({trigger:'.box',end:800})",
             ),
             ("\"s\".a.to('.box',{duration:2})", "gsap.a.to('.box',{duration:2})"),
-            ("(0, x).to('.box',{duration:2})", "(x).to('.box',{duration:2})"),
+            ("(0, x).to('.box',{duration:2})", "x.to('.box',{duration:2})"),
         )
         for source, accepted_source in rejected:
             with self.subTest(source=source):
@@ -1593,8 +1593,6 @@ raise SystemExit(main())
             "useScroll(" + offset + ")",
             "ScrollTrigger.create({trigger:'.box',end:800})",
             "if(x){gsap.to('.box',{duration:2})}",
-            "if(true)(gsap)?.to('.box',{duration:2})",
-            "(tl).to('.box',{duration:2})",
         )
         for source in controls:
             with self.subTest(control=source):
@@ -1621,7 +1619,7 @@ raise SystemExit(main())
                     [("duration", 2.0)],
                 )
                 self.assertEqual(result["unvalidated"], 0)
-        for source in ("void Array.from(items)", "(x).from(y)"):
+        for source in ("void Array.from(items)",):
             with self.subTest(non_motion=source):
                 result = recon.recover([source], CAPTURE)
                 self.assertEqual(result["values"], [])
@@ -1646,3 +1644,130 @@ raise SystemExit(main())
         )
         self.assertEqual(result["unvalidated"], 0)
         self.assertEqual(result["unmeasured_scripts"], 0)
+
+    def worker_rows(self, source):
+        result = recon.recover([source], CAPTURE)
+        rows = [(row["target"], row["property"], row["value"]) for row in result["values"]]
+        return rows, result["unvalidated"], result["unmeasured_scripts"]
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_judges_array_literal_and_computed_key_calls_from_their_own_root(self):
+        published = (
+            ("const a=[gsap.to('.a',{duration:2})]", [(".a", "duration", 2.0)]),
+            ("tl.add([gsap.to('.a',{duration:2})])", [(".a", "duration", 2.0)]),
+            ("[ScrollTrigger.create({trigger:'.a',end:800})]", [(".a", "end", 800.0)]),
+            ("null[gsap.to('.a',{duration:2})]", [(".a", "duration", 2.0)]),
+        )
+        for source, rows in published:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), (rows, 0, 0))
+        accepted = "[gsap.to('.a',{duration:2})]"
+        self.assertEqual(self.worker_rows(accepted), ([(".a", "duration", 2.0)], 0, 0))
+        self.assertEqual(self.worker_rows("[null.to('.a',{duration:2})]"), ([], 1, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_calls_through_index_call_and_keyword_named_member_steps(self):
+        box = [(".box", "duration", 2.0)]
+        for step in (
+            "a?.[0]",
+            "f?.()",
+            "obj.if()(null)?",
+            "obj.while(x)(y)",
+            "a?.for(x)",
+            "obj.if()",
+            "obj.await(x)(null)?",
+        ):
+            source = step + ".to('.box',{duration:2})"
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), (box, 0, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_identifier_rooted_receiver_controls_published(self):
+        offset = '{offset:["start end","end start"]}'
+        box = [(".box", "duration", 2.0)]
+        for source, rows in (
+            ("gsap.to('.box',{duration:2})", box),
+            ("gsap.core.to('.box',{duration:2})", box),
+            ("gsap.timeline().to('.box',{duration:2})", box),
+            ("tl[0].to('.box',{duration:2})", box),
+            ("a.b().c[0].to('.box',{duration:2})", box),
+            ("void gsap.to('.box',{duration:2})", box),
+            ("function f(){return void gsap.to('.box',{duration:2})}", box),
+            ("if(x){gsap.to('.box',{duration:2})}", box),
+            ("null[gsap.to('.box',{duration:2})]", box),
+            ("ScrollTrigger.create({trigger:'.box',end:800})", [(".box", "end", 800.0)]),
+        ):
+            with self.subTest(control=source):
+                self.assertEqual(self.worker_rows(source), (rows, 0, 0))
+        for source in (
+            "obj.null.useScroll(" + offset + ")",
+            "this.#null.useScroll(" + offset + ")",
+            "motion.useScroll(" + offset + ")",
+            "useScroll(" + offset + ")",
+        ):
+            with self.subTest(control=source):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual([row[1] for row in rows], ["offset"])
+                self.assertEqual((unvalidated, unmeasured), (0, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_never_reads_a_parenthesised_group_as_a_receiver_root(self):
+        call = ".to('.box',{duration:2})"
+        pairs = (
+            ("(true?null:gsap)?" + call, "gsap?" + call),
+            ("(null&&gsap)?" + call, "gsap?" + call),
+            (
+                "async function f(){for await (const x of xs)(null)?" + call + "}",
+                "async function f(){for await (const x of xs)gsap?" + call + "}",
+            ),
+            ("if(x)(null)?" + call, "if(x)gsap?" + call),
+            ("if(true)(gsap)?" + call, "if(true)gsap?" + call),
+            ("(tl)" + call, "tl" + call),
+            ("(gsap)" + call, "gsap" + call),
+            ("(gsap)?.a" + call, "gsap?.a" + call),
+            ("(null)?.a" + call, "gsap?.a" + call),
+            ("(void 0)?.x" + call, "gsap?.x" + call),
+            ("(0, x)" + call, "x" + call),
+            ("let tween=(gsap)" + call, "let tween=gsap" + call),
+            ("function f(){return (gsap)" + call + "}", "function f(){return gsap" + call + "}"),
+            ("foo();(tl)" + call, "foo();tl" + call),
+            ("x=(tl)" + call, "x=tl" + call),
+            ("x=(a)(null)?" + call, "x=a(null)?" + call),
+            ("function f(){}(gsap)" + call, "function f(){}gsap" + call),
+            ("await (null)?" + call, "await gsap?" + call),
+            ("function*g(){yield (null)?" + call + "}", "function*g(){yield gsap?" + call + "}"),
+            ("for(const k of (null)?" + call + ");", "for(const k of gsap?" + call + ");"),
+        )
+        for source, accepted in pairs:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(accepted), ([(".box", "duration", 2.0)], 0, 0))
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        self.assertEqual(self.worker_rows("x.from(y)"), ([], 0, 0))
+        self.assertEqual(self.worker_rows("(x).from(y)"), ([], 1, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_trailing_value_after_long_member_chains(self):
+        for links in (197, 1_000, 5_000):
+            source = "gsap.timeline()" + ".to('.a',{x:1})" * links + ";gsap.to('.z',{duration:3})"
+            with self.subTest(links=links):
+                self.assertEqual(self.worker_rows(source), ([(".z", "duration", 3.0)], 0, 0))
