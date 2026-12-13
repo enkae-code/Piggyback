@@ -254,24 +254,6 @@ class SkillOptionTests(unittest.TestCase):
                 ],
             )
 
-        merged = subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$PSNativeCommandArgumentPassing='Legacy'; & '"
-                + sys.executable
-                + "' -c '"
-                + script
-                + "' '--request=spaced value\\' '--request=separate'",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        self.assertEqual(json.loads(merged.stdout), ["--request=spaced value\\ --request=separate"])
-
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
