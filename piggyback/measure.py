@@ -905,15 +905,26 @@ def _main_frame_navigation_responses(page):
     return responses
 
 
+def _navigated_after(response, navigation_responses):
+    response_index = next(
+        (index for index, item in enumerate(navigation_responses) if item is response), None
+    )
+    return response_index is not None and bool(navigation_responses[response_index + 1 :])
+
+
+def _remove_refused_screenshot(req, exc):
+    if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
+        with contextlib.suppress(OSError):
+            Path(req["screenshot"]).unlink(missing_ok=True)
+
+
 def _checked_navigation_status(status, response, navigation_responses, req, page, tmp):
-    if navigation_responses and navigation_responses[-1] is not response:
-        status = navigation_responses[-1].status
     try:
+        if _navigated_after(response, navigation_responses):
+            raise MeasureError(NAVIGATED, kind="load", status=status, final_url=page.url)
         _refuse_if_moved(status, req, page, tmp)
     except MeasureError as exc:
-        if exc.kind == "load" and req["screenshot"] and exc.screenshot is None:
-            with contextlib.suppress(OSError):
-                Path(req["screenshot"]).unlink(missing_ok=True)
+        _remove_refused_screenshot(req, exc)
         raise
     return status
 
@@ -947,7 +958,16 @@ def _capture_page(req, tmp):
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
             effective_viewport = _page_viewport(page)
-            fingerprint = _capture_motion(page, tmp, req.get("evidence"))
+            try:
+                fingerprint = _capture_motion(page, tmp, req.get("evidence"))
+            except Exception as exc:
+                if _navigated_after(response, navigation_responses):
+                    refusal = MeasureError(
+                        NAVIGATED, kind="load", status=status, final_url=page.url
+                    )
+                    _remove_refused_screenshot(req, refusal)
+                    raise refusal from exc
+                raise
             status = _checked_navigation_status(
                 status, response, navigation_responses, req, page, tmp
             )

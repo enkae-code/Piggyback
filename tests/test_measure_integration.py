@@ -34,6 +34,36 @@ def serve(hits=None, host="127.0.0.1", port=0):
         def do_GET(self):
             if hits is not None:
                 hits.append(self.path)
+            if self.path == "/late-200-start":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"<!doctype html><script>"
+                    b"matchMedia('(prefers-reduced-motion: reduce)').addEventListener("
+                    b"'change', () => location.href='/late-200-replacement')</script>"
+                )
+                return
+            if self.path == "/late-200-replacement":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<!doctype html><h1>replacement document</h1>")
+                return
+            if self.path == "/late-204-start":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"<!doctype html><script>"
+                    b"matchMedia('(prefers-reduced-motion: reduce)').addEventListener("
+                    b"'change', () => location.href='/late-204')</script>"
+                )
+                return
+            if self.path == "/late-204":
+                self.send_response(204)
+                self.end_headers()
+                return
             if self.path == "/late-404-start":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
@@ -613,8 +643,45 @@ class MeasureIntegration(unittest.TestCase):
     def test_late_same_host_404_is_refused_and_leaves_no_screenshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
-            with self.assertRaisesRegex(MeasureError, "page answered HTTP 404"):
+            with self.assertRaises(MeasureError) as caught:
                 measure(f"{self.base}/late-404-start", allow_loopback=True, screenshot=shot)
+            self.assertEqual(
+                str(caught.exception),
+                "the scroll page navigated during its capture; measure a page that stays put",
+            )
+            self.assertEqual(caught.exception.kind, "load")
+            self.assertFalse(shot.exists())
+
+    def test_late_same_host_200_replacement_is_refused_and_leaves_no_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            accepted = measure(f"{self.base}/plain.html", allow_loopback=True, screenshot=shot)
+            self.assertEqual(accepted["capture"]["status"], 200)
+            self.assertTrue(shot.exists())
+            shot.unlink()
+            with self.assertRaises(MeasureError) as caught:
+                measure(f"{self.base}/late-200-start", allow_loopback=True, screenshot=shot)
+            self.assertEqual(caught.exception.kind, "load")
+            self.assertEqual(
+                str(caught.exception),
+                "the scroll page navigated during its capture; measure a page that stays put",
+            )
+            self.assertFalse(shot.exists())
+
+    def test_late_same_host_204_is_refused_and_leaves_no_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            accepted = measure(f"{self.base}/plain.html", allow_loopback=True, screenshot=shot)
+            self.assertEqual(accepted["capture"]["status"], 200)
+            self.assertTrue(shot.exists())
+            shot.unlink()
+            with self.assertRaises(MeasureError) as caught:
+                measure(f"{self.base}/late-204-start", allow_loopback=True, screenshot=shot)
+            self.assertEqual(caught.exception.kind, "load")
+            self.assertEqual(
+                str(caught.exception),
+                "the scroll page navigated during its capture; measure a page that stays put",
+            )
             self.assertFalse(shot.exists())
 
     def test_initial_same_host_redirect_records_the_final_200(self):
