@@ -902,6 +902,8 @@ class CleanInstallParsingTests(unittest.TestCase):
                     )
         for line in (
             "Still open: nav_type",
+            " Still open: nav_type",
+            "  Still open: nav_type",
             " hello",
             "  hello",
             "   Still open: nav_type",
@@ -913,11 +915,20 @@ class CleanInstallParsingTests(unittest.TestCase):
                     validate(accepted[:impeccable] + line + "\n" + accepted[impeccable:]),
                     ["check-validation"],
                 )
-        several = gap_mod.Pin(1, "motion_reach", "motion count differs", None, None)
-        self.assertEqual(
-            validate(_writer_check(url, [], 0, "not run: impeccable not found", pins=[several])),
-            [],
-        )
+        several = [
+            gap_mod.Pin(1, "heading_type", "Heading: size 32px vs 40px", None, None),
+            gap_mod.Pin(2, "heading_type", "Heading: tracking 0em vs 0.02em", None, None),
+            gap_mod.Pin(3, "motion_reach", "motion count differs", None, None),
+            gap_mod.Pin(
+                None, None, "Navigation: not found on the build — can't compare", None, None
+            ),
+        ]
+        for pins in ([several[2]], several):
+            with self.subTest(pins=len(pins)):
+                self.assertEqual(
+                    validate(_writer_check(url, [], 0, "not run: impeccable not found", pins=pins)),
+                    [],
+                )
         ran = _writer_check(url, [kit_mod._finding(None, Path.cwd())], 1, "ran")
         self.assertEqual(validate(ran), [])
         page_text = _writer_check(
