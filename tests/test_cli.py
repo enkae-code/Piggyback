@@ -205,37 +205,27 @@ class SkillOptionTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
     def test_skill_powershell_rule_round_trips_drive_root_paths_and_request_text(self):
+        raw = ["C:" + "\\", "D:\\My Kits" + "\\", "build a calm page\\  ", "calm\\"]
+        expected_values = ["C:" + "\\.", "D:\\My Kits", "build a calm page", "calm"]
+
+        def apply_skill_rule(value):
+            if re.fullmatch(r"[A-Za-z]:\\", value):
+                return value + "."
+            return value.rstrip("\\ ")
+
+        self.assertEqual([apply_skill_rule(value) for value in raw], expected_values)
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
-        skill.read_text(encoding="utf-8")
-        values = [r"C:\.", r"C:\My Kits\k1", r"C:\My Kits\.", "build a calm page\\"]
+        text = skill.read_text(encoding="utf-8")
+        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn(r"write a drive root as `C:\.", text)
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
-        def quote(value, legacy):
-            escaped = "".join(c * 2 if c in self.POWERSHELL_QUOTES else c for c in value)
-            if legacy:
-                escaped = re.sub(
-                    r"(\\*)\"", lambda m: "\\" * (2 * len(m.group(1)) + 1) + '"', escaped
-                )
-            return "'" + escaped + "'"
-
-        for mode in ("Standard", "Windows", "Legacy"):
-            args = [
-                f"--out={quote(values[0], mode == 'Legacy')}",
-                f"--kit={quote(values[1], mode == 'Legacy')}",
-                f"--workspace={quote(values[2], mode == 'Legacy')}",
-                f"--request={quote(values[3], mode == 'Legacy')}",
-                "--request=separate",
-            ]
-            command = (
-                "$PSNativeCommandArgumentPassing='"
-                + mode
-                + "'; & '"
-                + sys.executable
-                + "' -c '"
-                + script
-                + "' "
-                + " ".join(args)
-            )
+        def run(mode):
+            args = [f"--out={expected_values[0]}", f"--kit={expected_values[1]}"]
+            args.extend(f"--request={value}" for value in expected_values[2:])
+            args.append("--request=folder")
+            words = ["&", "'" + sys.executable + "'", "-c", "'" + script + "'", *args]
+            command = "$PSNativeCommandArgumentPassing='" + mode + "'; " + " ".join(words)
             result = subprocess.run(
                 ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
                 capture_output=True,
@@ -243,16 +233,17 @@ class SkillOptionTests(unittest.TestCase):
                 timeout=120,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(
-                json.loads(result.stdout),
-                [
-                    f"--out={values[0]}",
-                    f"--kit={values[1]}",
-                    f"--workspace={values[2]}",
-                    f"--request={values[3]}",
-                    "--request=separate",
-                ],
-            )
+            return json.loads(result.stdout)
+
+        expected = [
+            f"--out={expected_values[0]}",
+            f"--kit={expected_values[1]}",
+            f"--request={expected_values[2]}",
+            f"--request={expected_values[3]}",
+            "--request=folder",
+        ]
+        for mode in ("Standard", "Windows", "Legacy"):
+            self.assertEqual(run(mode), expected)
 
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
