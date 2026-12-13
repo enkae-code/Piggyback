@@ -230,7 +230,7 @@ _NUM_UNITS = {
 class _Lexer:
     def __init__(self, text):
         self.text = text
-        self.words, self.offsets, self.ends, self.owners = [], [], {}, {}
+        self.words, self.offsets, self.ends, self.openers, self.owners = [], [], {}, {}, {}
         self.stack = []
         self.closed_goal = None  # True: statement/regexp; False: expression/division
         self.closed_opener = 0
@@ -373,7 +373,7 @@ class _Lexer:
             self.record(tok, start)
         if self.stack or self.quasi:
             raise ValueError("unclosed JS delimiter")
-        return self.words, self.offsets, self.ends, self.owners
+        return self.words, self.offsets, self.ends, self.openers, self.owners
 
     def record(self, tok, start):
         i = len(self.words)
@@ -387,6 +387,7 @@ class _Lexer:
             if _CLOSE[self.words[opener]] != tok:
                 raise ValueError("unbalanced JS delimiter")
             self.ends[opener] = i
+            self.openers[i] = opener
             self.quasi = self.words[opener] == "${"
         elif self.stack and (_string(tok) or tok) in ("transition", "animation"):
             self.owners[i] = self.stack[-1][0]
@@ -581,7 +582,7 @@ def _valid_receiver(receiver):
 class _Scan:
     def __init__(self, text):
         self.text = text
-        self.w, self.at, self.ends, self.owners = _Lexer(text).lex()
+        self.w, self.at, self.ends, self.openers, self.owners = _Lexer(text).lex()
         self.rows = []
         self.missed = 0
         self.objects = {}
@@ -1093,26 +1094,70 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
-    def grouped_receiver(self, close):
-        opening = next(
-            (j for j, end in self.ends.items() if end == close and self.w[j] == "("),
-            None,
+    def control_condition_before(self, opening):
+        if opening == 0 or self.w[opening - 1] != ")":
+            return False
+        head = self.openers.get(opening - 1)
+        return (
+            head is not None
+            and head > 0
+            and self.w[head - 1] in {"if", "while", "for", "switch", "catch", "with"}
         )
-        if opening is None:
+
+    def single_group_contents(self, end, opening):
+        depth = 0
+        for token in self.w[opening + 1 : end]:
+            if token in ("(", "[", "{"):
+                depth += 1
+            elif token in (")", "]", "}"):
+                depth -= 1
+            elif token == "," and depth == 0:
+                return False
+        return self.accepted_receiver_chain(end - 1, opening + 1)
+
+    def grouped_chain(self, end, opening, lower):
+        if self.control_condition_before(opening):
+            return self.single_group_contents(end, opening)
+        if opening > lower and self.accepted_receiver_chain(opening - 1, lower):
             return True
-        return _grouped_expression(self.w, opening - 1)
+        return opening == lower and self.single_group_contents(end, opening)
+
+    def receiver_close(self, end, lower):
+        opening = self.openers.get(end)
+        if opening is None:
+            return False
+        if self.w[end] == "]":
+            return self.accepted_receiver_chain(opening - 1, lower)
+        return self.grouped_chain(end, opening, lower)
+
+    def receiver_prefix(self, end, lower):
+        if end <= lower:
+            return self.receiver_root(end)
+        previous = self.w[end - 1]
+        if previous == "#":
+            return self.accepted_receiver_chain(end - 3, lower)
+        if previous in (".", "?."):
+            return self.accepted_receiver_chain(end - 2, lower)
+        if previous == "[":
+            return self.accepted_receiver_chain(end - 2, lower)
+        return self.receiver_root(end)
+
+    def receiver_root(self, end):
+        word = self.w[end]
+        return word in {"this", "super"} or _valid_receiver(word)
+
+    def accepted_receiver_chain(self, end, lower=0):
+        if end < lower:
+            return False
+        word = self.w[end]
+        if word in (")", "]"):
+            return self.receiver_close(end, lower)
+        if word == "?":
+            return self.accepted_receiver_chain(end - 1, lower)
+        return self.receiver_prefix(end, lower)
 
     def literal_member_receiver(self, receiver):
-        word = self.w[receiver]
-        if len(word) > 1 and (word[0] in "'\"`/" or word[:1].isdigit()):
-            return True
-        if word in _JS_RESERVED_WORDS and word not in {"this", "super"}:
-            return not (receiver > 0 and self.w[receiver - 1] in (".", "#"))
-        if word == ")":
-            return self.grouped_receiver(receiver)
-        if word == "]":
-            return False
-        return not _valid_receiver(word)
+        return not self.accepted_receiver_chain(receiver)
 
     def rejects_literal_member_receiver(self, i):
         receiver = (
@@ -1125,14 +1170,23 @@ class _Scan:
         if receiver is None:
             return False
         rejected = self.literal_member_receiver(receiver)
-        rejected = rejected or receiver > 0 and self.w[receiver - 1] == "void"
         if rejected and self.call_paren(i) is not None:
             self.missed += 1
         return rejected
 
+    def rejects_call_receiver(self, i, name):
+        if name == "create":
+            if not self.is_scrolltrigger_create(i):
+                return False
+            paren = self.call_paren(i)
+            args = list(self.fields(paren)) if paren is not None else []
+            if not args or not self.object(*args[0]):
+                return False
+        return self.rejects_literal_member_receiver(i)
+
     def is_call(self, i, name):
-        if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate"):
-            if self.rejects_literal_member_receiver(i):
+        if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate", "create"):
+            if self.rejects_call_receiver(i, name):
                 return False
         if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
