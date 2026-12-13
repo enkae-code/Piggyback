@@ -611,6 +611,65 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn(gray_fence, text)
         self.assertNotIn(gray_mark, text)
 
+    def test_rgb_marks_require_ascii_css_numbers_whitespace_and_exact_values(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        rejected = (
+            "rgb(255 255 255 / \u0661)",
+            "rgb(255 255 255 / 0.99999999999999999)",
+            "rgba(255,255,255,99.999999999999999%)",
+            "rgb(254.999999999999999 255 255)",
+            "rgb(\u0662\u0665\u0665 \u0662\u0665\u0665 \u0662\u0665\u0665)",
+            "rgb(\uff12\uff15\uff15,\uff12\uff15\uff15,\uff12\uff15\uff15)",
+            "rgb(255\u00a0255\u00a0255)",
+            "rgb(255\u200b255\u200b255)",
+            "rgb(255\v255\v255)",
+        )
+        accepted = (
+            "rgb(255 255 255)",
+            "rgb(255\t255\t255)",
+            "rgb(255\r255\r255)",
+            "rgb(255\n255\n255)",
+            "rgb(255\f255\f255)",
+            "rgb(255 255 255 / 1.000000000000000000)",
+            "rgba(255,255,255,100.0000000000%)",
+            "rgb(255.000000000000000000 255 255)",
+        )
+        items = [
+            {
+                "name": f"CSS case {index}",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for index, value in enumerate((*rejected, *accepted))
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        mark = "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:"
+        for index, value in enumerate(rejected):
+            with self.subTest(value=value):
+                shown = fp.page_text(value, preserve_spaces=True)
+                fence = f"```page-data\nCSS case {index} (warning) at index.html: {shown}\n```"
+                self.assertIn(fence, text)
+                self.assertNotIn(f"{fence}\n{mark}", text)
+        for index, value in enumerate(accepted, start=len(rejected)):
+            with self.subTest(value=value):
+                shown = fp.page_text(value, preserve_spaces=True)
+                fence = f"```page-data\nCSS case {index} (warning) at index.html: {shown}\n```"
+                self.assertIn(f"{fence}\n{mark}", text)
+        self.assertEqual(text.count(mark), len(accepted))
+
     def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):
         accepted = "A" * 63 + "B"
         rejected = "A" * 64 + "B"
