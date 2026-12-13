@@ -643,8 +643,13 @@ class MeasureIntegration(unittest.TestCase):
     def test_late_same_host_404_is_refused_and_leaves_no_screenshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
-            with self.assertRaisesRegex(MeasureError, "page answered HTTP 404"):
+            with self.assertRaises(MeasureError) as caught:
                 measure(f"{self.base}/late-404-start", allow_loopback=True, screenshot=shot)
+            self.assertEqual(
+                str(caught.exception),
+                "the scroll page navigated during its capture; measure a page that stays put",
+            )
+            self.assertEqual(caught.exception.kind, "load")
             self.assertFalse(shot.exists())
 
     def test_late_same_host_200_replacement_is_refused_and_leaves_no_screenshot(self):

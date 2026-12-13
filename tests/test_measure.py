@@ -219,6 +219,52 @@ class MeasureRefusalTests(unittest.TestCase):
             result = run_capture(Path(tmp) / "shot.png", lambda _page, path: Path(path).touch())
         self.assertEqual(result["capture"]["viewport"], {"width": 1440, "height": 900})
 
+    def test_motion_failure_after_later_navigation_is_refused_as_navigated(self):
+        class NavigatingPage(FakePage):
+            def __init__(self, later_response):
+                super().__init__(lambda _page, path: Path(path).write_bytes(b"PNG"))
+                self.handlers = {}
+                self.later_response = later_response
+
+            def on(self, event, callback):
+                self.handlers[event] = callback
+
+            def goto(self, url, **kwargs):
+                initial = Response(self.main_frame)
+                self.handlers["response"](initial)
+                return initial
+
+            def evaluate(self, script):
+                if "playState" in script:
+                    if self.later_response:
+                        self.handlers["response"](Response(self.main_frame))
+                    raise RuntimeError("document went away")
+                return super().evaluate(script)
+
+        class Response:
+            status = 200
+
+            def __init__(self, frame):
+                self.request = types.SimpleNamespace(
+                    is_navigation_request=lambda: True, frame=frame
+                )
+
+        for later in (True, False):
+            with self.subTest(later=later), tempfile.TemporaryDirectory() as tmp:
+                shot = Path(tmp) / "shot.png"
+                page = NavigatingPage(later)
+                page.main_frame = object()
+                error = MeasureError if later else RuntimeError
+                with self.assertRaises(error) as caught:
+                    run_capture(shot, lambda _page, path: Path(path).write_bytes(b"PNG"), page)
+                if later:
+                    self.assertEqual(str(caught.exception), measure_mod.NAVIGATED)
+                    self.assertEqual(caught.exception.kind, "load")
+                    self.assertEqual(caught.exception.status, 200)
+                    self.assertFalse(shot.exists())
+                else:
+                    self.assertEqual(str(caught.exception), "document went away")
+
     def test_page_viewport_rejects_invalid_values(self):
         cases = [
             {},
