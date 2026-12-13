@@ -258,12 +258,88 @@ class MeasureRefusalTests(unittest.TestCase):
                 with self.assertRaises(error) as caught:
                     run_capture(shot, lambda _page, path: Path(path).write_bytes(b"PNG"), page)
                 if later:
-                    self.assertEqual(str(caught.exception), measure_mod.NAVIGATED)
+                    self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
                     self.assertEqual(caught.exception.kind, "load")
                     self.assertEqual(caught.exception.status, 200)
                     self.assertFalse(shot.exists())
                 else:
                     self.assertEqual(str(caught.exception), "document went away")
+
+    def test_font_failure_after_later_navigation_is_refused(self):
+        self._assert_post_goto_failure_classification("fonts")
+
+    def test_viewport_failure_after_later_navigation_is_refused(self):
+        self._assert_post_goto_failure_classification("viewport")
+
+    def _assert_post_goto_failure_classification(self, phase):
+        class Response:
+            status = 200
+
+            def __init__(self, frame):
+                self.request = types.SimpleNamespace(
+                    is_navigation_request=lambda: True, frame=frame
+                )
+
+        class PhasePage(FakePage):
+            def __init__(self, later):
+                super().__init__(lambda _page, path: Path(path).write_bytes(b"PNG"))
+                self.main_frame = object()
+                self.handlers = {}
+                self.later = later
+
+            def on(self, event, callback):
+                self.handlers[event] = callback
+
+            def goto(self, url, **kwargs):
+                response = Response(self.main_frame)
+                self.handlers["response"](response)
+                return response
+
+            def evaluate(self, script):
+                is_phase = "fonts" in script if phase == "fonts" else "innerWidth" in script
+                if is_phase:
+                    if self.later:
+                        self.handlers["response"](Response(self.main_frame))
+                    raise RuntimeError("Execution context was destroyed")
+                return super().evaluate(script)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            accepted_shot = Path(tmp) / "accepted.png"
+            result = run_capture(
+                accepted_shot,
+                lambda _page, path: Path(path).write_bytes(b"PNG"),
+            )
+            self.assertEqual(result["capture"]["status"], 200)
+            self.assertTrue(accepted_shot.exists())
+
+            for later in (True, False):
+                with self.subTest(later=later):
+                    shot = Path(tmp) / f"{phase}-{later}.png"
+                    shot.write_bytes(b"previous screenshot")
+                    with self.assertRaises(Exception) as caught:
+                        run_capture(
+                            shot,
+                            lambda _page, path: Path(path).write_bytes(b"PNG"),
+                            PhasePage(later),
+                        )
+                    if later:
+                        self.assertIsInstance(caught.exception, MeasureError)
+                        self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
+                        self.assertEqual(caught.exception.kind, "load")
+                        self.assertFalse(shot.exists())
+                    else:
+                        self.assertIsInstance(caught.exception, RuntimeError)
+                        self.assertEqual(str(caught.exception), "Execution context was destroyed")
+
+    def test_navigation_message_matches_capture_kind(self):
+        self.assertEqual(
+            measure_mod._capture_navigation_message({}),
+            "the page navigated during its capture; measure a page that stays put",
+        )
+        self.assertEqual(
+            measure_mod._capture_navigation_message({"scroll_dir": "down"}),
+            "the scroll page navigated during its capture; measure a page that stays put",
+        )
 
     def test_page_viewport_rejects_invalid_values(self):
         cases = [

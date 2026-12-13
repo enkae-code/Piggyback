@@ -647,7 +647,7 @@ class MeasureIntegration(unittest.TestCase):
                 measure(f"{self.base}/late-404-start", allow_loopback=True, screenshot=shot)
             self.assertEqual(
                 str(caught.exception),
-                "the scroll page navigated during its capture; measure a page that stays put",
+                "the page navigated during its capture; measure a page that stays put",
             )
             self.assertEqual(caught.exception.kind, "load")
             self.assertFalse(shot.exists())
@@ -664,7 +664,7 @@ class MeasureIntegration(unittest.TestCase):
             self.assertEqual(caught.exception.kind, "load")
             self.assertEqual(
                 str(caught.exception),
-                "the scroll page navigated during its capture; measure a page that stays put",
+                "the page navigated during its capture; measure a page that stays put",
             )
             self.assertFalse(shot.exists())
 
@@ -680,7 +680,7 @@ class MeasureIntegration(unittest.TestCase):
             self.assertEqual(caught.exception.kind, "load")
             self.assertEqual(
                 str(caught.exception),
-                "the scroll page navigated during its capture; measure a page that stays put",
+                "the page navigated during its capture; measure a page that stays put",
             )
             self.assertFalse(shot.exists())
 
