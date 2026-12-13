@@ -656,6 +656,22 @@ def _colour(value):
     """A supported opaque CSS colour as lowercase #rrggbb, or None."""
     if not isinstance(value, str):
         return None
+    if colour := _hex_colour(value):
+        return colour
+    match = _rgb_match(value)
+    if not match:
+        return None
+    values = _rgb_channels(match)
+    if values is None:
+        return None
+    alpha_value, alpha_percent = match.group(7, 8)
+    if alpha_value is not None and float(alpha_value) != (100 if alpha_percent else 1):
+        return None
+    red, green, blue = values
+    return f"#{red:02x}{green:02x}{blue:02x}"
+
+
+def _hex_colour(value):
     if re.fullmatch(r"#[0-9a-fA-F]{3}(?:[fF])?", value):
         digits = value[1:4].lower()
         if len(value) == 5 and value[-1].lower() != "f":
@@ -663,22 +679,37 @@ def _colour(value):
         return "#" + "".join(char * 2 for char in digits)
     if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[fF]{2})?", value):
         return "#" + value[1:7].lower()
-    opaque_alpha = r"(?:1(?:\.0*)?|100(?:\.0*)?%)"
-    match = re.fullmatch(
-        rf"rgba?\(\s*(\d{{1,3}})\s*,\s*(\d{{1,3}})\s*,\s*(\d{{1,3}})(?:\s*,\s*({opaque_alpha}))?\s*\)",
+    return None
+
+
+def _rgb_match(value):
+    number = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+    channel = rf"({number})(%)?"
+    alpha = rf"({number})(%)?"
+    return re.fullmatch(
+        rf"rgba?\(\s*{channel}\s*,\s*{channel}\s*,\s*{channel}(?:\s*,\s*{alpha})?\s*\)",
         value,
         re.I,
     ) or re.fullmatch(
-        rf"rgba?\(\s*(\d{{1,3}})\s+(\d{{1,3}})\s+(\d{{1,3}})(?:\s*/\s*({opaque_alpha}))?\s*\)",
+        rf"rgba?\(\s*{channel}\s+{channel}\s+{channel}(?:\s*/\s*{alpha})?\s*\)",
         value,
         re.I,
     )
-    if not match:
+
+
+def _rgb_channels(match):
+    channels = match.group(1, 3, 5)
+    percentages = match.group(2, 4, 6)
+    # ponytail: mixed percentage/number channels abstain rather than risk a false mark.
+    if any(percentages) and not all(percentages):
         return None
-    red, green, blue = map(int, match.group(1, 2, 3))
-    if max(red, green, blue) > 255:
+    values = [
+        float(item) * 255 / 100 if percent else float(item)
+        for item, percent in zip(channels, percentages, strict=True)
+    ]
+    if any(not 0 <= item <= 255 or not item.is_integer() for item in values):
         return None
-    return f"#{red:02x}{green:02x}{blue:02x}"
+    return tuple(map(int, values))
 
 
 def _reference_values(reference):

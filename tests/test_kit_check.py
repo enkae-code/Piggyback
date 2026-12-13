@@ -514,13 +514,16 @@ class KitCheckTests(unittest.TestCase):
         )
         marked = (
             "rgb(255 255 255 / 1)",
-            "rgb(255 255 255 / 1.)",
             "rgb(255 255 255 / 1.0)",
             "rgb(255 255 255 / 1.00)",
+            "rgb(255 255 255 / 01)",
+            "rgba(255,255,255,+1)",
+            "rgb(255 255 255 / 1e0)",
             "rgb(255 255 255 / 100%)",
             "rgb(255 255 255 / 100.0%)",
+            "rgb(100% 100% 100%)",
+            "rgb(255.0 255 255)",
             "rgba(255, 255, 255, 1)",
-            "rgba(255, 255, 255, 1.)",
             "rgba(255, 255, 255, 1.0)",
             "rgba(255, 255, 255, 1.00)",
             "rgba(255, 255, 255, 100%)",
@@ -528,10 +531,19 @@ class KitCheckTests(unittest.TestCase):
             "rgba(255 255 255 / 100%)",
         )
         controls = (
+            "rgb(255 255 255 / 1.)",
+            "rgba(255,255,255,100.%)",
+            "rgb(255 255 255 / .)",
+            "rgb(255 255 255 / 1e)",
+            "rgb(254.5 255 255)",
+            "rgb(100% 255 255)",
+            "rgba(100%,255,255,1)",
+            "rgb(50% 50% 50%)",
             "rgb(255 255 255 / 0.5)",
             "rgb(255 255 255 / 99%)",
             "#ffffff80",
             "rgba(255, 255, 255, 0.99)",
+            "rgb(256 0 0)",
         )
         items = [
             {
@@ -557,7 +569,6 @@ class KitCheckTests(unittest.TestCase):
             "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
             "```page-data\n#ffffff\n```"
         )
-        self.assertEqual(text.count(mark), len(marked) + 1)
         for value in marked:
             fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
             self.assertIn(f"{fence}\n{mark}", text)
@@ -565,10 +576,40 @@ class KitCheckTests(unittest.TestCase):
             fence = f"```page-data\nNeutral detector finding (warning) at index.html: {value}\n```"
             self.assertIn(fence, text)
             self.assertNotIn(f"{fence}\n{mark}", text)
+        self.assertEqual(text.count(mark), len(marked) + 1)
         self.assertIn(
             f"```page-data\nColour #ffffff (warning) at index.html: neutral snippet\n```\n{mark}",
             text,
         )
+
+        fingerprint["palette"]["background"] = [{"value": "#808080", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests["fingerprint.json"] = hashlib.sha256(
+            (self.kit / "fingerprint.json").read_bytes()
+        ).hexdigest()
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        item = [
+            {
+                "name": "Neutral detector finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": "rgb(50% 50% 50%)",
+            }
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(item)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        gray_fence = (
+            "```page-data\nNeutral detector finding (warning) at index.html: rgb(50% 50% 50%)\n```"
+        )
+        gray_mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:"
+        )
+        self.assertIn(gray_fence, text)
+        self.assertNotIn(gray_mark, text)
 
     def test_font_family_acceptance_and_borrow_mark_share_the_sixty_four_character_limit(self):
         accepted = "A" * 63 + "B"
