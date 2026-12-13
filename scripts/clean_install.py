@@ -20,6 +20,7 @@ import threading
 import time
 import zlib
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import gap as gap_mod  # noqa: E402
@@ -282,7 +283,8 @@ def check_validation_findings(raw, url, windows, *, plugs):
     invalid = ["check-validation"]
     if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
         return invalid
-    lines = raw.decode("utf-8", "replace").splitlines()
+    text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+    lines = text.splitlines()
     attempts = kit_mod._attempts(state.get("attempts"))
     if not lines or not lines[-1].startswith(kit_mod.MARKER):
         return invalid
@@ -305,9 +307,14 @@ def check_validation_findings(raw, url, windows, *, plugs):
             if line == fence:
                 fence = None
                 closing_fences.add(index)
+            elif fence in line:
+                # page_data chooses a fence longer than every backtick run in the data.
+                return invalid
             continue
         opening = re.fullmatch(r"(`{3,})page-data", line)
         if opening is None:
+            if line.lstrip().startswith(("```", "~~~")):
+                return invalid
             continue
         fence = opening.group(1)
         page_data.add(index)
@@ -352,9 +359,27 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if len(sections) != impeccable_index + 1:
         return invalid
     differences_start, differences_end = sections[differences_index][1:]
+    if any(
+        structure[i] and lines[i].startswith(("Fixed:", "Still open:", "Uncomparable:"))
+        for i in range(differences_start, differences_end)
+    ):
+        return invalid
     if not any(
         structure[i] and lines[i].strip() for i in range(differences_start, differences_end)
     ):
+        return invalid
+
+    attempt = attempts[0]
+    # Only the prefix through the Differences heading is fixed by the URL and footer.
+    heading = gap_mod.DIFFERENCES_HEADING
+    report = kit_mod._check_text(
+        state["build"],
+        [],
+        {**attempt, "diffs": heading, "impeccable": "ran", "warnings": []},
+        "",
+        urlsplit(url).hostname or "",
+    )
+    if not text.startswith(report.partition(heading)[0] + heading + "\n"):
         return invalid
 
     _, section_start, section_end = sections[impeccable_index]
@@ -364,20 +389,6 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if len(content) < 2:
         return invalid
     status_index, terminal_index = content[0], content[-1]
-    attempt = attempts[0]
-    expected_attempt = [
-        f"## Attempt {attempt['n']}",
-        "",
-        f"Fixed: {kit_mod._names(attempt['fixed'])}",
-        f"Still open: {kit_mod._names(attempt['open'])}",
-        f"Uncomparable: {kit_mod._names(attempt['uncomparable'])}",
-        "",
-    ]
-    if (
-        lines[sections[attempt_index][1] - 1 : sections[differences_index][1] - 1]
-        != expected_attempt
-    ):
-        return invalid
     expected_terminal = kit_mod.stop_line({key: attempt[key] for key in ("n", *kit_mod.IDS)})
     if lines[terminal_index] != expected_terminal:
         return invalid
