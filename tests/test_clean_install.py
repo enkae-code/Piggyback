@@ -794,6 +794,63 @@ class CleanInstallParsingTests(unittest.TestCase):
                     ["check-validation"],
                 )
 
+    def test_check_validation_rejects_any_attempt_body_not_from_writer(self):
+        url = "http://127.0.0.1:41827/"
+        writer_empty = _writer_check(url, [], 0, "not run: impeccable not found")
+        writer_open = _writer_check(url, [], 0, "not run: impeccable not found", open_=["nav_type"])
+        for valid_text in (writer_empty, writer_open):
+            with self.subTest(control=valid_text == writer_open):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(valid_text), url, windows=False, plugs=False
+                    ),
+                    [],
+                )
+
+        attempt = kit_mod._attempts(kit_mod._parse_state(writer_empty.encode())["attempts"])[0]
+        prefix = "\n".join(
+            (
+                f"Fixed: {kit_mod._names(attempt['fixed'])}",
+                f"Still open: {kit_mod._names(attempt['open'])}",
+                f"Uncomparable: {kit_mod._names(attempt['uncomparable'])}",
+            )
+        )
+        altered = {
+            "extra line after summary": writer_empty.replace(
+                prefix + "\n\n## Differences", prefix + "\nStill open: nav_type\n\n## Differences"
+            ),
+            "second summary block": writer_empty.replace(
+                prefix + "\n\n## Differences",
+                prefix + "\nFixed: none\nStill open: nav_type\nUncomparable: none"
+                "\n\n## Differences",
+            ),
+            "heading blank replaced": writer_empty.replace(
+                "## Attempt 1\n\nFixed:", "## Attempt 1\nStill open: nav_type\nFixed:"
+            ),
+            "fenced summary": writer_empty.replace(prefix, "```\n" + prefix + "\n```"),
+            "wrong Fixed": writer_empty.replace("Fixed: none", "Fixed: nav_type"),
+            "wrong Still open": writer_empty.replace("Still open: none", "Still open: nav_type"),
+            "wrong Uncomparable": writer_empty.replace(
+                "Uncomparable: none", "Uncomparable: nav_type"
+            ),
+            "duplicate identical summary": writer_empty.replace(
+                "Still open: none\nUncomparable:",
+                "Still open: none\nStill open: none\nUncomparable:",
+            ),
+            "extra non-summary line": writer_empty.replace(
+                "Uncomparable: none\n\n## Differences",
+                "Uncomparable: none\nextra\n\n## Differences",
+            ),
+        }
+        for reason, bad_text in altered.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    clean_install.check_validation_findings(
+                        self.check_folder(bad_text), url, windows=False, plugs=False
+                    ),
+                    ["check-validation"],
+                )
+
     def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
         import hashlib
         import json
