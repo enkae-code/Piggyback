@@ -176,7 +176,8 @@ class SkillOptionTests(unittest.TestCase):
             "Windows PowerShell 5.1, PowerShell 7.0-7.2, or Legacy argument passing", text
         )
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("A path value must not end in a backslash; drop it", text)
+        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn(r"write a drive root as `C:\.`", text)
         expected = [f"--request={value}", f"--kit={trailing_path}", "--request=folder"]
         for mode in ("Standard", "Windows", "Legacy"):
             self.assertEqual(run(mode, legacy_quotes=mode == "Legacy"), expected)
@@ -193,7 +194,83 @@ class SkillOptionTests(unittest.TestCase):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("A path value must not end in a backslash; drop it", text)
+        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn(r"write a drive root as `C:\.`", text)
+
+    def test_skill_text_forbids_trailing_backslashes_for_every_value(self):
+        text = (Path(__file__).parents[1] / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn(r"write a drive root as `C:\.`", text)
+        self.assertIn("for other text, drop the trailing backslash", text)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
+    def test_skill_powershell_rule_round_trips_drive_root_paths_and_request_text(self):
+        skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
+        skill.read_text(encoding="utf-8")
+        values = [r"C:\.", r"C:\My Kits\k1", r"C:\My Kits\.", "build a calm page\\"]
+        script = "import json, sys; print(json.dumps(sys.argv[1:]))"
+
+        def quote(value, legacy):
+            escaped = "".join(c * 2 if c in self.POWERSHELL_QUOTES else c for c in value)
+            if legacy:
+                escaped = re.sub(
+                    r"(\\*)\"", lambda m: "\\" * (2 * len(m.group(1)) + 1) + '"', escaped
+                )
+            return "'" + escaped + "'"
+
+        for mode in ("Standard", "Windows", "Legacy"):
+            args = [
+                f"--out={quote(values[0], mode == 'Legacy')}",
+                f"--kit={quote(values[1], mode == 'Legacy')}",
+                f"--workspace={quote(values[2], mode == 'Legacy')}",
+                f"--request={quote(values[3], mode == 'Legacy')}",
+                "--request=separate",
+            ]
+            command = (
+                "$PSNativeCommandArgumentPassing='"
+                + mode
+                + "'; & '"
+                + sys.executable
+                + "' -c '"
+                + script
+                + "' "
+                + " ".join(args)
+            )
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(result.stdout),
+                [
+                    f"--out={values[0]}",
+                    f"--kit={values[1]}",
+                    f"--workspace={values[2]}",
+                    f"--request={values[3]}",
+                    "--request=separate",
+                ],
+            )
+
+        merged = subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$PSNativeCommandArgumentPassing='Legacy'; & '"
+                + sys.executable
+                + "' -c '"
+                + script
+                + "' '--request=spaced value\\' '--request=separate'",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(json.loads(merged.stdout), ["--request=spaced value\\ --request=separate"])
 
     def test_dynamic_options_use_equals_form(self):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"

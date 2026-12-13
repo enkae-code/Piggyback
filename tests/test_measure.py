@@ -195,6 +195,26 @@ def run_capture(shot, on_shot, page=None):
         return measure_mod._capture(req)
 
 
+def run_page_capture(shot, page):
+    api = types.SimpleNamespace(sync_playwright=FakeSyncPlaywright)
+    fake_modules = {"playwright": types.ModuleType("playwright"), "playwright.sync_api": api}
+    req = {
+        "url": URL,
+        "viewport": [1440, 900],
+        "loopback": None,
+        "screenshot": str(shot),
+        "failure_screenshot": True,
+    }
+    page.output_path = Path(shot).with_name(Path(shot).name + ".tmp")
+    browser = FakeBrowser(page)
+    with (
+        mock.patch.dict(sys.modules, fake_modules),
+        mock.patch("piggyback.measure.EgressProxy", FakeProxy),
+        mock.patch("piggyback.measure.launch", return_value=(browser, "fake")),
+    ):
+        return measure_mod._capture_page(req, str(shot) + ".tmp")
+
+
 class OwnTextCandidateTests(unittest.TestCase):
     def test_prefilter_uses_ecmascript_whitespace(self):
         snapshot = {
@@ -264,6 +284,74 @@ class MeasureRefusalTests(unittest.TestCase):
                     self.assertFalse(shot.exists())
                 else:
                     self.assertEqual(str(caught.exception), "document went away")
+
+    def test_late_navigation_keeps_http_refusal_and_failure_screenshot(self):
+        self._assert_late_receipt_refusal(
+            404,
+            "https://ref.example/",
+            "page answered HTTP 404: measure a page that loads with 2xx",
+        )
+
+    def test_late_navigation_keeps_cross_host_refusal_and_failure_screenshot(self):
+        self._assert_late_receipt_refusal(
+            200,
+            "https://other.example/",
+            "page redirected to another host: ask the user for the address to measure",
+        )
+
+    def test_late_navigation_still_relabels_non_refusal_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            page = self._receipt_page(200, URL)
+            page.evaluate = lambda script: (_ for _ in ()).throw(RuntimeError("document went away"))
+            with self.assertRaises(MeasureError) as caught:
+                run_page_capture(shot, page)
+            self.assertEqual(page.navigation_responses, 2)
+        self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
+        self.assertFalse(shot.exists())
+
+    def _assert_late_receipt_refusal(self, status, final_url, message):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            page = self._receipt_page(status, final_url)
+            page.output_path = shot
+            with self.assertRaises(MeasureError) as caught:
+                run_page_capture(shot, page)
+            self.assertEqual(str(caught.exception), message)
+            self.assertEqual(caught.exception.status, status)
+            self.assertEqual(caught.exception.screenshot, str(shot))
+            self.assertTrue(shot.exists())
+            self.assertEqual(shot.read_bytes(), b"PNG")
+
+    @staticmethod
+    def _receipt_page(status, final_url):
+        class Response:
+            def __init__(self, frame, code):
+                self.status = code
+                self.request = types.SimpleNamespace(
+                    is_navigation_request=lambda: True, frame=frame
+                )
+
+        class Page(FakePage):
+            def __init__(self):
+                super().__init__(lambda _page, path: Path(path).write_bytes(b"PNG"))
+                self.url = final_url
+                self.main_frame = object()
+                self.handlers = {}
+                self.navigation_responses = 0
+
+            def on(self, event, callback):
+                self.handlers[event] = callback
+
+            def goto(self, url, **kwargs):
+                initial = Response(self.main_frame, status)
+                self.handlers["response"](initial)
+                self.navigation_responses += 1
+                self.handlers["response"](Response(self.main_frame, 200))
+                self.navigation_responses += 1
+                return initial
+
+        return Page()
 
     def test_font_failure_after_later_navigation_is_refused(self):
         self._assert_post_goto_failure_classification("fonts")
