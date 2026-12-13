@@ -610,7 +610,13 @@ class _Scan:
         items = {}
         for a, b in self.fields(g):
             key = _string(self.w[a]) or self.w[a]
-            if not (a + 2 < b and self.w[a + 1] == ":" and key.isidentifier() and key not in items):
+            if not (
+                a + 2 < b
+                and self.w[a + 1] == ":"
+                and key.isidentifier()
+                and key not in items
+                and key != "__proto__"
+            ):
                 # Spreads/computed/duplicate keys can replace even an earlier literal value.
                 self.missed += 1
                 items.clear()
@@ -715,7 +721,18 @@ class _Scan:
         t = self.scroll_target(g)
         for p, a, b in self.items(g):
             if p in _SCROLL:
+                if p == "end" and self.falsy_scroll_end(a, b):
+                    self.missed += 1
+                    continue
                 self.prop(self.scroll_end_target(g, t, a, b) if p == "end" else t, p, a, b)
+
+    def falsy_scroll_end(self, a, b):
+        return (
+            self.numeric_argument((a, b))
+            and self.numeric_value((a, b)) == 0
+            or b == a + 1
+            and (self.w[a] in {"null", "false", "undefined"} or _string(self.w[a]) == "")
+        )
 
     def numeric_value(self, arg):
         if not self.numeric_argument(arg):
@@ -827,22 +844,40 @@ class _Scan:
             a + 1 == b and (self.w[a] in {"null", "false", "undefined"} or _string(self.w[a]) == "")
         ) or self.numeric_value(keyframes) == 0
 
-    def keyframes_override_ease(self, a, b):
-        is_object = self.object(a, b)
-        is_array = a < b and self.w[a] == "[" and self.ends[a] == b - 1
-        return not (is_object or is_array) or (
-            is_object
-            and (
-                any(key == "ease" for key, _, _ in self.items(a))
-                or bool(list(self.fields(a)))
-                and not list(self.items(a))
-            )
+    def has_proto_key(self, fields):
+        return any(
+            self.w[start] == "__proto__" or _string(self.w[start]) == "__proto__"
+            for start, _ in fields
+        )
+
+    def keyframes_is_array(self, a, b):
+        return a < b and self.w[a] == "[" and self.ends[a] == b - 1
+
+    def keyframes_override_ease(self, a, b, outer_ease):
+        if self.keyframes_is_array(a, b):
+            return False
+        if not self.object(a, b):
+            return True
+        fields = list(self.fields(a))
+        missed = self.missed
+        items = list(self.items(a))
+        unreadable = bool(fields) and not items
+        if unreadable:
+            self.missed = missed
+        return self.keyframes_items_override(items, fields, unreadable, outer_ease)
+
+    def keyframes_items_override(self, items, fields, unreadable, outer_ease):
+        return (
+            any(key == "ease" for key, _, _ in items)
+            or self.has_proto_key(fields)
+            or (unreadable and outer_ease)
         )
 
     def keyframe_options(self, items):
         keyframes = next(((a, b) for key, a, b in items if key == "keyframes"), None)
         keyframed = keyframes is not None and not self.falsy_keyframes(keyframes)
-        overrides_ease = keyframed and self.keyframes_override_ease(*keyframes)
+        outer_ease = any(key == "ease" for key, _, _ in items)
+        overrides_ease = keyframed and self.keyframes_override_ease(*keyframes, outer_ease)
         return keyframed, overrides_ease
 
     def timeline(self, g, t, clearly_gsap=False):
@@ -1058,7 +1093,28 @@ class _Scan:
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
         return trigger >= 0 and self.w[trigger] == "ScrollTrigger" and self.member_dot(trigger + 1)
 
-    def rejects_literal_scroll_receiver(self, i):
+    def grouped_receiver(self, close):
+        opening = next(
+            (j for j, end in self.ends.items() if end == close and self.w[j] == "("),
+            None,
+        )
+        if opening is None:
+            return True
+        return _grouped_expression(self.w, opening - 1)
+
+    def literal_member_receiver(self, receiver):
+        word = self.w[receiver]
+        if len(word) > 1 and (word[0] in "'\"`/" or word[:1].isdigit()):
+            return True
+        if word in _JS_RESERVED_WORDS and word not in {"this", "super"}:
+            return not (receiver > 0 and self.w[receiver - 1] in (".", "#"))
+        if word == ")":
+            return self.grouped_receiver(receiver)
+        if word == "]":
+            return False
+        return not _valid_receiver(word)
+
+    def rejects_literal_member_receiver(self, i):
         receiver = (
             i - 3
             if i > 2 and self.w[i - 2 : i] == ["?", "."]
@@ -1066,18 +1122,19 @@ class _Scan:
             if i > 1 and self.w[i - 1] == "."
             else None
         )
-        if receiver is None or self.w[receiver] not in _JS_RESERVED_WORDS:
+        if receiver is None:
             return False
-        if receiver and self.w[receiver - 1] == ".":
-            return False
-        if self.call_paren(i) is not None:
+        rejected = self.literal_member_receiver(receiver)
+        rejected = rejected or receiver > 0 and self.w[receiver - 1] == "void"
+        if rejected and self.call_paren(i) is not None:
             self.missed += 1
-        return True
+        return rejected
 
     def is_call(self, i, name):
-        if name == "useScroll":
-            if self.rejects_literal_scroll_receiver(i):
+        if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate"):
+            if self.rejects_literal_member_receiver(i):
                 return False
+        if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
         if name in ("to", "from", "fromTo", "timeline"):
             return i > 0 and self.w[i - 1] == "."
