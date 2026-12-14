@@ -909,6 +909,10 @@ class CleanInstallParsingTests(unittest.TestCase):
             "   Still open: nav_type",
             "hello",
             "    hello",
+            # Writer lines are judged at the column the writer emits them.
+            " No differences above the thresholds.",
+            "   - ① Heading: size 32px vs 40px",
+            "    - Why it matters: shifted",
         ):
             with self.subTest(line=line):
                 self.assertEqual(
