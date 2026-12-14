@@ -205,19 +205,30 @@ class SkillOptionTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
     def test_skill_powershell_rule_round_trips_drive_root_paths_and_request_text(self):
-        raw = ["C:" + "\\", "D:\\My Kits" + "\\", "build a calm page\\  ", "calm\\"]
-        expected_values = ["C:" + "\\.", "D:\\My Kits", "build a calm page", "calm"]
+        raw = ["C:" + "\\", "D:\\My Kits" + "\\", "build a calm page\\", "calm\\"]
+        expected = [
+            "--out=C:\\.",
+            "--kit=D:\\My Kits",
+            "--request=build a calm page",
+            "--request=calm",
+            "--request=folder",
+        ]
 
         def apply_skill_rule(value):
             if re.fullmatch(r"[A-Za-z]:\\", value):
                 return value + "."
-            return value.rstrip("\\ ")
+            return value.removesuffix("\\")
 
-        self.assertEqual([apply_skill_rule(value) for value in raw], expected_values)
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
-        self.assertIn("No dynamic value may end in a backslash", text)
-        self.assertIn(r"write a drive root as `C:\.", text)
+        self.assertIn(
+            "No dynamic value may end in a backslash: for paths, "
+            "drop a redundant trailing separator",
+            text,
+        )
+        self.assertIn("for other text, drop the trailing backslash.", text)
+        values = [apply_skill_rule(value) for value in raw]
+        self.assertEqual(values, ["C:\\.", "D:\\My Kits", "build a calm page", "calm"])
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
         def quote(value, legacy):
@@ -231,10 +242,10 @@ class SkillOptionTests(unittest.TestCase):
         def run(mode):
             legacy = mode == "Legacy"
             args = [
-                f"--out={quote(expected_values[0], legacy)}",
-                f"--kit={quote(expected_values[1], legacy)}",
+                f"--out={quote(values[0], legacy)}",
+                f"--kit={quote(values[1], legacy)}",
             ]
-            args.extend(f"--request={quote(value, legacy)}" for value in expected_values[2:])
+            args.extend(f"--request={quote(value, legacy)}" for value in values[2:])
             args.append("--request=folder")
             words = ["&", "'" + sys.executable + "'", "-c", "'" + script + "'", *args]
             command = "$PSNativeCommandArgumentPassing='" + mode + "'; " + " ".join(words)
@@ -248,10 +259,10 @@ class SkillOptionTests(unittest.TestCase):
             return json.loads(result.stdout)
 
         expected = [
-            f"--out={expected_values[0]}",
-            f"--kit={expected_values[1]}",
-            f"--request={expected_values[2]}",
-            f"--request={expected_values[3]}",
+            "--out=C:\\.",
+            "--kit=D:\\My Kits",
+            "--request=build a calm page",
+            "--request=calm",
             "--request=folder",
         ]
         for mode in ("Standard", "Windows", "Legacy"):

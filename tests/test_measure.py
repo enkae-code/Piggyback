@@ -333,18 +333,45 @@ class MeasureRefusalTests(unittest.TestCase):
             shot = Path(tmp) / "shot.png"
             shot.write_bytes(b"old screenshot")
             page = self._receipt_page(200, URL)
+            page.navigation_responses = 0
+
+            def initial_response(url, **kwargs):
+                response = types.SimpleNamespace(
+                    status=200,
+                    request=types.SimpleNamespace(
+                        is_navigation_request=lambda: True, frame=page.main_frame
+                    ),
+                )
+                page.handlers["response"](response)
+                page.navigation_responses = 1
+                return response
+
+            page.goto = initial_response
 
             def fail_motion(script):
                 if "innerWidth" in script:
                     return {"window": [1440, 900], "layout_width": 1440, "dpr": 1}
-                if "playState" not in script:
-                    raise MeasureError("motion capture failed")
-                return None
+                if "fonts" in script:
+                    return None
+                page.handlers["response"](
+                    types.SimpleNamespace(
+                        status=200,
+                        request=types.SimpleNamespace(
+                            is_navigation_request=lambda: True, frame=page.main_frame
+                        ),
+                    )
+                )
+                page.navigation_responses += 1
+                raise MeasureError("motion capture failed")
 
             page.evaluate = fail_motion
             self.assertTrue(shot.exists())
-            with self.assertRaises(MeasureError) as caught:
-                run_page_capture(shot, page)
+            with mock.patch.object(
+                measure_mod, "_capture_motion", wraps=measure_mod._capture_motion
+            ) as capture_motion:
+                with self.assertRaises(MeasureError) as caught:
+                    run_page_capture(shot, page)
+            self.assertEqual(capture_motion.call_count, 1)
             self.assertEqual(page.navigation_responses, 2)
             self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
             self.assertEqual(caught.exception.kind, "load")
@@ -354,8 +381,20 @@ class MeasureRefusalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
             page = self._receipt_page(200, URL)
-            page.navigation_responses = 1
-            page.goto = lambda url, **kwargs: types.SimpleNamespace(status=200)
+            page.navigation_responses = 0
+
+            def initial_response(url, **kwargs):
+                response = types.SimpleNamespace(
+                    status=200,
+                    request=types.SimpleNamespace(
+                        is_navigation_request=lambda: True, frame=page.main_frame
+                    ),
+                )
+                page.handlers["response"](response)
+                page.navigation_responses = 1
+                return response
+
+            page.goto = initial_response
             page.evaluate = lambda script: (
                 (_ for _ in ()).throw(MeasureError("the page returned an invalid viewport"))
                 if "innerWidth" in script
