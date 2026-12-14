@@ -698,6 +698,89 @@ class CleanInstallParsingTests(unittest.TestCase):
                 changed = text[: opening + len("```page-data\n")] + body + "\n" + text[closing:]
                 self.assertEqual(accept(changed), ["check-validation"])
 
+    def test_check_validation_pairs_page_data_with_nearest_closer(self):
+        url = "http://127.0.0.1:46597/"
+        text = """# Check
+
+Build:
+```page-data
+127.0.0.1
+```
+
+Frozen reference: fingerprint.json (checks never refresh it).
+
+## Attempt 1
+
+Fixed: none
+Still open: none
+Uncomparable: none
+
+## Differences (build → reference)
+
+- Heading: not found on the reference and the build — can't compare
+- Body text: not found on the reference and the build — can't compare
+- Primary button: not found on the reference and the build — can't compare
+- Repeated card: not found on the reference and the build — can't compare
+- Container width: not found on the reference and the build — can't compare
+
+## Impeccable detect
+
+Impeccable's own findings, a separate tool from Piggyback's reference check. All 1 listed.
+```page-data
+Color outside DESIGN.md
+```
+Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:
+```page-data
+#eeeeee
+```
+
+Stop: no actionable gaps remain.
+<!-- footer -->"""
+        import json
+
+        text = text.replace(
+            "<!-- footer -->",
+            "<!-- piggyback-check "
+            + json.dumps(
+                {
+                    "build": "b91f4019948aace79d1981df1b81d3a63b3701d77ad9fc62c83573f463b40b25",
+                    "attempts": [
+                        {
+                            "n": 1,
+                            "open": [],
+                            "fixed": [],
+                            "uncomparable": [],
+                            "warnings": 1,
+                            "anchors": {"nav_type": "7759189e2fac9151"},
+                        }
+                    ],
+                }
+            )
+            + " -->",
+        )
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=True)
+
+        self.assertEqual(accept(text), [])
+        impeccable_open = text.index("```page-data\n", text.index("## Impeccable detect"))
+        borrow_open = text.index("```page-data\n", text.index("Possible borrow conflict:"))
+        self.assertLess(impeccable_open, borrow_open)
+        self.assertEqual(
+            [i for i, line in enumerate(text.splitlines()) if line == "```"], [5, 28, 32]
+        )
+        for opening, body in (
+            (impeccable_open, ""),
+            (impeccable_open, "   "),
+            (impeccable_open, " \t "),
+            (borrow_open, ""),
+        ):
+            with self.subTest(opening=opening, body=body):
+                fence_end = text.index("\n", opening) + 1
+                closing = text.index("```\n", fence_end)
+                changed = text[:fence_end] + body + "\n" + text[closing:]
+                self.assertEqual(accept(changed), ["check-validation"])
+
     def test_check_validation_rejects_renumbered_missing_open_pin_block(self):
         import copy
         import json

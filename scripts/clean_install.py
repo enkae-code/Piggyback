@@ -329,7 +329,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if fence is not None:
         return invalid
     for opening in page_data:
-        closing = next((i for i in closing_fences if i > opening), None)
+        closing = min((i for i in closing_fences if i > opening), default=None)
         if closing is None or not any(lines[i].strip() for i in range(opening + 1, closing)):
             return invalid
     if any(
