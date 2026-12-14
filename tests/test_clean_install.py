@@ -327,6 +327,86 @@ class CleanInstallParsingTests(unittest.TestCase):
         result = clean_install.check_validation_findings(text.encode(), url, False, plugs=False)
         self.assertEqual(result, [])
 
+    def test_check_validation_accepts_writer_motion_notes_and_extended_pin_numbers(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+
+        def report(count):
+            build = copy.deepcopy(ref)
+            build["motion"] = [
+                {
+                    "kind": f"motion-{i}",
+                    "props": ["opacity"],
+                    "duration": 100,
+                    "delay": 0,
+                    "easing": "linear",
+                    "count": 1,
+                }
+                for i in range(count)
+            ]
+            ref_page = copy.deepcopy(ref)
+            ref_page["motion"] = [
+                {
+                    "kind": f"motion-{i}",
+                    "props": ["opacity"],
+                    "duration": 100,
+                    "delay": 0,
+                    "easing": "linear",
+                    "count": 2,
+                }
+                for i in range(count)
+            ]
+            comparison = kit_mod.compare(ref_page, build, set())
+            attempt = {
+                "n": 1,
+                "fixed": [],
+                "open": comparison["open"],
+                "uncomparable": comparison["uncomparable"],
+                "diffs": comparison["diffs"],
+                "impeccable": "not run: impeccable not found",
+                "warnings": [],
+                "warning_total": 0,
+                "anchors": comparison["anchors"],
+            }
+            return kit_mod._check_text(
+                hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+            )
+
+        twenty = report(20)
+        self.assertIn("- Motion: the reference capture lists only the 20 motion types", twenty)
+        self.assertEqual(
+            clean_install.check_validation_findings(twenty.encode(), url, False, plugs=False), []
+        )
+        twenty_five = report(25)
+        self.assertIn("- (21) ", twenty_five)
+        self.assertEqual(
+            clean_install.check_validation_findings(twenty_five.encode(), url, False, plugs=False),
+            [],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                twenty_five.replace("- (21) ", "- (5) ", 1).encode(), url, False, plugs=False
+            ), ["check-validation"],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                twenty_five.replace("- (21) ", "- (0) ", 1).encode(), url, False, plugs=False
+            ), ["check-validation"],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                twenty.replace("- Motion:", "- Motionless:", 1).encode(), url, False, plugs=False
+            ), ["check-validation"],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                twenty.replace("- Motion:", "- Motion x:", 1).encode(), url, False, plugs=False
+            ), ["check-validation"],
+        )
+
     def test_inherited_plug_findings_include_unverified_paths(self):
         root = Path("/clean")
         self.assertEqual(

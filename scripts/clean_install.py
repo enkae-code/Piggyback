@@ -368,6 +368,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
     unnumbered_labels = {label for label, _ in gap_mod.ANCHORS.values()} | {
         "Accent share",
         "Container width",
+        "Motion",
     }
     active_pin = False
     for index in range(differences_start, differences_end):
@@ -386,7 +387,7 @@ def check_validation_findings(raw, url, windows, *, plugs):
         numbered = re.fullmatch(r"- ([①-⑳]|\((\d+)\)) ([^:]+):.*", line)
         if numbered and numbered.group(3) in pin_labels:
             marker_number = numbered.group(1)
-            if marker_number in CIRCLED or 1 <= int(numbered.group(2)) <= len(CIRCLED):
+            if marker_number in CIRCLED or int(numbered.group(2)) > len(CIRCLED):
                 active_pin = True
                 continue
         if re.fullmatch(r"  - Why it matters: .+", line):
