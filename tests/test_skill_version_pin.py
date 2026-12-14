@@ -172,11 +172,22 @@ class VersionPinTests(unittest.TestCase):
                             target = next(
                                 (item for item in args[1:] if not item.startswith("-")), None
                             )
-                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token) and args[:1] == [
-                            "install"
-                        ]:
-                            target = next(
-                                (item for item in args[1:] if not item.startswith("-")), None
+                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token):
+                            install_index = next(
+                                (offset for offset, arg in enumerate(args) if arg == "install"),
+                                None,
+                            )
+                            target = (
+                                next(
+                                    (
+                                        item
+                                        for item in args[install_index + 1 :]
+                                        if not item.startswith("-")
+                                    ),
+                                    None,
+                                )
+                                if install_index is not None
+                                else None
                             )
                         else:
                             target = None
@@ -186,7 +197,7 @@ class VersionPinTests(unittest.TestCase):
                             or token == "uv"
                             and names_piggyback(target)
                             or re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token)
-                            and args[:1] == ["install"]
+                            and install_index is not None
                             and names_piggyback(target)
                         ):
                             expected = f"piggyback-design[measure]=={__version__}"
@@ -213,7 +224,7 @@ class VersionPinTests(unittest.TestCase):
                                             bad.append(
                                                 f"{name} install unpinned or wrong: {invocation}"
                                             )
-                            elif subcommand_index is not None:
+                            elif subcommand_index is not None and subcommand_index > 0:
                                 # Conservative: options-first npm commands naming a plug fail,
                                 # even when a target option (for example --prefix) is present.
                                 if any(
@@ -222,11 +233,20 @@ class VersionPinTests(unittest.TestCase):
                                     for target in args[subcommand_index + 1 :]
                                 ):
                                     bad.append(f"npm install unpinned or wrong: {invocation}")
-                        if token == "pip" and tokens[index + 1 : index + 2] == ["install"]:
-                            spec = f"piggyback-design[measure]=={__version__}"
-                            for target in tokens[index + 2 :]:
-                                if names_piggyback(target) and target != spec:
-                                    bad.append(f"pip install unpinned or wrong: {invocation}")
+                        if token == "pip":
+                            install_index = next(
+                                (
+                                    offset
+                                    for offset, arg in enumerate(tokens[index + 1 :], start=1)
+                                    if arg == "install"
+                                ),
+                                None,
+                            )
+                            if install_index is not None:
+                                spec = f"piggyback-design[measure]=={__version__}"
+                                for target in tokens[index + install_index + 1 :]:
+                                    if names_piggyback(target) and target != spec:
+                                        bad.append(f"pip install unpinned or wrong: {invocation}")
             for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
                 try:
                     config = json.loads(block)
@@ -338,6 +358,37 @@ class VersionPinTests(unittest.TestCase):
         ):
             with self.subTest(options_first_npm=command):
                 self.assertNotEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
+        for command in (
+            "python -m pip --disable-pip-version-check install piggyback-design",
+            "pip --quiet install piggyback-design",
+            "pip3 --quiet install piggyback-design",
+            "pipx --quiet install piggyback-design",
+            "pip --python /usr/bin/python3 install piggyback-design",
+        ):
+            with self.subTest(options_first_pip=command):
+                errors = drift(readme + f"\n```sh\n{command}\n```\n")
+                token = (
+                    command.split()[2] if command.startswith("python -m ") else command.split()[0]
+                )
+                expected = f"{token} install unpinned or wrong: {command}"
+                if token == "pip":
+                    expected = f"pip install unpinned or wrong: {command}"
+                    self.assertEqual(errors, [expected] * 4)
+                else:
+                    self.assertEqual(errors, [expected] * 2)
+        pinned_pip = (
+            f"python -m pip --disable-pip-version-check install "
+            f'"piggyback-design[measure]=={__version__}"'
+        )
+        self.assertEqual(drift(readme + f"\n```sh\n{pinned_pip}\n```\n"), [])
+        for command in ("npm view impeccable version", "npm ls impeccable"):
+            with self.subTest(ordinary_npm=command):
+                self.assertEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
+        options_first_npm = "npm --prefix /x install impeccable"
+        self.assertEqual(
+            drift(readme + f"\n```sh\n{options_first_npm}\n```\n"),
+            [f"npm install unpinned or wrong: {options_first_npm}"] * 2,
+        )
         control = f"npm --global --ignore-scripts install impeccable@{pins['impeccable']}"
         self.assertEqual(drift(readme + f"\n```sh\n{control}\n```\n"), [])
 
