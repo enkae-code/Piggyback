@@ -1120,15 +1120,7 @@ class _Scan:
 
     def before_dot(self, dot):
         """The token left of the `.` at `dot`, past the `?` of an optional `?.`."""
-        return (
-            dot - 2
-            if (
-                dot > 0
-                and self.w[dot - 1] == "?"
-                and not (dot + 1 < len(self.w) and self.w[dot + 1][:1].isdigit())
-            )
-            else dot - 1
-        )
+        return dot - 2 if dot > 0 and self.w[dot - 1] == "?" else dot - 1
 
     def before_bracket(self, opening):
         """The token left of a `(` or `[`, past the `?.` of an optional call or index."""
