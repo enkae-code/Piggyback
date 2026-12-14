@@ -1833,3 +1833,42 @@ raise SystemExit(main())
             source = "gsap.timeline()" + ".to('.a',{x:1})" * links + ";gsap.to('.z',{duration:3})"
             with self.subTest(links=links):
                 self.assertEqual(self.worker_rows(source), ([(".z", "duration", 3.0)], 0, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_withholds_rows_inside_multiline_optional_steps(self):
+        withheld = (
+            ("null?.\n(gsap.to('.box',{duration:2}))", 1),
+            ("null?.\n[gsap.to('.box',{duration:2})]", 1),
+            ("null?.b\n(gsap.to('.box',{duration:2}))", 1),
+            ("null?.b\n[gsap.to('.box',{duration:2})]", 1),
+            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 2),
+            ("null?.[new Lenis({lerp:.1})]", 1),
+            ("null?.(el.style.transition='opacity 1s ease-in')", 2),
+            ("null?.(m.div({transition:{duration:1.5}}))", 1),
+            ("null?.(Object.assign(t.style,{transition:'opacity 1s'}))", 1),
+            ("null?.((0,motion.useScroll)({offset:['start end','end start']}))", 1),
+            ("null?.[Array.from([]),Object.create(null)]", 0),
+            ("null?.[Array.from([]),gsap.to('.box',{duration:2})]", 1),
+        )
+        for source, missed in withheld:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), ([], missed, 0))
+        controls = (
+            ("let a\n[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)], 0),
+            ("a?.(new Lenis({lerp:.1,duration:1.6}))", [("unknown", "duration", 1.6)], 1),
+            (
+                "a?.(el.style.transition='opacity 1s ease-in')",
+                [("unknown", "duration", 1.0), ("unknown", "ease", "ease-in")],
+                0,
+            ),
+            ("a?.[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)], 0),
+            ("null[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)], 0),
+            ("[Array.from([]),Object.create(null)]", [], 0),
+        )
+        for source, rows, missed in controls:
+            with self.subTest(control=source):
+                self.assertEqual(self.worker_rows(source), (rows, missed, 0))

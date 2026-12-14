@@ -1201,7 +1201,7 @@ class _Scan:
         return optional
 
     def rejects_optional_bracket(self, opening):
-        if self.w[opening] not in ("(", "[") or opening in self.line_starts:
+        if self.w[opening] not in ("(", "["):
             return False
         receiver = self.before_bracket(opening)
         return receiver >= 0 and self.receiver_is_skipped(opening, receiver)
@@ -1257,13 +1257,7 @@ class _Scan:
         return self.rejects_literal_member_receiver(i)
 
     def rejects_receiver_call(self, i, name):
-        if self.rejects_call_receiver(i, name):
-            return True
-        if self.skipped_by_optional_chain(i):
-            if self.call_paren(i) is not None:
-                self.missed += 1
-            return True
-        return False
+        return self.rejects_call_receiver(i, name)
 
     def is_call(self, i, name):
         if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate", "create"):
@@ -1304,20 +1298,28 @@ class _Scan:
             return i + 1
         return i + 3 if self.w[i + 1 : i + 4] == ["?", ".", "("] else None
 
+    def read_candidate(self, i, word):
+        key = _string(word) or word
+        paren = self.call_paren(i)
+        if paren is not None and self.is_call(i, word):
+            self.call(i, word, paren)
+        elif (paren := self.indirect_scroll(i, word)) is not None:
+            self.call(i, word, paren)
+        elif (
+            key in ("transition", "animation")
+            and self.w[i + 1] in (":", "=")
+            and i + 2 < len(self.w)
+        ):
+            self.setting(i, key)
+
     def run(self):
         for i, word in enumerate(self.w[:-1]):
-            key = _string(word) or word
-            paren = self.call_paren(i)
-            if paren is not None and self.is_call(i, word):
-                self.call(i, word, paren)
-            elif (paren := self.indirect_scroll(i, word)) is not None:
-                self.call(i, word, paren)
-            elif (
-                key in ("transition", "animation")
-                and self.w[i + 1] in (":", "=")
-                and i + 2 < len(self.w)
-            ):
-                self.setting(i, key)
+            before = len(self.rows)
+            self.read_candidate(i, word)
+            if len(self.rows) > before and self.skipped_by_optional_chain(i):
+                withheld = len(self.rows) - before
+                del self.rows[before:]
+                self.missed += withheld
         self.rows.sort(key=lambda r: r[4])
         self.utf16_offsets()
         return self.rows, self.missed
