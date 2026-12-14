@@ -1225,32 +1225,10 @@ class _Scan:
             or self.w[receiver - 1] in (".", "#")
         )
 
-    def optional_call_result(self, receiver):
-        return (
-            self.w[receiver] == ")"
-            and self.openers[receiver] > 0
-            and _valid_receiver(self.w[self.openers[receiver] - 1])
-            and not self.member_dot(self.openers[receiver] - 2)
-        )
-
     def receiver_is_skipped(self, opening, receiver):
-        if not self.optional_receiver_step(opening, receiver):
-            return None
-        if self.accepted_receiver_chain(receiver) and not self.optional_call_result(receiver):
-            return None
-        return self.optional_chain_certainty(receiver)
-
-    def optional_chain_certainty(self, end):
-        while end >= 0:
-            if self.hop_is_optional(end):
-                return "certain" if self.w[end] in {"null", "undefined"} else "uncertain"
-            if self.w[end] in (")", "]"):
-                end = self.before_bracket(self.openers[end])
-            else:
-                end, verdict = self.receiver_step(end)
-                if verdict is not None:
-                    break
-        return None
+        is_step = self.optional_receiver_step(opening, receiver)
+        optional = self.hop_is_optional(receiver) or self.chain_is_optional(receiver)
+        return is_step and optional and not self.accepted_receiver_chain(receiver)
 
     def skipped_by_optional_chain(self, i):
         p = self.parents[i]
@@ -1261,7 +1239,7 @@ class _Scan:
         certainty = self.optional_skips[p] if p is not None else None
         for group in reversed(walked):
             own = self.rejects_optional_bracket(group)
-            certainty = own if own is not None else certainty
+            certainty = own or certainty  # any skipped ancestor withholds
             self.optional_skips[group] = certainty
         return self.optional_skips.get(self.parents[i])
 
@@ -1356,14 +1334,11 @@ class _Scan:
             self.candidate = i
             self.read_candidate(i, word)
             if (len(self.rows) > before or self.missed > missed_before) and (
-                certainty := self.skipped_by_optional_chain(i)
+                self.skipped_by_optional_chain(i)
             ):
                 withheld = len(self.rows) - before
                 del self.rows[before:]
-                if certainty == "certain":
-                    self.missed = missed_before + withheld
-                else:
-                    self.missed += withheld
+                self.missed += withheld
         self.rows.sort(key=lambda r: r[4])
         self.utf16_offsets()
         return self.rows, self.missed

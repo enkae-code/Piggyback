@@ -61,6 +61,27 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_optional_chain_skips_keep_their_counts(self):
+        cases = (
+            "(o).null?.(gsap.to('.box',{duration:2}))",
+            "(o).undefined?.(gsap.to('.box',{duration:2}))",
+            "(x)?.null?.(gsap.to('.box',{duration:2}))",
+            "\"s\".null?.(gsap.to('.box',{duration:2}))",
+            "(o).null?.(new Lenis({lerp:.1,duration:1.6}))",
+            "obj.null?.m\n(0)\n(gsap.to('.box',{duration:2}))",
+            "((undefined)=>undefined?.(gsap.to('.box',{duration:2})))(()=>{})",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertGreaterEqual(result["unvalidated"], 1)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_scrolltrigger_create_with_animation_uses_first_argument(self):
         cases = (
             (
@@ -1846,7 +1867,7 @@ raise SystemExit(main())
             ("null?.\n[gsap.to('.box',{duration:2})]", 1),
             ("null?.b\n(gsap.to('.box',{duration:2}))", 1),
             ("null?.b\n[gsap.to('.box',{duration:2})]", 1),
-            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 1),
+            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 2),
             ("null?.[new Lenis({lerp:.1})]", 1),
             ("null?.(el.style.transition='opacity 1s ease-in')", 2),
             ("null?.(m.div({transition:{duration:1.5}}))", 1),
@@ -1941,10 +1962,11 @@ raise SystemExit(main())
                 self.assertEqual(len(rows), 255)
                 self.assertEqual((unvalidated, unmeasured), (1, 0))
 
+        # Round 32: over-count, never under-count; skipped candidates keep their own counts.
         grouped = (
-            ("null?.[(Array).from([])]", 0),
-            ("null?.[(Array).from([])," + tween + "]", 1),
-            ("null?.[(gsap).to('.box',{duration:2})]", 0),
+            ("null?.[(Array).from([])]", 1),
+            ("null?.[(Array).from([])," + tween + "]", 2),
+            ("null?.[(gsap).to('.box',{duration:2})]", 1),
         )
         for source, counted in grouped:
             with self.subTest(source=source):
@@ -1986,12 +2008,16 @@ raise SystemExit(main())
             ("a?.b\n(0)\n(new Lenis(opts))", 1),
             ("(x)?.[(gsap).to('.box',{duration:2})]", 1),
             ("a?.b\n[0]\n[" + tween + "]", 1),
-            ("make()?.(" + tween + ")", 1),
+            ("make()?.(" + tween + ")", 0),
         )
         for source, counted in sources:
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
-                self.assertEqual(result["values"], [])
+                expected = [(".box", "duration", 2.0)] if source.startswith("make()") else []
+                self.assertEqual(
+                    [(row["target"], row["property"], row["value"]) for row in result["values"]],
+                    expected,
+                )
                 self.assertEqual(
                     (result["unvalidated"], result["unmeasured_scripts"]),
                     (counted, 0),
@@ -2055,21 +2081,64 @@ raise SystemExit(main())
     def test_optional_skip_bracket_verdict_walk_is_bounded_by_groups(self):
         from piggyback import _motion_extract
 
-        calls = ",".join(['gsap.to(".box",opts)'] * 6000)
-        source = "(" * 220 + calls + ")" * 220 + ';gsap.to(".box",{duration:2})'
+        calls = 6_000
+        source = '"null?.a"' + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
         scan = _Scan(source)
         groups = sum(word in ("(", "[") for word in scan.w)
         original = _Scan.rejects_optional_bracket
-        walked = 0
+        original_step = _Scan.receiver_step
+        walked = visits = 0
 
         def counted(self, opening):
             nonlocal walked
             walked += 1
             return original(self, opening)
 
-        with patch.object(_motion_extract._Scan, "rejects_optional_bracket", counted):
+        def counted_step(self, end):
+            nonlocal visits
+            visits += 1
+            return original_step(self, end)
+
+        with (
+            patch.object(_motion_extract._Scan, "rejects_optional_bracket", counted),
+            patch.object(_motion_extract._Scan, "receiver_step", counted_step),
+        ):
             rows, missed = scan.run()
 
-        self.assertEqual([(row[1], row[2]) for row in rows], [("duration", 2.0)])
+        self.assertEqual([(row[0], row[1], row[2]) for row in rows], [(".z", "duration", 2.0)])
         self.assertEqual(missed, 6000)
         self.assertLessEqual(walked, 2 * groups)
+        self.assertLessEqual(visits, 4 * len(scan.w))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_keeps_trailing_value_after_8000_optional_receiver_prefixes(self):
+        source = '"null?.a"' + ".m(gsap.to('.box',opts))" * 8_000 + ";gsap.to('.box',{duration:2})"
+        self.assertEqual(self.worker_rows(source), ([(".box", "duration", 2.0)], 8_000, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_optional_chain_left_operand_spellings_keep_counts(self):
+        tween = "gsap.to('.box',{duration:2})"
+        cases = (
+            ("null?.(" + tween + ")", 1),
+            ("undefined?.(" + tween + ")", 1),
+            ("(x)?.null?.(" + tween + ")", 1),
+            ("obj.null?.(" + tween + ")", 0),
+            ("(null)?.(" + tween + ")", 1),
+            ("make()?.(" + tween + ")", 0),
+            ("let a\n[" + tween + "]", 0),
+            ("((undefined)=>undefined?.(" + tween + "))(()=>{})", 1),
+        )
+        for source, count in cases:
+            with self.subTest(source=source):
+                rows, missed, unmeasured = self.worker_rows(source)
+                publishes = source.startswith(("make()", "obj.null", "let a"))
+                expected = [(".box", "duration", 2.0)] if publishes else []
+                self.assertEqual((rows, missed, unmeasured), (expected, count, 0))
