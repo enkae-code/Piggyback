@@ -155,6 +155,7 @@ class VersionPinTests(unittest.TestCase):
                         continue
                     for index, token in enumerate(tokens):
                         args = tokens[index + 1 :]
+                        install_index = None
                         if token == "uvx" and "--from" in args:
                             source_index = args.index("--from")
                             target = (
@@ -164,45 +165,70 @@ class VersionPinTests(unittest.TestCase):
                             target = next((item for item in args if names_piggyback(item)), None)
                             if target is None and "piggyback" in args:
                                 target = "piggyback"
-                        elif token == "uv" and args[:2] == ["tool", "install"]:
-                            target = next(
-                                (item for item in args[2:] if not item.startswith("-")), None
-                            )
-                        elif token == "uv" and args[:1] == ["add"]:
-                            target = next(
-                                (item for item in args[1:] if not item.startswith("-")), None
-                            )
-                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token):
+                        elif token == "uv":
+                            command_index = 0
+                            while command_index < len(args) and args[command_index].startswith("-"):
+                                command_index += (
+                                    2
+                                    if args[command_index]
+                                    in {"--directory", "--project", "--config-file", "--cache-dir"}
+                                    else 1
+                                )
+                            subcommand = args[command_index : command_index + 2]
+                            if args[command_index : command_index + 1] == ["add"]:
+                                install_index = command_index
+                            elif subcommand == ["tool", "install"]:
+                                install_index = command_index + 1
+                            elif subcommand == ["add"]:
+                                install_index = command_index
+                            elif subcommand == ["pip", "install"]:
+                                install_index = command_index + 1
+                            else:
+                                install_index = None
+                            target = None
+                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token) and not (
+                            token == "pip" and index > 0 and tokens[index - 1] == "uv"
+                        ):
                             install_index = next(
                                 (offset for offset, arg in enumerate(args) if arg == "install"),
                                 None,
                             )
-                            target = (
-                                next(
-                                    (
-                                        item
-                                        for item in args[install_index + 1 :]
-                                        if not item.startswith("-")
-                                    ),
-                                    None,
-                                )
-                                if install_index is not None
-                                else None
-                            )
-                        else:
                             target = None
-                        if target is not None and (
+                        else:
+                            install_index = None
+                            target = None
+                        if (
                             token == "uvx"
+                            and target is not None
                             and (names_piggyback(target) or "piggyback" in args)
-                            or token == "uv"
-                            and names_piggyback(target)
-                            or re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token)
-                            and install_index is not None
-                            and names_piggyback(target)
                         ):
                             expected = f"piggyback-design[measure]=={__version__}"
                             if target != expected:
                                 bad.append(f"{token} install unpinned or wrong: {invocation}")
+                        elif install_index is not None and (
+                            token == "uv" or re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token)
+                        ):
+                            spec = f"piggyback-design[measure]=={__version__}"
+                            start = install_index + 1
+                            if token == "uv" and args[install_index] == "tool":
+                                start += 1
+                            for item in args[start:]:
+                                if names_piggyback(item) and item != spec:
+                                    bad.append(f"{token} install unpinned or wrong: {invocation}")
+                        if token == "pip" and (index == 0 or tokens[index - 1] != "uv"):
+                            install_index = next(
+                                (
+                                    offset
+                                    for offset, arg in enumerate(tokens[index + 1 :], start=1)
+                                    if arg == "install"
+                                ),
+                                None,
+                            )
+                            if install_index is not None:
+                                spec = f"piggyback-design[measure]=={__version__}"
+                                for target in tokens[index + install_index + 1 :]:
+                                    if names_piggyback(target) and target != spec:
+                                        bad.append(f"pip install unpinned or wrong: {invocation}")
                         if token == "npm" and args:
                             subcommand_index = next(
                                 (
@@ -233,20 +259,6 @@ class VersionPinTests(unittest.TestCase):
                                     for target in args[subcommand_index + 1 :]
                                 ):
                                     bad.append(f"npm install unpinned or wrong: {invocation}")
-                        if token == "pip":
-                            install_index = next(
-                                (
-                                    offset
-                                    for offset, arg in enumerate(tokens[index + 1 :], start=1)
-                                    if arg == "install"
-                                ),
-                                None,
-                            )
-                            if install_index is not None:
-                                spec = f"piggyback-design[measure]=={__version__}"
-                                for target in tokens[index + install_index + 1 :]:
-                                    if names_piggyback(target) and target != spec:
-                                        bad.append(f"pip install unpinned or wrong: {invocation}")
             for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
                 try:
                     config = json.loads(block)
@@ -539,6 +551,57 @@ class VersionPinTests(unittest.TestCase):
             drift(readme + f'\n`pip3 install "piggyback-design[measure]=={__version__}"`\n'),
             [],
         )
+
+        spec = f"piggyback-design[measure]=={__version__}"
+        unpinned = (
+            "pip3 install --index-url https://pypi.example/simple piggyback-design",
+            "pipx install --python python3.12 piggyback-design",
+            "uv tool install --python 3.12 piggyback-design",
+            "uv add --index https://pypi.example/simple piggyback-design",
+            "pip3 --quiet install --target ./vendor piggyback-design",
+            "pip3 --quiet install packaging piggyback-design",
+            "uv --quiet tool install piggyback-design",
+            "uv pip install piggyback-design",
+            "python3 -m pip --quiet install --target x piggyback-design",
+            "pip3.12 install -i URL piggyback-design",
+        )
+        for command in unpinned:
+            with self.subTest(rejects=command):
+                pinned = command.replace("piggyback-design", spec)
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{pinned}\n```\n"),
+                    [],
+                )
+                embedded = readme + f"\n```sh\n{command}\n```\n"
+                rule_name = (
+                    "uv"
+                    if command.startswith("uv ")
+                    else "pip"
+                    if command.startswith("python3 ")
+                    else command.split()[0]
+                )
+                expected_count = 4 if command.startswith("python3 ") else 2
+                self.assertEqual(
+                    drift(embedded),
+                    [f"{rule_name} install unpinned or wrong: {command}"] * expected_count,
+                )
+
+        controls = (
+            f"pip3 install --index-url URL {spec}",
+            f"pipx install --python python3.12 {spec}",
+            f"uv tool install --python 3.12 {spec}",
+            f"uv add --index URL {spec}",
+            f"pip3 --quiet install --target ./vendor {spec}",
+            f"pip3 --quiet install packaging {spec}",
+            f"uv --quiet tool install {spec}",
+            f"uv pip install --index URL {spec}",
+            f"python3 -m pip --quiet install --target x {spec}",
+            f"pip3.12 install -i URL {spec}",
+            "pip3 install packaging",
+        )
+        for command in controls:
+            with self.subTest(accepts=command):
+                self.assertEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
 
     def test_measure_extra_and_skill_name_the_tested_playwright_version(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
