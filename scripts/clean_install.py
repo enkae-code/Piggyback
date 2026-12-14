@@ -328,6 +328,10 @@ def check_validation_findings(raw, url, windows, *, plugs):
             records.add(index)
     if fence is not None:
         return invalid
+    for opening in page_data:
+        closing = min((i for i in closing_fences if i > opening), default=None)
+        if closing is None or not any(lines[i].strip() for i in range(opening + 1, closing)):
+            return invalid
     if any(
         structure[i] and line.startswith(kit_mod.MARKER) for i, line in enumerate(lines[:footer])
     ):

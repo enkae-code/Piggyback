@@ -661,6 +661,156 @@ class CleanInstallParsingTests(unittest.TestCase):
                         accept(motion_text.replace(pins[19], changed)), ["check-validation"]
                     )
 
+    def test_check_validation_rejects_empty_impeccable_finding_fence_bodies(self):
+        url = "https://example.test/"
+
+        item = {"ruleId": "fixture", "message": {"text": "finding body"}}
+        finding = kit_mod._finding(item, Path.cwd())
+        self.assertIn("```page-data\n", finding)
+        text = _writer_check(url, [finding], 1, "ran")
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=True)
+
+        self.assertEqual(accept(text), [])
+        opening = text.index("```page-data\n", text.index("## Impeccable detect"))
+        closing = text.index("```\n", opening + len("```page-data\n"))
+        for body in ("", "   ", " \t "):
+            with self.subTest(body=body):
+                changed = text[: opening + len("```page-data\n")] + body + "\n" + text[closing:]
+                self.assertEqual(accept(changed), ["check-validation"])
+
+    def test_check_validation_rejects_empty_borrow_mark_fence_bodies(self):
+        url = "https://example.test/"
+        from piggyback import fingerprint as fp
+
+        marked = "Possible borrow conflict: fixture\n" + fp.page_data("#eeeeee")
+        text = _writer_check(url, [fp.page_data("fixture finding") + "\n" + marked], 1, "ran")
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=True)
+
+        self.assertEqual(accept(text), [])
+        opening = text.index("```page-data\n", text.index("Possible borrow conflict:"))
+        closing = text.index("```\n", opening + len("```page-data\n"))
+        for body in ("", "   ", " \t "):
+            with self.subTest(body=body):
+                changed = text[: opening + len("```page-data\n")] + body + "\n" + text[closing:]
+                self.assertEqual(accept(changed), ["check-validation"])
+
+    def test_check_validation_pairs_page_data_with_nearest_closer(self):
+        url = "http://127.0.0.1:46597/"
+        text = """# Check
+
+Build:
+```page-data
+127.0.0.1
+```
+
+Frozen reference: fingerprint.json (checks never refresh it).
+
+## Attempt 1
+
+Fixed: none
+Still open: none
+Uncomparable: none
+
+## Differences (build → reference)
+
+- Heading: not found on the reference and the build — can't compare
+- Body text: not found on the reference and the build — can't compare
+- Primary button: not found on the reference and the build — can't compare
+- Repeated card: not found on the reference and the build — can't compare
+- Container width: not found on the reference and the build — can't compare
+
+## Impeccable detect
+
+Impeccable's own findings, a separate tool from Piggyback's reference check. All 1 listed.
+```page-data
+Color outside DESIGN.md
+```
+Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:
+```page-data
+#eeeeee
+```
+
+Stop: no actionable gaps remain.
+<!-- footer -->"""
+        import json
+
+        text = text.replace(
+            "<!-- footer -->",
+            "<!-- piggyback-check "
+            + json.dumps(
+                {
+                    "build": "b91f4019948aace79d1981df1b81d3a63b3701d77ad9fc62c83573f463b40b25",
+                    "attempts": [
+                        {
+                            "n": 1,
+                            "open": [],
+                            "fixed": [],
+                            "uncomparable": [],
+                            "warnings": 1,
+                            "anchors": {"nav_type": "7759189e2fac9151"},
+                        }
+                    ],
+                }
+            )
+            + " -->",
+        )
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=True)
+
+        self.assertEqual(accept(text), [])
+        impeccable_open = text.index("```page-data\n", text.index("## Impeccable detect"))
+        borrow_open = text.index("```page-data\n", text.index("Possible borrow conflict:"))
+        self.assertLess(impeccable_open, borrow_open)
+        self.assertEqual(
+            [i for i, line in enumerate(text.splitlines()) if line == "```"], [5, 28, 32]
+        )
+        for opening, body in (
+            (impeccable_open, ""),
+            (impeccable_open, "   "),
+            (impeccable_open, " \t "),
+            (borrow_open, ""),
+        ):
+            with self.subTest(opening=opening, body=body):
+                fence_end = text.index("\n", opening) + 1
+                closing = text.index("```\n", fence_end)
+                changed = text[:fence_end] + body + "\n" + text[closing:]
+                self.assertEqual(accept(changed), ["check-validation"])
+
+    def test_check_validation_rejects_renumbered_missing_open_pin_block(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "84px"
+        build["anchors"]["cta"]["font_size"] = "24px"
+        comparison = kit_mod.compare(ref, build, set())
+        attempt = dict(comparison, n=1, impeccable="not run: impeccable not found", warnings=[])
+        text = kit_mod._check_text(
+            hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+        )
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=False)
+
+        self.assertEqual(len(comparison["open"]), 2)
+        self.assertEqual(accept(text), [])
+        lines = text.splitlines(keepends=True)
+        first = next(i for i, line in enumerate(lines) if line.startswith("- ① "))
+        second = next(i for i, line in enumerate(lines) if line.startswith("- ② "))
+        end = next(i for i in range(second + 1, len(lines)) if lines[i].startswith("## Impeccable"))
+        block = "".join(lines[first:end])
+        changed = "".join(lines[:first] + lines[second:end] + lines[end:])
+        changed = changed.replace("- ② ", "- ① ", 1)
+        self.assertNotIn(block, changed)
+        self.assertEqual(accept(changed), ["check-validation"])
+
     def test_check_validation_requires_each_pin_to_keep_writer_shape_and_order(self):
         import copy
         import json

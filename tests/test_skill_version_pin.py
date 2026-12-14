@@ -155,6 +155,16 @@ class VersionPinTests(unittest.TestCase):
                         continue
                     for index, token in enumerate(tokens):
                         args = tokens[index + 1 :]
+                        # Treat --option=value exactly like two argv tokens.
+                        args = [
+                            part
+                            for arg in args
+                            for part in (
+                                [arg.split("=", 1)[0], arg.split("=", 1)[1]]
+                                if arg.startswith("-") and "=" in arg
+                                else [arg]
+                            )
+                        ]
                         if re.fullmatch(r"uv|uvx|pip(?:\d+(?:\.\d+)?)?|pipx", token):
                             # uv already checked every argument of its pip subcommand.
                             if token == "pip" and index and tokens[index - 1] == "uv":
@@ -168,8 +178,25 @@ class VersionPinTests(unittest.TestCase):
                                 or (token == "uv" and "tool" in words and "run" in words)
                                 or (token == "pipx" and "run" in words)
                             )
-                            if runner and "piggyback" in words and not targets:
-                                targets.append("piggyback")
+                            if runner and "piggyback" in words:
+                                source_options = {"--from", "--spec"}
+                                source_values = []
+                                for offset, arg in enumerate(args):
+                                    option, separator, value = arg.partition("=")
+                                    if option in source_options:
+                                        source_values.append(
+                                            value if separator else args[offset + 1]
+                                        )
+                                if not targets:
+                                    targets.append("piggyback")
+                                if (
+                                    source_values
+                                    and any(value != spec for value in source_values)
+                                    and not any(target != spec for target in targets)
+                                ):
+                                    bad.append(
+                                        f"{token} runner source unpinned or wrong: {invocation}"
+                                    )
                             for target in targets:
                                 if target != spec:
                                     error = f"{token} install unpinned or wrong: {invocation}"
@@ -565,6 +592,25 @@ class VersionPinTests(unittest.TestCase):
 
         pinned = f"uvx --from {spec} --with {spec} piggyback doctor"
         self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), [])
+        runner_commands = (
+            f"uv tool install --from={spec} piggyback",
+            f"uv run --with={spec} piggyback doctor",
+            f"uvx --from={spec} piggyback doctor",
+            f"uv tool run --from={spec} piggyback doctor",
+        )
+        for command in runner_commands:
+            with self.subTest(rejects_unpinned_equals_value=command):
+                accepted = readme + f"\n```sh\n{command}\n```\n"
+                self.assertEqual(drift(accepted), [])
+                changed = accepted.replace(spec, spec.split("==")[0], 1)
+                self.assertEqual(
+                    len(drift(changed)),
+                    3,
+                    f"changed source/with value must be rejected: {command}",
+                )
+        wrong_source = "uvx --from unrelated-package --with " + spec + " piggyback doctor"
+        rejected_wrong_source = readme + f"\n```sh\n{wrong_source}\n```\n"
+        self.assertEqual(len(drift(rejected_wrong_source)), 2)
         command = pinned.replace(f"--with {spec}", "--with Piggyback_Design")
         with self.subTest(rejects=command):
             self.assertEqual(
