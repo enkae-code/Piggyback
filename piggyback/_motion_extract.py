@@ -610,6 +610,7 @@ class _Scan:
         self.objects = {}
         self.chains = {}
         self.optional = {}
+        self.candidate = None
 
     def fields(self, group):
         first = i = group + 1
@@ -655,7 +656,8 @@ class _Scan:
             self.missed += 1
             return
         self.rows.append([t, p, v, u, a, b])
-        if len(self.rows) >= MAX_ROWS:
+        # Skipped candidate rows are removed by run; cap only retained rows.
+        if len(self.rows) >= MAX_ROWS and not self.skipped_by_optional_chain(self.candidate):
             raise ValueError("motion row limit")
 
     def prop(self, t, p, a, b, library=None):
@@ -1191,7 +1193,11 @@ class _Scan:
                 optional = self.optional[end]
                 break
             walked.append(end)
-            end, verdict = self.receiver_step(end)
+            if self.w[end] in (")", "]"):
+                end = self.before_bracket(self.openers[end])
+                verdict = None
+            else:
+                end, verdict = self.receiver_step(end)
             if verdict is not None:
                 break
             if self.hop_is_optional(end):
@@ -1315,11 +1321,15 @@ class _Scan:
     def run(self):
         for i, word in enumerate(self.w[:-1]):
             before = len(self.rows)
+            missed_before = self.missed
+            self.candidate = i
             self.read_candidate(i, word)
-            if len(self.rows) > before and self.skipped_by_optional_chain(i):
+            if (
+                len(self.rows) > before or self.missed > missed_before
+            ) and self.skipped_by_optional_chain(i):
                 withheld = len(self.rows) - before
                 del self.rows[before:]
-                self.missed += withheld
+                self.missed = missed_before + withheld
         self.rows.sort(key=lambda r: r[4])
         self.utf16_offsets()
         return self.rows, self.missed

@@ -1845,12 +1845,12 @@ raise SystemExit(main())
             ("null?.\n[gsap.to('.box',{duration:2})]", 1),
             ("null?.b\n(gsap.to('.box',{duration:2}))", 1),
             ("null?.b\n[gsap.to('.box',{duration:2})]", 1),
-            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 2),
+            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 1),
             ("null?.[new Lenis({lerp:.1})]", 1),
             ("null?.(el.style.transition='opacity 1s ease-in')", 2),
             ("null?.(m.div({transition:{duration:1.5}}))", 1),
             ("null?.(Object.assign(t.style,{transition:'opacity 1s'}))", 1),
-            ("null?.((0,motion.useScroll)({offset:['start end','end start']}))", 1),
+            ('null?.((0,motion.useScroll)({offset:["start end","end start"]}))', 1),
             ("null?.[Array.from([]),Object.create(null)]", 0),
             ("null?.[Array.from([]),gsap.to('.box',{duration:2})]", 1),
         )
@@ -1872,3 +1872,94 @@ raise SystemExit(main())
         for source, rows, missed in controls:
             with self.subTest(control=source):
                 self.assertEqual(self.worker_rows(source), (rows, missed, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_withholds_calls_across_line_start_optional_chain_brackets(self):
+        tween = "gsap.to('.box',{duration:2})"
+        withheld = (
+            ("null?.\n(0)\n(" + tween + ")", 1),
+            ("null?.a\n()\n(" + tween + ")", 1),
+            ("null?.b\n[0]\n[" + tween + "]", 1),
+            ("null?.b\n[0][" + tween + "]", 1),
+            ("null?.\n[0][" + tween + "]", 1),
+            ("null?.b\n()(" + tween + ")", 1),
+            ("null?.b\n[0]\n(" + tween + ")", 1),
+            ("null?.\n[0]\n.c(" + tween + ")", 1),
+            ("null?.b/*\n*/(0)/*\n*/(" + tween + ")", 1),
+            ("null?.b\n(0)\n(new Lenis({lerp:.1}))", 1),
+            (
+                "null?.b\n(0)\n(el.style.transition='opacity 1s ease-in')",
+                2,
+            ),
+        )
+        for source, missed in withheld:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), ([], missed, 0))
+
+        controls = (
+            ("a?.b\n(0)\n(" + tween + ")", [], 1),
+            ("a?.b(0)\n(" + tween + ")", [(".box", "duration", 2.0)], 0),
+            ("a?.b()\n(" + tween + ")", [(".box", "duration", 2.0)], 0),
+            ("let a\n[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)], 0),
+            ("null?.a()\n(" + tween + ")", [], 1),
+        )
+        for source, rows, missed in controls:
+            with self.subTest(control=source):
+                self.assertEqual(self.worker_rows(source), (rows, missed, 0))
+
+        offsets = '{offset:["start end","end start"]}'
+        published = recon.recover(["a?.((0,motion.useScroll)(" + offsets + "))"], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in published["values"]],
+            [("offset", ["start end", "end start"])],
+        )
+        self.assertEqual((published["unvalidated"], published["unmeasured_scripts"]), (0, 0))
+        for source in (
+            "null?.((0,motion.useScroll)(" + offsets + "))",
+            "null?.[(0,motion.useScroll)(" + offsets + ")]",
+        ):
+            with self.subTest(use_scroll=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_optional_rows_count_only_withheld_values_and_keep_row_cap(self):
+        tween = "gsap.to('.box',{duration:2})"
+        skipped = "null?.[gsap.to('.skip',{duration:2})]"
+        accepted = "gsap.to('.box',{duration:2})"
+        for count, source in ((255, ";".join([accepted] * 255) + ";" + skipped),):
+            with self.subTest(count=count):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual(len(rows), 255)
+                self.assertEqual((unvalidated, unmeasured), (1, 0))
+
+        grouped = (
+            ("null?.[(Array).from([])]", 0),
+            ("null?.[(Array).from([])," + tween + "]", 1),
+            ("null?.[(gsap).to('.box',{duration:2})]", 0),
+        )
+        for source, counted in grouped:
+            with self.subTest(source=source):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual((rows, unvalidated, unmeasured), ([], counted, 0))
+
+        controls = (
+            (";".join([accepted] * 256), 0),
+            (";".join([accepted] * 255) + ";" + skipped + ";" + accepted, 0),
+            ("(Array).from([])", 1),
+            ("null?.[Array.from([])," + tween + "]", 1),
+        )
+        for source, expected_unvalidated in controls:
+            with self.subTest(control=source[:80]):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                if "256" in source or source.count("gsap.to") > 255:
+                    self.assertEqual((rows, unvalidated, unmeasured), ([], 0, 1))
+                else:
+                    self.assertEqual((rows, unvalidated, unmeasured), ([], expected_unvalidated, 0))
