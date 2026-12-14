@@ -2142,3 +2142,46 @@ raise SystemExit(main())
                 publishes = source.startswith(("make()", "obj.null", "let a"))
                 expected = [(".box", "duration", 2.0)] if publishes else []
                 self.assertEqual((rows, missed, unmeasured), (expected, count, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_css_setters_read_only_string_values(self):
+        object_rhs = (
+            "const x={};const el=document.createElement('div');"
+            "x?.[el.style.transition={duration:2}]"
+        )
+        no_chain_object = "el.style.transition={duration:2}"
+        array_rhs = "el.style.animation=[1,2]"
+        for source in (object_rhs, no_chain_object, array_rhs):
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+        for source in (
+            "x?.[el.style.transition='opacity 1s ease-in']",
+            "el.style.transition='opacity 1s ease-in'",
+        ):
+            with self.subTest(control=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                    [("duration", 1.0, "s"), ("ease", "ease-in", "name")],
+                )
+                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
+
+        for source in (
+            "animate(el,{x:1},{duration:2})",
+            "animate(el,{x:1},{transition:{duration:2}})",
+        ):
+            with self.subTest(motion=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+                    [("duration", 2.0, "s")],
+                )
+                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))

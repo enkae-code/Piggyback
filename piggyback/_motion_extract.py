@@ -1109,7 +1109,19 @@ class _Scan:
         if not self.style_field(i):
             return
         value = i + 2
-        if self.w[value] == "{" and key == "transition":
+        css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]
+        if css_assignment and self.w[value + 1 : value + 2] in (
+            [],
+            [","],
+            ["}"],
+            [";"],
+            [")"],
+            ["]"],
+        ):
+            self.css(value, key)
+        elif css_assignment:
+            self.missed += 1
+        elif self.w[value] == "{" and key == "transition":
             if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"], ["]"]):
                 self.motion_props(value, "unknown")
         elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"], ["]"]):
