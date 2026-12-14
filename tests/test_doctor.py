@@ -15,6 +15,41 @@ from tests.test_kit import URL, fake_write_measure, linux_x64
 
 
 class DoctorTests(unittest.TestCase):
+    def test_doctor_tool_returns_machine_readable_found_and_missing_records(self):
+        from piggyback.cli import _doctor_tool
+
+        with (
+            patch("piggyback.cli.tools.platform_support", return_value=(True, None)),
+            patch("piggyback.cli.tools.find", side_effect=["/plug/rea", None]),
+            patch(
+                "piggyback.cli.tools.tool_identity",
+                return_value=({"version": "6.10.1"}, None, "/plug/rea"),
+            ),
+        ):
+            found = _doctor_tool("rea", "PIGGYBACK_REA")
+            missing = _doctor_tool("rea", "PIGGYBACK_REA")
+
+        self.assertEqual(
+            found,
+            {
+                "name": "rea",
+                "path": "/plug/rea",
+                "state": "verified",
+                "detail": "6.10.1",
+                "hint": "npm install --global --ignore-scripts rea-agents@6.10.1",
+            },
+        )
+        self.assertEqual(
+            missing,
+            {
+                "name": "rea",
+                "path": None,
+                "state": "missing",
+                "detail": "",
+                "hint": "npm install --global --ignore-scripts rea-agents@6.10.1",
+            },
+        )
+
     def run_doctor(self, path, *, env=None, launch_error=None):
         fake_playwright = types.ModuleType("playwright")
         fake_sync_api = types.ModuleType("playwright.sync_api")

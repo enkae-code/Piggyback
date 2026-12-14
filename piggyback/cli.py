@@ -240,33 +240,57 @@ def _unwind_on_stop():
 def _doctor_tool(name, env):
     supported, unsupported_reason = tools.platform_support(name)
     found = tools.find(env, name)
+    hint = tools.PINS[name]["install"]
+    if found and not supported:
+        return {
+            "name": name,
+            "path": found,
+            "state": "unsupported",
+            "detail": unsupported_reason,
+            "hint": hint,
+        }
     if found:
-        if not supported:
-            if sys.platform == "win32":
-                print(
-                    f"{name}: found at {found}, unverified: {unsupported_reason}; "
-                    "Piggyback won't run it."
-                )
-            else:
-                print(
-                    f"{name}: found at {found}, unverified: {unsupported_reason}; "
-                    f"not supported here: {unsupported_reason}. Piggyback won't run it."
-                )
-            return
         identity, reason, _ = tools.tool_identity(name, found)
         if identity:
-            print(f"{name}: found at {found}, verified ({identity['version']})")
-            return
-        install = tools.PINS[name]["install"]
+            return {
+                "name": name,
+                "path": found,
+                "state": "verified",
+                "detail": identity["version"],
+                "hint": hint,
+            }
+        return {"name": name, "path": found, "state": "unverified", "detail": reason, "hint": hint}
+    return {
+        "name": name,
+        "path": None,
+        "state": "unsupported" if not supported else "missing",
+        "detail": unsupported_reason if not supported else "",
+        "hint": hint,
+    }
+
+
+def _print_doctor_tool(tool):
+    name, found, state = tool["name"], tool["path"], tool["state"]
+    reason, install = tool["detail"], tool["hint"]
+    if found and state == "unsupported":
+        if sys.platform == "win32":
+            print(f"{name}: found at {found}, unverified: {reason}; Piggyback won't run it.")
+        else:
+            print(
+                f"{name}: found at {found}, unverified: {reason}; not supported here: "
+                f"{reason}. Piggyback won't run it."
+            )
+    elif found and state == "verified":
+        print(f"{name}: found at {found}, verified ({reason})")
+    elif found:
         print(
-            f"{name}: found at {found}, unverified: {reason}; "
-            f"Piggyback won't run it. Install the pinned version with: {install}"
+            f"{name}: found at {found}, unverified: {reason}; Piggyback won't run it. "
+            f"Install the pinned version with: {install}"
         )
-        return
-    if not supported:
-        print(f"{name}: missing (optional stage); not supported here: {unsupported_reason}")
+    elif state == "unsupported":
+        print(f"{name}: missing (optional stage); not supported here: {reason}")
     else:
-        print(f"{name}: missing (optional stage); install with: {tools.PINS[name]['install']}")
+        print(f"{name}: missing (optional stage); install with: {install}")
 
 
 def doctor():
@@ -281,7 +305,7 @@ def doctor():
         ("rea", "PIGGYBACK_REA"),
         ("craft-anything-cli", "PIGGYBACK_CRAFT"),
     ):
-        _doctor_tool(name, env)
+        _print_doctor_tool(_doctor_tool(name, env))
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
