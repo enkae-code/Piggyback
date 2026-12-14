@@ -197,6 +197,7 @@ class SkillOptionTests(unittest.TestCase):
         self.assertNotIn("at the end of the value", text)
         self.assertIn("In PowerShell on Windows only", text)
         self.assertIn(r"`--kit=C:\My Kits\k1`", text)
+        self.assertIn(r"write a drive root as `C:\.`", text)
 
     def test_skill_text_scopes_trailing_backslash_rule_to_powershell(self):
         text = (Path(__file__).parents[1] / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
@@ -304,13 +305,29 @@ with patch('piggyback.cli.kit_mod.check', return_value='CHECK.md') as check, \\
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
 
-        expected = [
-            "--out=C:\\.",
-            "--kit=D:\\My Kits",
-            "--request=build a calm page",
-            "--request=calm",
-            "--request=folder",
-        ]
+        if windows:
+            values = [apply_skill_rule(value) for value in raw]
+            expected = [
+                "--out=C:" + "\\" + ".",
+                "--kit=D:" + "\\" + "My Kits",
+                "--request=build a calm page",
+                "--request=calm",
+                "--request=folder",
+            ]
+        else:
+            values = [
+                "project" + "\\",
+                "D:" + "\\" + "My Kits" + "\\",
+                "build a calm page" + "\\",
+                "calm" + "\\",
+            ]
+            expected = [
+                "--out=project" + "\\",
+                "--kit=D:" + "\\" + "My Kits" + "\\",
+                "--request=build a calm page" + "\\",
+                "--request=calm" + "\\",
+                "--request=folder",
+            ]
         for mode in ("Standard", "Windows", "Legacy"):
             self.assertEqual(run(mode), expected)
 
