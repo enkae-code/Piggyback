@@ -777,19 +777,37 @@ def _dot_joins(text, start, end):
     )
 
 
-def _complete_family(text, family, cut):
-    """Whether text contains family as a complete, case-insensitive name."""
+def _quoted_family_allows(text, family, span):
+    return not span or (
+        bool(span.group(3))
+        and span.group(2).casefold() == family.casefold()
+        and not _dot_joins(text, span.start(), span.end())
+    )
+
+
+def _family_boundaries(text, match):
+    before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
+    return not (
+        _dot_joins(text, match.start(), match.end())
+        or (before and re.match(r"[\w-]", before[-1]))
+        or (after and re.match(r"[\w-]", after[0]))
+    )
+
+
+def _complete_family(text, family):
+    """Match a complete family with the detector's original token boundaries."""
+    quoted_spans = tuple(re.finditer(r"(['\"])(.*?)(\1|$)", text, re.S))
     for match in re.finditer(re.escape(family), text, re.I):
-        before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
-        if cut and after in ("", "."):
+        if not _family_boundaries(text, match):
             continue
-        if _dot_joins(text, match.start(), match.end()):
+        span = next(
+            (quote for quote in quoted_spans if quote.start(2) <= match.start() < quote.end(2)),
+            None,
+        )
+        if not _quoted_family_allows(text, family, span):
             continue
-        if before and re.match(r"[\w-]", before[-1]):
-            continue
-        if after and re.match(r"[\w-]", after[0]):
-            continue
-        return True
+        if match.end() - _displayed_offset(text) <= TEXT_MAX:
+            return True
     return False
 
 
@@ -798,7 +816,7 @@ def _font_marks(fonts, font_text):
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family, limit=fingerprints.FONT_MAX, preserve_spaces=True)}"
         for family in fonts
-        if any(_complete_family(text, family, cut) for text, cut in font_text)
+        if any(_complete_family(text, family) for text in font_text)
     ]
 
 
@@ -844,12 +862,8 @@ def _finding(item, stage, reference=None):
         if isinstance(item.get(key), str)
     }
     font_text = tuple(
-        (
-            shown,
-            len(_page_text(item[key], TEXT_MAX + 1, roots=roots, preserve_spaces=True))
-            > len(shown),
-        )
-        for key, shown in fields.items()
+        _raw_page_text(item[key], _displayed_offset(item[key]) + TEXT_MAX + 32, roots=roots)
+        for key in fields
     )
     lookahead = 32
     colour_text = tuple(

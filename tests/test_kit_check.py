@@ -1496,40 +1496,38 @@ class KitCheckTests(unittest.TestCase):
         (self.kit / "kit.json").write_text(
             json.dumps({"piggyback": __version__, "artifacts": digests})
         )
+        findings = self.root / "findings.json"
         self.write_engine(
-            f"#!{sys.executable}\nfrom pathlib import Path\n"
-            f"Path({str(self.root / 'detector-ran')!r}).touch()\nimport json\n"
-            "print(json.dumps([{'name':'Overused font: Source Sans', "
-            "'severity':'warning', 'file':'index.html', 'snippet':'Source Sans'}]))\n"
+            f"#!{sys.executable}\nfrom pathlib import Path\nimport json\n"
+            f"Path({str(self.root / 'detector-ran')!r}).touch()\n"
+            f"print(Path({str(findings)!r}).read_text())\n"
         )
-        self.assertIn(
-            "Borrow conflict: the reference's frozen fingerprint.json uses this font:",
-            kit._finding(
-                {
-                    "name": "Overused font: Source Sans",
-                    "severity": "warning",
-                    "file": "index.html",
-                    "snippet": "Source Sans",
-                },
-                self.workspace,
-                {"type": {"families": accepted}},
-            ),
-        )
+        accepted_item = {
+            "name": "Overused font: Source Sans",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "font-family: 'Source Sans', serif",
+        }
+        findings.write_text(json.dumps([accepted_item]), encoding="utf-8")
+        text = self.check().read_text(encoding="utf-8")
+        mark = "Borrow conflict: the reference's frozen fingerprint.json uses this font:"
+        self.assertEqual(text.count(mark), 1)
+        self.assertIn("```page-data\nSource Sans\n```", text)
 
-        fingerprint["type"]["families"] = padded
-        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
-        digests["fingerprint.json"] = hashlib.sha256(
-            (self.kit / "fingerprint.json").read_bytes()
-        ).hexdigest()
-        (self.kit / "kit.json").write_text(
-            json.dumps({"piggyback": __version__, "artifacts": digests})
-        )
+        padded_item = {
+            **accepted_item,
+            "name": "Font report",
+            "snippet": "font-family: ' Source Sans ', serif",
+        }
+        findings.write_text(json.dumps([padded_item]), encoding="utf-8")
         text = self.check().read_text(encoding="utf-8")
 
         self.assertTrue((self.root / "detector-ran").is_file())
-        self.assertIn("Overused font: Source Sans", text)
+        second_attempt = text.split("## Attempt 2", 1)[1].split("## Impeccable detect", 1)[1]
+        self.assertIn("Font report", second_attempt)
         self.assertNotIn(
-            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:",
+            second_attempt,
         )
 
     def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
@@ -1555,6 +1553,47 @@ class KitCheckTests(unittest.TestCase):
         self.assertNotIn(
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
+
+    def test_check_marks_only_exact_complete_source_sans_tokens(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Source Sans", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        accepted = (
+            "font-family: 'Source Sans', serif",
+            'font-family: "Source Sans", serif',
+            "font-family: Source Sans, serif",
+            "font-family: source sans, serif",
+        )
+        rejected = (
+            "font-family: ' Source Sans ', serif",
+            "font-family: 'Source\u00a0Sans', serif",
+            "font-family: 'Source\u200bSans', serif",
+            "font-family: 'Source  Sans', serif",
+            "font-family: 'Source Sans Pro', serif",
+            "font-family: 'Source Sans",
+            "font-family: 'Source Sans'.fallback, serif",
+        )
+        items = [
+            {"name": f"Font {i}", "severity": "warning", "file": "index.html", "snippet": value}
+            for i, value in enumerate((*accepted, *rejected))
+        ]
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps({json.dumps(items)})){chr(10)}"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        mark = "Borrow conflict: the reference's frozen fingerprint.json uses this font:"
+        self.assertEqual(text.count(mark), len(accepted))
+        for index, _value in enumerate((*accepted, *rejected)):
+            section = text.split(f"Font {index} (warning)", 1)[1].split("\n```", 1)[1]
+            self.assertEqual(section.startswith(f"\n{mark}"), index < len(accepted))
 
     def test_check_does_not_mark_colour_beyond_display_cut_after_spaces(self):
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
