@@ -207,6 +207,7 @@ class SkillOptionTests(unittest.TestCase):
         self.assertIn("for other text, drop the trailing backslash", rule)
         self.assertIn("In POSIX shells and without a shell, pass values unchanged", rule)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX only: runs /bin/sh")
     def test_posix_shell_round_trips_trailing_backslash_through_cli_check(self):
         script = """import json, sys, contextlib, io
 from unittest.mock import patch
