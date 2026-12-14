@@ -89,6 +89,16 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
         self.assertIn("object-src 'none'", headers["Content-Security-Policy"])
 
+    def test_page_loads_plugs_panel_script_with_headings_and_safe_rendering(self):
+        status, _, page = self.call("GET", "/", token=False)
+        self.assertIn(b"/plugs.js", page)
+        self.assertIn(b"Installed on this machine", page)
+        self.assertIn(b"What ran for this kit", page)
+        status, headers, script = self.call("GET", "/plugs.js", token=False)
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["Content-Type"])
+        self.assertNotRegex(script.decode(), r"(?:innerHTML|outerHTML|insertAdjacentHTML)\s*=")
+
     def test_plugs_json_serves_installed_and_kit_states_without_rechecking(self):
         fixture = Path(__file__).parent / "fixtures" / "plugs-panel"
         shutil.copy(fixture / "kit.json", Path(self.tmp.name) / "kit.json")

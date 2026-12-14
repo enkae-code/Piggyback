@@ -66,6 +66,19 @@
         </dl>
       </div>
     </section>
+    <section class="plugs-panel" aria-labelledby="plugs-title">
+      <h2 class="section-title" id="plugs-title">Plugs</h2>
+      <section class="plug-group" aria-labelledby="installed-plugs-title">
+        <h3 class="section-title" id="installed-plugs-title">Installed on this machine</h3>
+        <p class="hint" id="plugs-checked-at"></p>
+        <div class="plug-cards" id="installed-plugs"></div>
+      </section>
+      <section class="plug-group" aria-labelledby="kit-plugs-title">
+        <h3 class="section-title" id="kit-plugs-title">What ran for this kit</h3>
+        <div class="plug-cards" id="kit-plugs"></div>
+      </section>
+      <p class="error" id="plugs-error" role="status" hidden></p>
+    </section>
   </main>
   <dialog id="zoom" aria-labelledby="zoom-title">
     <div class="zoom-head">
@@ -76,5 +89,6 @@
     <div id="zoom-body" tabindex="0" role="group" aria-label="Screenshot, scrollable"></div>
   </dialog>
   <script src="/app.js"></script>
+  <script src="/plugs.js"></script>
 </body>
 </html>

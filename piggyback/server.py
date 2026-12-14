@@ -35,6 +35,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/plugs.js": ("plugs.js", "text/javascript; charset=utf-8"),
     "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/fonts/InstrumentSans-latin-var.woff2": ("fonts/InstrumentSans-latin-var.woff2", "font/woff2"),
 }

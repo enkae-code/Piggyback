@@ -337,6 +337,19 @@ dialog::backdrop { background: rgba(6, 8, 10, .8); }
   .chip-x { width: 32px; height: 32px; }
   .specimen { column-gap: 20px; }
 }
+/* Read-only Plugs panel */
+.plugs-panel, .plug-group { display: grid; gap: 16px; min-width: 0; }
+.plug-group { gap: 10px; }
+.plug-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.plug-card { min-width: 0; padding: 16px; border: 1px solid var(--line-2); border-radius: var(--r-m); background: var(--bg-1); overflow-wrap: anywhere; }
+.plug-card h4 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.plug-state { font-size: 14px; font-weight: 600; }
+.plug-card .hint { margin-top: 4px; }
+
+@media (max-width: 600px) {
+  .plug-cards { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
