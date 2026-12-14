@@ -611,6 +611,175 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn(gray_fence, text)
         self.assertNotIn(gray_mark, text)
 
+    def test_decimal_refusals_are_not_colours_or_finding_marks(self):
+        cases = (
+            ("rgb(1 255 255)", "rgb(1e999999999999999999999 255 255)"),
+            ("rgb(1 255 255)", "rgb(1e-999999999999999999999 255 255)"),
+            ("rgb(0 0 0)", "rgb(0e999999999999999999999 0 0)"),
+            ("rgb(100% 100% 100%)", "rgb(1e999999999999999999999% 100% 100%)"),
+            ("rgb(100% 100% 100%)", "rgb(1e-999999999999999999999% 100% 100%)"),
+            ("rgb(100% 100% 100%)", "rgb(0e999999999999999999999% 0% 0%)"),
+            ("rgb(100% 100% 100%)", "rgb(100% 1e999999999999999999999% 100%)"),
+            ("rgb(100% 100% 100%)", "rgb(100% 100% 1e999999999999999999999%)"),
+            ("rgb(255 255 255 / 1)", "rgb(255 255 255 / 1e999999999999999999999)"),
+            ("rgb(255 255 255 / 1)", "rgb(255 255 255 / 1e-999999999999999999999)"),
+            ("rgb(255 255 255 / 1)", "rgb(255 255 255 / 0e999999999999999999999)"),
+            ("rgba(255,255,255,1)", "rgba(255,255,255,1e999999999999999999999)"),
+        )
+        for accepted, value in cases:
+            with self.subTest(value=value):
+                self.assertIsNotNone(kit._colour(accepted))
+                self.assertIsNone(kit._colour(value))
+                output = kit._finding(
+                    {
+                        "name": "Neutral",
+                        "severity": "warning",
+                        "file": "index.html",
+                        "snippet": value,
+                    },
+                    self.workspace,
+                    {"palette": {"text": [{"value": "#ffffff", "share": 1}]}},
+                )
+                self.assertNotIn("Possible borrow conflict", output)
+
+    def test_check_writes_report_when_detector_has_decimal_refusals(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        values = (
+            "rgb(1e999999999999999999999 0 0)",
+            "rgb(1e-999999999999999999999 0 0)",
+            "rgb(0e999999999999999999999 0 0)",
+            "rgb(255 255 255 / 1e999999999999999999999)",
+            "rgb(255 255 255 / 1e-999999999999999999999)",
+            "rgb(255 255 255 / 0e999999999999999999999)",
+            "rgb(255 255 255 / 1)",
+            "#ffffff",
+        )
+        items = [
+            {
+                "name": "Neutral detector finding",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for value in values
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        report_path = self.check()
+        self.assertTrue(report_path.is_file())
+        report = report_path.read_text(encoding="utf-8")
+        self.assertEqual(report.count("Neutral detector finding (warning)"), len(values))
+        mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+            "```page-data\n#ffffff\n```"
+        )
+        self.assertEqual(report.count(mark), 2)
+        for index, value in enumerate(values):
+            finding = f"Neutral detector finding (warning) at index.html: {value}"
+            block = report.split(finding, 1)[1].split("\n```", 1)[0]
+            self.assertEqual(block, "")
+            following = report.split(finding, 1)[1].split("\n```", 1)[1]
+            carries_mark = following.startswith("\nPossible borrow conflict:")
+            self.assertEqual(carries_mark, index in (6, 7))
+            if index in (6, 7):
+                self.assertTrue(following.startswith("\n" + mark))
+
+    def test_check_does_not_mark_a_colour_cut_off_by_trailing_whitespace(self):
+        reference = {"palette": {"text": [], "background": [{"value": "#ffffff", "share": 1}]}}
+        cases = (
+            ("x" * 117 + "#fff\n", False),
+            ("x" * 117 + "#fff   ", False),
+            ("x" * 200 + "#fff" + " " * 200, False),
+            ("x" * 116 + "#fff\n", True),
+            (" " * 8 + "x" * 108 + "#fff" + "   ", True),
+            ("x" * 117 + "#fff", False),
+        )
+        for snippet, marked in cases:
+            with self.subTest(snippet=snippet):
+                item = {
+                    "name": "Colour",
+                    "severity": "warning",
+                    "file": "index.html",
+                    "snippet": snippet,
+                }
+                output = kit._finding(item, self.workspace, reference)
+                self.assertIn("```page-data", output)
+                self.assertEqual("Possible borrow conflict" in output, marked)
+
+    def test_check_does_not_mark_colour_cut_off_by_trailing_space(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        snippet = "x" * 117 + "#fff "
+        item = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps([{json.dumps(item)}]))\n"
+        )
+
+        report = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("Colour (warning)", report)
+        self.assertNotIn("Possible borrow conflict", report)
+
+    def test_check_marks_leading_whitespace_colours_at_display_offset(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        tokens = (
+            " " * 118 + "#fff",
+            "\t" * 118 + "rgb(255 255 255)",
+            "\n\t #fff",
+            "x" * (kit.TEXT_MAX - 4) + "#fff",
+            "x" * (kit.TEXT_MAX - 3) + "#fff",
+            "\n" + "a" * 110 + " " + "a" * 6 + "#fff",
+        )
+        items = [
+            {
+                "name": "Colour",
+                "severity": "warning",
+                "file": "index.html",
+                "snippet": value,
+            }
+            for value in tokens
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        report = self.check().read_text(encoding="utf-8")
+        self.assertEqual(report.count("Possible borrow conflict:"), 4)
+        for token in tokens[:4]:
+            self.assertIn(token.lstrip(), report)
+        self.assertNotIn(tokens[4], report)
+
     def test_rgb_marks_require_ascii_css_numbers_whitespace_and_exact_values(self):
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
         fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
@@ -1403,6 +1572,50 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("```page-data" + chr(10) + "#ffffff" + chr(10) + "```", text)
         self.assertIn("#fff", text)
+
+    def test_colour_window_starts_after_the_displayed_leading_trim(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        cases = (
+            ("spaces_hex_after_116", " " * 60 + "x" * 116 + "#fff", True),
+            ("spaces_hex_after_60", " " * 118 + "x" * 60 + "#fff", True),
+            ("spaces_hex", " " * 300 + "#fff", True),
+            ("tabs_rgb", "\t" * 300 + "rgb(255 255 255)", True),
+            ("spaces_hex_at_cut", " " * 300 + "x" * 116 + "#fff", True),
+            ("spaces_hex_past_cut", " " * 300 + "x" * 117 + "#fff", False),
+        )
+        findings = [
+            {"name": name, "severity": "warning", "file": "index.html", "snippet": snippet}
+            for name, snippet, _ in cases
+        ]
+        (self.engine.parent / "count").write_text(str(len(findings)))
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps({findings!r})){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+        self.assertEqual(text.count("Possible borrow conflict:"), 5)
+        for index, (name, snippet, marked) in enumerate(cases):
+            with self.subTest(name=name):
+                block = text.split(f"{name} (warning) at index.html: ", 1)[1].split("\n```", 1)[0]
+                self.assertEqual(
+                    block,
+                    kit._page_text(snippet, kit.TEXT_MAX, preserve_spaces=True),
+                )
+                section = text.split(f"{name} (warning)", 1)[1]
+                if index + 1 < len(cases):
+                    section = section.split(f"{cases[index + 1][0]} (warning)", 1)[0]
+                self.assertEqual("Possible borrow conflict:" in section, marked)
+                self.assertEqual(section.count("```page-data\n#ffffff\n```"), int(marked))
 
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
