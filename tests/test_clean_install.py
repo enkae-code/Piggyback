@@ -262,6 +262,9 @@ class CleanInstallParsingTests(unittest.TestCase):
             ("- ```text", "fenced bullet"),
             ("- <div>", "div bullet"),
             ("- anything", "arbitrary bullet"),
+            ("- ① Not a pin label: x", "circled number, unknown label"),
+            ("- (21) Not a pin label: x", "bracketed number, unknown label"),
+            ("  - Why it matters: x", "why line without a pin"),
         ]
         for replacement, label in changes:
             with self.subTest(label=label):
