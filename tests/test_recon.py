@@ -1766,6 +1766,68 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_withholds_calls_in_skipped_receivers_and_boundaries(self):
+        rejected = (
+            "null?.[gsap.to('.box',{duration:2})]",
+            "undefined?.[gsap.to('.box',{duration:2})]",
+            "null?.(gsap.to('.box',{duration:2}))",
+            "null?.b(gsap.to('.box',{duration:2}))",
+            "null?.b.c(gsap.to('.box',{duration:2}))",
+            "(null)?.[gsap.to('.box',{duration:2})]",
+            "null?.[[gsap.to('.box',{duration:2})]]",
+            "let a\n(null)?.to('.box',{duration:2})",
+            "let a\n(b).to('.box',{duration:2})",
+            "let a\r(null)?.to('.box',{duration:2})",
+            "let a\u2028(null)?.to('.box',{duration:2})",
+            "let a\u2029(null)?.to('.box',{duration:2})",
+            "let a/*\n*/(null)?.to('.box',{duration:2})",
+            "x:for(;;){break x\n(null)?.to('.box',{duration:2})}",
+            "let a\n[gsap][0].to('.box',{duration:2})",
+            "let a\r[gsap][0].to('.box',{duration:2})",
+            "let a\u2028[gsap][0].to('.box',{duration:2})",
+            "let a\u2029[gsap][0].to('.box',{duration:2})",
+            "let a/*\r*/[gsap][0].to('.box',{duration:2})",
+            "let a/*\u2028*/[gsap][0].to('.box',{duration:2})",
+            "let a/*\u2029*/[gsap][0].to('.box',{duration:2})",
+            "const cond=true;cond ? .5.to('.box',{duration:2}) : 0",
+            "cond?.5.to('.box',{duration:2})",
+            "x.5.to('.box',{duration:2})",
+            "x?.5.to('.box',{duration:2})",
+        )
+        for source in rejected:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    self.worker_rows("gsap.to('.box',{duration:2})"),
+                    ([(".box", "duration", 2.0)], 0, 0),
+                )
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        controls = (
+            ("a?.[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)]),
+            ("f?.(gsap.to('.box',{duration:2}))", [(".box", "duration", 2.0)]),
+            ("a?.b(gsap.to('.box',{duration:2}))", [(".box", "duration", 2.0)]),
+            ("a?.b.c(gsap.to('.box',{duration:2}))", [(".box", "duration", 2.0)]),
+            ("null[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)]),
+            ("[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)]),
+            ("tl.add([gsap.to('.box',{duration:2})])", [(".box", "duration", 2.0)]),
+            ("foo(null?.x, gsap.to('.box',{duration:2}))", [(".box", "duration", 2.0)]),
+            ("gsap\n.to('.box',{duration:2})", [(".box", "duration", 2.0)]),
+            (
+                "gsap.timeline()\n  .to('.box',{duration:2})\n  .to('.c',{duration:3})",
+                [(".box", "duration", 2.0), (".c", "duration", 3.0)],
+            ),
+            ("foo()(gsap.to('.box',{duration:2}))", [(".box", "duration", 2.0)]),
+            ("gsap?.to('.box',{duration:2})", [(".box", "duration", 2.0)]),
+            ("cond ? gsap.to('.box',{duration:2}) : 0", [(".box", "duration", 2.0)]),
+        )
+        for source, rows in controls:
+            with self.subTest(control=source):
+                self.assertEqual(self.worker_rows(source), (rows, 0, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_keeps_trailing_value_after_long_member_chains(self):
         for links in (197, 1_000, 5_000):
             source = "gsap.timeline()" + ".to('.a',{x:1})" * links + ";gsap.to('.z',{duration:3})"

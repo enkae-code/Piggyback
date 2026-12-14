@@ -231,6 +231,8 @@ class _Lexer:
     def __init__(self, text):
         self.text = text
         self.words, self.offsets, self.ends, self.openers, self.owners = [], [], {}, {}, {}
+        self.parents = {}
+        self.line_starts = set()
         self.stack = []
         self.closed_goal = None  # True: statement/regexp; False: expression/division
         self.closed_opener = 0
@@ -352,31 +354,49 @@ class _Lexer:
         self.quasi = False
         return m[1], m.start(1), m.end()
 
+    def lex_token(self, pos):
+        if self.quasi:
+            return self.read_quasi(pos)
+        match = _TOKEN.match(self.text, pos)
+        assert match is not None  # final alternative matches any character
+        start, pos = pos, match.end()
+        if match.lastgroup == "skip":
+            if _NL.search(match[0]):
+                self.line_starts.add(len(self.words))
+            return None, pos
+        if match.lastgroup:
+            raise ValueError("unsupported JS lexical context")
+        tok = match[0]
+        if tok == "`":
+            return self.read_quasi(pos)
+        if tok == "/":
+            tok, pos = self.read_slash(start)
+        return tok, start, pos
+
     def lex(self):
         pos = 0
         while pos < len(self.text):
-            if self.quasi:
-                tok, start, pos = self.read_quasi(pos)
-            else:
-                m = _TOKEN.match(self.text, pos)
-                assert m is not None  # final alternative matches any character
-                start, pos = pos, m.end()
-                if m.lastgroup == "skip":
-                    continue
-                if m.lastgroup:
-                    raise ValueError("unsupported JS lexical context")
-                tok = m[0]
-                if tok == "`":
-                    tok, start, pos = self.read_quasi(pos)
-                elif tok == "/":
-                    tok, pos = self.read_slash(start)
+            token = self.lex_token(pos)
+            if len(token) == 2:
+                pos = token[1]
+                continue
+            tok, start, pos = token
             self.record(tok, start)
         if self.stack or self.quasi:
             raise ValueError("unclosed JS delimiter")
-        return self.words, self.offsets, self.ends, self.openers, self.owners
+        return (
+            self.words,
+            self.offsets,
+            self.ends,
+            self.openers,
+            self.owners,
+            self.line_starts,
+            self.parents,
+        )
 
     def record(self, tok, start):
         i = len(self.words)
+        self.parents[i] = self.stack[-1][0] if self.stack else None
         if tok in _CLOSE:
             self.stack.append((i, self.after_group(tok, start)))
         elif tok in (")", "]", "}"):
@@ -582,11 +602,14 @@ def _valid_receiver(receiver):
 class _Scan:
     def __init__(self, text):
         self.text = text
-        self.w, self.at, self.ends, self.openers, self.owners = _Lexer(text).lex()
+        self.w, self.at, self.ends, self.openers, self.owners, self.line_starts, self.parents = (
+            _Lexer(text).lex()
+        )
         self.rows = []
         self.missed = 0
         self.objects = {}
         self.chains = {}
+        self.optional = {}
 
     def fields(self, group):
         first = i = group + 1
@@ -1097,13 +1120,28 @@ class _Scan:
 
     def before_dot(self, dot):
         """The token left of the `.` at `dot`, past the `?` of an optional `?.`."""
-        return dot - 2 if dot > 0 and self.w[dot - 1] == "?" else dot - 1
+        return (
+            dot - 2
+            if (
+                dot > 0
+                and self.w[dot - 1] == "?"
+                and not (dot + 1 < len(self.w) and self.w[dot + 1][:1].isdigit())
+            )
+            else dot - 1
+        )
 
     def before_bracket(self, opening):
         """The token left of a `(` or `[`, past the `?.` of an optional call or index."""
         if opening > 1 and self.w[opening - 1] == "." and self.w[opening - 2] == "?":
             return opening - 3
         return opening - 1
+
+    def receiver_bracket_step(self, end):
+        opening = self.openers[end]
+        if opening in self.line_starts:
+            return None, False
+        # ponytail: grouped receivers are counted, never read; add when a real site needs it.
+        return self.before_bracket(opening), None
 
     def receiver_step(self, end):
         """One step left along a receiver chain: (next end, None), or (None, verdict) at its root.
@@ -1113,8 +1151,12 @@ class _Scan:
         """
         word = self.w[end]
         if word in (")", "]"):
-            # ponytail: grouped receivers are counted, never read; add when a real site needs it.
-            return self.before_bracket(self.openers[end]), None
+            return self.receiver_bracket_step(end)
+        if word[:1].isdigit():
+            return None, False
+        return self.receiver_member_step(end, word)
+
+    def receiver_member_step(self, end, word):
         previous = self.w[end - 1] if end else ""
         if previous == "#":
             if end > 1 and self.w[end - 2] == ".":
@@ -1146,6 +1188,54 @@ class _Scan:
         self.chains.update(dict.fromkeys(walked, accepted))
         return accepted
 
+    def hop_is_optional(self, nxt):
+        return nxt + 1 < len(self.w) and self.w[nxt + 1] == "?"
+
+    def chain_is_optional(self, end):
+        walked = []
+        optional = False
+        while end >= 0:
+            if end in self.optional:
+                optional = self.optional[end]
+                break
+            walked.append(end)
+            end, verdict = self.receiver_step(end)
+            if verdict is not None:
+                break
+            if self.hop_is_optional(end):
+                optional = True
+                break
+        self.optional.update(dict.fromkeys(walked, optional))
+        return optional
+
+    def rejects_optional_bracket(self, opening):
+        if self.w[opening] not in ("(", "[") or opening in self.line_starts:
+            return False
+        receiver = self.before_bracket(opening)
+        return receiver >= 0 and self.receiver_is_skipped(opening, receiver)
+
+    def receiver_is_skipped(self, opening, receiver):
+        is_step = (
+            self.hop_is_optional(receiver)
+            or self.w[receiver] in (")", "]")
+            or _valid_receiver(self.w[receiver])
+            or (
+                self.w[opening] == "["
+                and self.w[receiver] in {"null", "undefined", "true", "false"}
+            )
+            or self.w[receiver - 1] in (".", "#")
+        )
+        optional = self.hop_is_optional(receiver) or self.chain_is_optional(receiver)
+        return is_step and optional and not self.accepted_receiver_chain(receiver)
+
+    def skipped_by_optional_chain(self, i):
+        p = self.parents[i]
+        while p is not None:
+            if self.rejects_optional_bracket(p):
+                return True
+            p = self.parents[p]
+        return False
+
     def literal_member_receiver(self, receiver):
         return not self.accepted_receiver_chain(receiver)
 
@@ -1174,9 +1264,18 @@ class _Scan:
                 return False
         return self.rejects_literal_member_receiver(i)
 
+    def rejects_receiver_call(self, i, name):
+        if self.rejects_call_receiver(i, name):
+            return True
+        if self.skipped_by_optional_chain(i):
+            if self.call_paren(i) is not None:
+                self.missed += 1
+            return True
+        return False
+
     def is_call(self, i, name):
         if name in ("useScroll", "to", "from", "fromTo", "timeline", "animate", "create"):
-            if self.rejects_call_receiver(i, name):
+            if self.rejects_receiver_call(i, name):
                 return False
         if name == "useScroll":
             return i == 0 or self.w[i - 1] != "function"
