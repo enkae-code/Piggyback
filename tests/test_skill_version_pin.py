@@ -166,25 +166,16 @@ class VersionPinTests(unittest.TestCase):
                             if target is None and "piggyback" in args:
                                 target = "piggyback"
                         elif token == "uv":
-                            command_index = 0
-                            while command_index < len(args) and args[command_index].startswith("-"):
-                                command_index += (
-                                    2
-                                    if args[command_index]
-                                    in {"--directory", "--project", "--config-file", "--cache-dir"}
-                                    else 1
-                                )
-                            subcommand = args[command_index : command_index + 2]
-                            if args[command_index : command_index + 1] == ["add"]:
-                                install_index = command_index
-                            elif subcommand == ["tool", "install"]:
-                                install_index = command_index + 1
-                            elif subcommand == ["add"]:
-                                install_index = command_index
-                            elif subcommand == ["pip", "install"]:
-                                install_index = command_index + 1
-                            else:
-                                install_index = None
+                            # Fail closed: a global option's value can't hide the subcommand.
+                            install_index = next(
+                                (
+                                    i + (args[i] != "add")
+                                    for i in range(len(args))
+                                    if args[i] == "add"
+                                    or args[i : i + 2] in (["tool", "install"], ["pip", "install"])
+                                ),
+                                None,
+                            )
                             target = None
                         elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token) and not (
                             token == "pip" and index > 0 and tokens[index - 1] == "uv"
@@ -210,8 +201,6 @@ class VersionPinTests(unittest.TestCase):
                         ):
                             spec = f"piggyback-design[measure]=={__version__}"
                             start = install_index + 1
-                            if token == "uv" and args[install_index] == "tool":
-                                start += 1
                             for item in args[start:]:
                                 if names_piggyback(item) and item != spec:
                                     bad.append(f"{token} install unpinned or wrong: {invocation}")
@@ -561,6 +550,8 @@ class VersionPinTests(unittest.TestCase):
             "pip3 --quiet install --target ./vendor piggyback-design",
             "pip3 --quiet install packaging piggyback-design",
             "uv --quiet tool install piggyback-design",
+            "uv --color always tool install piggyback-design",
+            "uv --color always add piggyback-design",
             "uv pip install piggyback-design",
             "python3 -m pip --quiet install --target x piggyback-design",
             "pip3.12 install -i URL piggyback-design",
