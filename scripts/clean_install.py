@@ -371,11 +371,20 @@ def check_validation_findings(raw, url, windows, *, plugs):
         "Motion",
     }
     active_pin = False
+    rendered_open = set(attempts[0]["open"])
+    if not rendered_open <= TERMS.keys():
+        return invalid
+    rendered_open_labels = {TERMS[concept][0]: concept for concept in rendered_open}
+    observed_open = set()
     for index in range(differences_start, differences_end):
         if not structure[index]:
             continue
         line = lines[index]
-        if not line or line == no_differences_line:
+        if not line:
+            continue
+        if line == no_differences_line:
+            if rendered_open:
+                return invalid
             continue
         if line == matched_line:
             prior_is_pin = index > differences_start and re.match(
@@ -387,6 +396,16 @@ def check_validation_findings(raw, url, windows, *, plugs):
         numbered = re.fullmatch(r"- ([①-⑳]|\((\d+)\)) ([^:]+):.*", line)
         if numbered and numbered.group(3) in pin_labels:
             marker_number = numbered.group(1)
+            concept = rendered_open_labels.get(numbered.group(3))
+            if concept is None:
+                return invalid
+            detail = line.split(":", 1)[1].strip()
+            if concept in gap_mod.FENCED_DETAIL:
+                if detail or index + 1 not in page_data:
+                    return invalid
+            elif not detail:
+                return invalid
+            observed_open.add(concept)
             if marker_number in CIRCLED or int(numbered.group(2)) > len(CIRCLED):
                 active_pin = True
                 continue
@@ -397,6 +416,8 @@ def check_validation_findings(raw, url, windows, *, plugs):
         if any(line.startswith(f"- {label}: ") for label in unnumbered_labels):
             active_pin = False
             continue
+        return invalid
+    if observed_open != rendered_open:
         return invalid
     if not any(
         structure[i] and lines[i].strip() for i in range(differences_start, differences_end)

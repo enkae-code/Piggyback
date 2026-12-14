@@ -22,6 +22,7 @@ PX_TOLERANCE = 1.0  # the plan's pin gate: a value within 1px is right
 SHARE_TOLERANCE = 0.02  # ... and a share within 2% is right
 TRACKING_TOLERANCE = 0.01  # em
 MATCHED_IN_BUILD = "\nmatched in the build:\n"  # the screen cuts a pin's detail here
+FENCED_DETAIL = ("motion_only_one_page", "motion_reach")
 
 
 DIFFERENCES_HEADING = "## Differences (build → reference)"
@@ -482,7 +483,7 @@ def render(pins):
             lines.append(f"- {pin.detail}")
             continue
         detail = pin.detail
-        if pin.concept in ("motion_only_one_page", "motion_reach"):
+        if pin.concept in FENCED_DETAIL:
             detail = "\n" + fp.page_data(detail.split("\n"), 512)
         lines.append(note(pin.concept, detail, pin.number, why=pin.concept not in explained))
         explained.add(pin.concept)
