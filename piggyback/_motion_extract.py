@@ -610,6 +610,7 @@ class _Scan:
         self.objects = {}
         self.chains = {}
         self.optional = {}
+        self.optional_skips = {}
         self.candidate = None
 
     def fields(self, group):
@@ -1253,12 +1254,16 @@ class _Scan:
 
     def skipped_by_optional_chain(self, i):
         p = self.parents[i]
-        while p is not None:
-            certainty = self.rejects_optional_bracket(p)
-            if certainty is not None:
-                return certainty
+        walked = []
+        while p is not None and p not in self.optional_skips:
+            walked.append(p)
             p = self.parents[p]
-        return None
+        certainty = self.optional_skips[p] if p is not None else None
+        for group in reversed(walked):
+            own = self.rejects_optional_bracket(group)
+            certainty = own if own is not None else certainty
+            self.optional_skips[group] = certainty
+        return self.optional_skips.get(self.parents[i])
 
     def literal_member_receiver(self, receiver):
         return not self.accepted_receiver_chain(receiver)

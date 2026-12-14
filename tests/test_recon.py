@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from piggyback import motion as motion_report
 from piggyback import recon, tools
+from piggyback._motion_extract import _Scan
 
 CAPTURE = "c" * 32
 NONE_VALIDATED = (
@@ -2018,3 +2019,57 @@ raise SystemExit(main())
             (rejected["values"], rejected["unvalidated"]),
             (paren["values"], paren["unvalidated"]),
         )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_memoizes_optional_skip_walk_for_large_script(self):
+        calls = ",".join(['gsap.to(".box",opts)'] * 6000)
+        source = "(" * 220 + calls + ")" * 220 + ';gsap.to(".box",{duration:2})'
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in result["values"]],
+            [("duration", 2.0)],
+        )
+        self.assertEqual(result["unvalidated"], 6000)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_optional_skip_control_600_calls(self):
+        calls = ",".join(['gsap.to(".box",opts)'] * 600)
+        source = "(" * 22 + calls + ")" * 22 + ';gsap.to(".box",{duration:2})'
+        result = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in result["values"]],
+            [("duration", 2.0)],
+        )
+        self.assertEqual(result["unvalidated"], 600)
+        self.assertEqual(result["unmeasured_scripts"], 0)
+
+    def test_optional_skip_bracket_verdict_walk_is_bounded_by_groups(self):
+        from piggyback import _motion_extract
+
+        calls = ",".join(['gsap.to(".box",opts)'] * 6000)
+        source = "(" * 220 + calls + ")" * 220 + ';gsap.to(".box",{duration:2})'
+        scan = _Scan(source)
+        groups = sum(word in ("(", "[") for word in scan.w)
+        original = _Scan.rejects_optional_bracket
+        walked = 0
+
+        def counted(self, opening):
+            nonlocal walked
+            walked += 1
+            return original(self, opening)
+
+        with patch.object(_motion_extract._Scan, "rejects_optional_bracket", counted):
+            rows, missed = scan.run()
+
+        self.assertEqual([(row[1], row[2]) for row in rows], [("duration", 2.0)])
+        self.assertEqual(missed, 6000)
+        self.assertLessEqual(walked, 2 * groups)
