@@ -51,11 +51,23 @@ def hidden(char):
     return unicodedata.category(char)[0] == "C" or INVISIBLE.match(char) is not None
 
 
-def page_text(value, limit=MAX_TEXT, *, preserve_spaces=False):
-    """One bounded line of page data, without control, bidi or invisible characters."""
+def _page_text_flat(value, preserve_spaces):
     flat = "".join(" " if hidden(char) else char for char in str(value))
     if preserve_spaces:
         flat = "".join(" " if char.isspace() and char != " " else char for char in flat)
+    return flat
+
+
+def page_text_leading_offset(value):
+    """Count only leading spaces removed by page_text(..., preserve_spaces=True)."""
+    flat = _page_text_flat(value, preserve_spaces=True)
+    return len(flat) - len(flat.lstrip(" "))
+
+
+def page_text(value, limit=MAX_TEXT, *, preserve_spaces=False):
+    """One bounded line of page data, without control, bidi or invisible characters."""
+    flat = _page_text_flat(value, preserve_spaces)
+    if preserve_spaces:
         return flat.strip(" ")[:limit]
     return " ".join(flat.split())[:limit]
 
