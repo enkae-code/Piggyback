@@ -364,59 +364,77 @@ def check_validation_findings(raw, url, windows, *, plugs):
     differences_start, differences_end = sections[differences_index][1:]
     matched_line = gap_mod.MATCHED_IN_BUILD.strip()
     no_differences_line = gap_mod.render([]).split("\n")[2]
-    pin_labels = {label for label, _ in TERMS.values()}
     unnumbered_labels = {label for label, _ in gap_mod.ANCHORS.values()} | {
         "Accent share",
         "Container width",
         "Motion",
     }
-    active_pin = False
     rendered_open = set(attempts[0]["open"])
     if not rendered_open <= TERMS.keys():
         return invalid
     rendered_open_labels = {TERMS[concept][0]: concept for concept in rendered_open}
     observed_open = set()
-    for index in range(differences_start, differences_end):
-        if not structure[index]:
+    expected_number = 1
+    index = differences_start
+    while index < differences_end:
+        # Without numbered pins, standalone page data is still opaque to the row checks.
+        if not rendered_open and not structure[index]:
+            index += 1
             continue
         line = lines[index]
+        index += 1
         if not line:
             continue
         if line == no_differences_line:
             if rendered_open:
                 return invalid
             continue
-        if line == matched_line:
-            prior_is_pin = index > differences_start and re.match(
-                r"- (?:[①-⑳]|\(\d+\)) [^:]+:.*", lines[index - 1]
-            )
-            if not prior_is_pin or index + 1 not in page_data:
-                return invalid
-            continue
-        numbered = re.fullmatch(r"- ([①-⑳]|\((\d+)\)) ([^:]+):.*", line)
-        if numbered and numbered.group(3) in pin_labels:
-            marker_number = numbered.group(1)
-            concept = rendered_open_labels.get(numbered.group(3))
-            if concept is None:
-                return invalid
-            detail = line.split(":", 1)[1].strip()
-            if concept in gap_mod.FENCED_DETAIL:
-                if detail or index + 1 not in page_data:
-                    return invalid
-            elif not detail:
-                return invalid
-            observed_open.add(concept)
-            if marker_number in CIRCLED or int(numbered.group(2)) > len(CIRCLED):
-                active_pin = True
-                continue
-        if re.fullmatch(r"  - Why it matters: .+", line):
-            if not active_pin:
-                return invalid
-            continue
         if any(line.startswith(f"- {label}: ") for label in unnumbered_labels):
-            active_pin = False
             continue
-        return invalid
+
+        numbered = re.fullmatch(r"- (\S+) ([^:]+): (.*)", line)
+        if not numbered:
+            return invalid
+        marker, label, detail = numbered.groups()
+        expected_marker = (
+            CIRCLED[expected_number - 1]
+            if expected_number <= len(CIRCLED)
+            else f"({expected_number})"
+        )
+        if marker != expected_marker or label not in rendered_open_labels:
+            return invalid
+        expected_number += 1
+        concept = rendered_open_labels[label]
+        detail = detail.strip()
+        fenced = concept in gap_mod.FENCED_DETAIL
+        if fenced:
+            if detail or index not in page_data:
+                return invalid
+        else:
+            if not detail:
+                return invalid
+            if concept in gap_mod.CONCEPT_ANCHORS:
+                if lines[index] != matched_line or index + 1 not in page_data:
+                    return invalid
+                index += 1
+                fenced = True
+            elif concept == gap_mod.GROUPED_DETAIL:
+                fenced = index in page_data
+
+        if fenced:
+            # The first pass paired each opener with its own closer, even for wider fences.
+            index += 1
+            body_start = index
+            while index < differences_end and index not in closing_fences:
+                index += 1
+            if not any(lines[i].strip() for i in range(body_start, index)):
+                return invalid
+            index += 1
+        if concept not in observed_open:
+            if not re.fullmatch(r"  - Why it matters: \S.*", lines[index]):
+                return invalid
+            index += 1
+            observed_open.add(concept)
     if observed_open != rendered_open:
         return invalid
     if not any(

@@ -23,6 +23,7 @@ SHARE_TOLERANCE = 0.02  # ... and a share within 2% is right
 TRACKING_TOLERANCE = 0.01  # em
 MATCHED_IN_BUILD = "\nmatched in the build:\n"  # the screen cuts a pin's detail here
 FENCED_DETAIL = ("motion_only_one_page", "motion_reach")
+GROUPED_DETAIL = "reduced_motion"  # inline count, followed by a fence only for measured groups
 
 
 DIFFERENCES_HEADING = "## Differences (build → reference)"
@@ -252,7 +253,7 @@ def _still_rows(ref, build):
             f"build: {fp.fmt(build_still)}, reference: {fp.fmt(ref_still)} (whole document)"
             + ("\n" + fp.page_data(details, 512) if details else "")
         )
-        return [("reduced_motion", detail)]
+        return [(GROUPED_DETAIL, detail)]
     return []
 
 
