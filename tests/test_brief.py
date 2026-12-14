@@ -28,7 +28,7 @@ def load(name):
     return fp.load(FIXTURES / name)
 
 
-PAGE_BLOCK = re.compile(r"^(`{3,})page-data\n[^\n]*\n\1$", re.M)
+PAGE_BLOCK = re.compile(r"(?:^|: )(`{3,})page-data\n[^\n]*\n\1$", re.M)
 
 
 class BriefTests(unittest.TestCase):
@@ -186,8 +186,14 @@ class BriefTests(unittest.TestCase):
         text = brief_mod.brief([ref], notes)
         line = self.row(ref, "- Type scale")
         self.assertIn(f"### Borrow\n\n{line} — Tight tracking\n## Motion", text)
+        without_direction = text.replace(
+            "## Direction\n\n- Type scale (the set of text sizes used in the first screen): "
+            "from Reference 1: " + fp.page_data("https://ref.example/", 120) + "\n\n",
+            "",
+        )
         self.assertEqual(
-            text.replace(f"\n### Borrow\n\n{line} — Tight tracking", ""), brief_mod.brief([ref])
+            without_direction.replace(f"\n### Borrow\n\n{line} — Tight tracking", ""),
+            brief_mod.brief([ref]),
         )
 
     def test_each_verdict_renders_under_its_own_reference(self):
@@ -226,10 +232,61 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("\n## Avoid", text)
         self.assertIsNone(BRACKETS.search(PAGE_BLOCK.sub("", text)))
 
-    def test_no_notes_or_empty_notes_are_the_same_brief(self):
+    def test_direction_lists_borrows_in_concept_order_with_reference_titles(self):
+        refs = [
+            {"url": "https://one.example", "type": {"font_size": [{"value": "20px", "share": 1}]}},
+            {
+                "url": "https://two.example",
+                "motion": [{"kind": "animation", "duration": 100, "delay": 0, "count": 1}],
+            },
+            {
+                "url": "https://three.example",
+                "palette": {"background": [{"value": "rgb(255, 255, 255)", "share": 1}]},
+            },
+        ]
+        notes = [
+            {"ref": 3, "concept": "palette", "verdict": "borrow"},
+            {"ref": 2, "concept": "motion", "verdict": "borrow"},
+            {"ref": 1, "concept": "type_scale", "verdict": "borrow"},
+        ]
+        text = brief_mod.brief(refs, notes)
+        direction = text.split("## Direction\n\n", 1)[1].split("\n\n## Reference 1:", 1)[0]
+        self.assertEqual(
+            direction,
+            "- Type scale (the set of text sizes used in the first screen): from Reference 1: "
+            + fp.page_data("https://one.example", 120)
+            + "\n- Palette (the colours used for text and backgrounds): from Reference 3: "
+            + fp.page_data("https://three.example", 120)
+            + "\n- Load-time animation timings: from Reference 2: "
+            + fp.page_data("https://two.example", 120),
+        )
+        self.assertLess(text.index("- Type scale"), text.index("- Palette"))
+        self.assertLess(text.index("- Palette"), text.index("- Load-time animation timings"))
+
+    def test_direction_titles_keep_markup_inside_page_data_fence(self):
+        ref = {
+            "url": "https://title.example/\n## fake <script>",
+            "type": {"font_size": [{"value": "20px", "share": 1}]},
+        }
+        text = brief_mod.brief([ref], [{"ref": 1, "concept": "type_scale", "verdict": "borrow"}])
+        direction = text.split("## Direction\n\n", 1)[1].split("\n\n## Reference 1:", 1)[0]
+        expected_title = fp.page_data("https://title.example/\n## fake <script>", 120)
+        self.assertEqual(
+            direction,
+            "- Type scale (the set of text sizes used in the first screen): from Reference 1: "
+            + expected_title,
+        )
+        self.assertNotIn("\n## fake", direction)
+
+    def test_no_notes_or_avoid_notes_add_no_direction_or_change_brief(self):
         ref = load("ref.json")
-        self.assertEqual(brief_mod.brief([ref], []), brief_mod.brief([ref]))
-        self.assertEqual(brief_mod.brief([ref], None), brief_mod.brief([ref]))
+        avoid = [{"ref": 1, "concept": "type_scale", "verdict": "avoid"}]
+        baseline = brief_mod.brief([ref])
+        self.assertEqual(brief_mod.brief([ref], []), baseline)
+        avoid_text = brief_mod.brief([ref], avoid)
+        self.assertNotIn("## Direction", avoid_text)
+        self.assertIn("### Avoid", avoid_text)
+        self.assertIn("## Motion", avoid_text)
 
     def test_every_row_of_three_references_can_carry_a_note(self):
         refs = [load("ref.json")] * 3

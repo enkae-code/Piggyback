@@ -330,6 +330,25 @@ def _section(ref, index, marks):
     return f"## Reference {index}:\n{title}\n\n" + "\n".join(lines)
 
 
+def _direction(refs, marks):
+    rows = [_rows(ref)[1] for ref in refs]
+    lines = []
+    for concept in CONCEPTS:
+        picked = next(
+            (
+                index
+                for index in range(1, len(refs) + 1)
+                if marks.get((index, concept), (None,))[0] == "borrow"
+                and dict(rows[index - 1])[concept] != NOT_MEASURED
+            ),
+            None,
+        )
+        if picked is not None:
+            title = fp.page_data(_source(refs[picked - 1]), 120)
+            lines.append(f"- {TERMS[concept][0]}: from Reference {picked}: {title}")
+    return "## Direction\n\n" + "\n".join(lines) if lines else None
+
+
 def brief(refs, notes=None):
     """BRIEF.md text for 1 to 3 reference fingerprints. `notes` attach Borrow/Avoid to rows."""
     _check_count(refs)
@@ -339,6 +358,9 @@ def brief(refs, notes=None):
         f"none are averaged. {FRAMING}"
     )
     blocks = ["# Design brief\n\n" + intro]
+    direction = _direction(refs, marks)
+    if direction:
+        blocks.append(direction)
     blocks += [_section(ref, index, marks) for index, ref in enumerate(refs, 1)]
     blocks.append(HANDOFF)
     return "\n\n".join(blocks) + "\n"
