@@ -367,6 +367,11 @@ class CleanInstallParsingTests(unittest.TestCase):
             ),
             ["check-validation"],
         )
+        # Beside every genuine pin, so only the no-differences guard can reject it.
+        self.assertEqual(
+            accept(valid[:body] + "\nNo differences above the thresholds.\n" + valid[body:]),
+            ["check-validation"],
+        )
         pin = next(line for line in valid.splitlines() if line.startswith("- ① Heading type"))
         self.assertEqual(
             accept(
