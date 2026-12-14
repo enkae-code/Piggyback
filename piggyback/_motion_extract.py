@@ -686,7 +686,7 @@ class _Scan:
     def withhold_motion_overrides(self, items, animated_keys=()):
         if not self.motion_override(items, animated_keys):
             return False
-        self.missed += sum(key in _MOTION for key, _, _ in items)
+        self.missed += max(sum(key in _MOTION for key, _, _ in items), 1)
         return True
 
     def motion_props(self, g, t, animated_keys=()):

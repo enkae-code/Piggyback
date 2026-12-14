@@ -596,6 +596,33 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(durations, [(".box", 1.5), (".box", 0.8)])
         self.assertEqual(result["unmeasured_scripts"], 0)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_override_only_motion_options_as_unread(self):
+        cases = (
+            "animate('.box',{x:100},{default:{duration:.2}})",
+            "animate('.box',{x:100},{x:{duration:.2}})",
+            "const t={duration:.2};animate('.box',{x:100},{x:t})",
+            "const {div}=motion;div.animate({opacity:1},{transition:{opacity:{duration:.3}}})",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+                self.assertNotEqual(
+                    motion_report._design_recon_line(result), "Script motion values: 0 found."
+                )
+        plain = recon.recover(["animate('.box',{x:100},{duration:.2})"], CAPTURE)
+        empty = recon.recover(["animate('.box',{x:100},{})"], CAPTURE)
+        self.assertEqual(len(plain["values"]), 1)
+        self.assertEqual(empty["values"], [])
+        self.assertEqual(empty["unvalidated"], 0)
+
     @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
     def test_real_worker_publishes_zero_duration_for_falsy_keyframes(self):
         for keyframes in ("null", "false"):
