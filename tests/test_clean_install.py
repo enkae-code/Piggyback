@@ -98,7 +98,7 @@ def _writer_check(url, warnings, total, status="ran", open_=None, *, pins=()):
     attempt = {
         "n": 1,
         "fixed": [],
-        "open": open_ or [],
+        "open": sorted(gap_mod.differing(pins)) if open_ is None else open_,
         "uncomparable": [],
         "diffs": gap_mod.render(pins),
         "impeccable": status,
@@ -330,6 +330,53 @@ class CleanInstallParsingTests(unittest.TestCase):
         result = clean_install.check_validation_findings(text.encode(), url, False, plugs=False)
         self.assertEqual(result, [])
 
+    def test_check_validation_requires_open_numbered_pins_and_detail(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "84px"
+        comparison = kit_mod.compare(ref, build, set())
+        attempt = {
+            "n": 1,
+            "fixed": [],
+            "open": comparison["open"],
+            "uncomparable": comparison["uncomparable"],
+            "diffs": comparison["diffs"],
+            "impeccable": "not run: impeccable not found",
+            "warnings": [],
+            "warning_total": 0,
+            "anchors": comparison["anchors"],
+        }
+        valid = kit_mod._check_text(
+            hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+        )
+
+        def accept(text):
+            return clean_install.check_validation_findings(text.encode(), url, False, plugs=False)
+
+        self.assertEqual(accept(valid), [])
+        body = valid.index(gap_mod.DIFFERENCES_HEADING) + len(gap_mod.DIFFERENCES_HEADING) + 1
+        self.assertEqual(
+            accept(
+                valid[:body]
+                + "No differences above the thresholds.\n"
+                + valid[valid.index("## Impeccable detect") :]
+            ),
+            ["check-validation"],
+        )
+        pin = next(line for line in valid.splitlines() if line.startswith("- ① Heading type"))
+        self.assertEqual(
+            accept(
+                valid.replace(
+                    pin, "- ① Heading type (size and line spacing of the main heading):\n", 1
+                )
+            ),
+            ["check-validation"],
+        )
+
     def test_check_validation_accepts_writer_motion_notes_and_extended_pin_numbers(self):
         import copy
         import json
@@ -443,6 +490,174 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertIn(note, text)
         self.assertEqual(
             clean_install.check_validation_findings(text.encode(), url, False, plugs=False), []
+        )
+
+    def test_check_validation_matches_every_open_pin_across_real_reports(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+
+        def report(reference, build):
+            comparison = kit_mod.compare(reference, build, set())
+            attempt = {
+                "n": 1,
+                "fixed": [],
+                "open": comparison["open"],
+                "uncomparable": comparison["uncomparable"],
+                "diffs": comparison["diffs"],
+                "impeccable": "not run: impeccable not found",
+                "warnings": [],
+                "warning_total": 0,
+                "anchors": comparison["anchors"],
+            }
+            text = kit_mod._check_text(
+                hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+            )
+            return comparison, text
+
+        changed = copy.deepcopy(ref)
+        changed["anchors"]["heading"]["font_size"] = "84px"
+        changed["anchors"]["cta"]["font_size"] = "24px"
+        comparison, text = report(ref, changed)
+
+        def accept(value):
+            return clean_install.check_validation_findings(value.encode(), url, False, plugs=False)
+
+        self.assertEqual(accept(text), [])
+        self.assertEqual(len(comparison["open"]), 2)
+        heading = next(line for line in text.splitlines() if line.startswith("- ① Heading type"))
+        self.assertEqual(
+            accept(
+                text.replace(
+                    heading, "- ① Heading type (size and line spacing of the main heading):", 1
+                )
+            ),
+            ["check-validation"],
+        )
+        missing_lines = text.splitlines(keepends=True)
+        missing_index = next(
+            i for i, line in enumerate(missing_lines) if line.rstrip("\n") == heading
+        )
+        next_pin = next(
+            i
+            for i in range(missing_index + 1, len(missing_lines))
+            if missing_lines[i].startswith("- ② ")
+        )
+        missing_pin = "".join(missing_lines[:missing_index] + missing_lines[next_pin:])
+        self.assertNotIn(heading, missing_pin)
+        self.assertEqual(accept(missing_pin), ["check-validation"])
+        mislabeled = text.replace(heading, "- ① Navigation type (the menu labels): 84px → 16px", 1)
+        self.assertEqual(accept(mislabeled), ["check-validation"])
+        replaced_body = text.replace(
+            text[text.index(gap_mod.DIFFERENCES_HEADING) : text.index("## Impeccable detect")],
+            gap_mod.DIFFERENCES_HEADING + "\n\nNo differences above the thresholds.\n\n",
+            1,
+        )
+        self.assertEqual(accept(replaced_body), ["check-validation"])
+
+        empty_comparison, empty = report(ref, copy.deepcopy(ref))
+        self.assertEqual(empty_comparison["open"], [])
+        self.assertIn("No differences above the thresholds.", empty)
+        self.assertEqual(accept(empty), [])
+
+        same_ref, same_build = copy.deepcopy(ref), copy.deepcopy(ref)
+        same_ref["motion"] = [
+            {
+                "kind": f"motion-{i}",
+                "props": ["opacity"],
+                "duration": 100,
+                "delay": 0,
+                "easing": "linear",
+                "count": 2,
+            }
+            for i in range(2)
+        ]
+        same_build["motion"] = copy.deepcopy(same_ref["motion"])
+        same_build["motion"][0]["count"] = 1
+        same_build["motion"][1]["count"] = 1
+        same_comparison, same_text = report(same_ref, same_build)
+        self.assertEqual(same_comparison["open"], ["motion_reach"])
+        self.assertEqual(
+            sum(line.startswith(("- ① ", "- ② ")) for line in same_text.splitlines()), 2
+        )
+        self.assertEqual(accept(same_text), [])
+
+        fenced_ref, fenced_build = copy.deepcopy(ref), copy.deepcopy(ref)
+        fenced_ref["motion"] = [
+            {
+                "kind": "fade",
+                "props": ["opacity"],
+                "duration": 100,
+                "delay": 0,
+                "easing": "linear",
+                "count": 2,
+            }
+        ]
+        fenced_build["motion"] = copy.deepcopy(fenced_ref["motion"])
+        fenced_build["motion"][0]["count"] = 1
+        _, fenced = report(fenced_ref, fenced_build)
+        self.assertEqual(accept(fenced), [])
+        self.assertIn("```page-data\n", fenced)
+        self.assertEqual(accept(fenced.replace("```page-data\n", "", 1)), ["check-validation"])
+
+        for count in (5, 20, 21, 25):
+            with self.subTest(motion_count=count):
+                motion_ref, motion_build = copy.deepcopy(ref), copy.deepcopy(ref)
+                motion_ref["motion"] = [
+                    {
+                        "kind": f"motion-{i}",
+                        "props": ["opacity"],
+                        "duration": 100,
+                        "delay": 0,
+                        "easing": "linear",
+                        "count": 2,
+                    }
+                    for i in range(count)
+                ]
+                motion_build["motion"] = copy.deepcopy(motion_ref["motion"])
+                for row in motion_build["motion"]:
+                    row["count"] = 1
+                _, motion_text = report(motion_ref, motion_build)
+                self.assertEqual(accept(motion_text), [])
+
+    def test_check_validation_rejects_matched_build_block_moved_after_why(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "84px"
+        comparison = kit_mod.compare(ref, build, set())
+        attempt = {
+            "n": 1,
+            "fixed": [],
+            "open": comparison["open"],
+            "uncomparable": comparison["uncomparable"],
+            "diffs": comparison["diffs"],
+            "impeccable": "not run: impeccable not found",
+            "warnings": [],
+            "warning_total": 0,
+            "anchors": comparison["anchors"],
+        }
+        text = kit_mod._check_text(
+            hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(text.encode(), url, False, plugs=False), []
+        )
+        block = "matched in the build:\n```page-data\n"
+        start = text.index(block)
+        end = text.index("```\n", start) + len("```\n")
+        moved = text[:start] + text[end:]
+        why = "  - Why it matters:"
+        insert = moved.index("\n", moved.index(why)) + 1
+        moved = moved[:insert] + text[start:end] + moved[insert:]
+        self.assertEqual(
+            clean_install.check_validation_findings(moved.encode(), url, False, plugs=False),
+            ["check-validation"],
         )
 
     def test_inherited_plug_findings_include_unverified_paths(self):
@@ -970,7 +1185,13 @@ class CleanInstallParsingTests(unittest.TestCase):
     def test_check_validation_rejects_any_attempt_body_not_from_writer(self):
         url = "http://127.0.0.1:41827/"
         writer_empty = _writer_check(url, [], 0, "not run: impeccable not found")
-        writer_open = _writer_check(url, [], 0, "not run: impeccable not found", open_=["nav_type"])
+        writer_open = _writer_check(
+            url,
+            [],
+            0,
+            "not run: impeccable not found",
+            pins=[gap_mod.Pin(1, "nav_type", "Navigation: 12px → 14px", None, None)],
+        )
         for valid_text in (writer_empty, writer_open):
             with self.subTest(control=valid_text == writer_open):
                 self.assertEqual(
@@ -1035,7 +1256,18 @@ class CleanInstallParsingTests(unittest.TestCase):
 
         accepted = _writer_check(url, [], 0, status)
         self.assertEqual(validate(accepted), [])
-        self.assertEqual(validate(_writer_check(url, [], 0, status, open_=["nav_type"])), [])
+        self.assertEqual(
+            validate(
+                _writer_check(
+                    url,
+                    [],
+                    0,
+                    status,
+                    pins=[gap_mod.Pin(1, "nav_type", "Navigation: 12px → 14px", None, None)],
+                )
+            ),
+            [],
+        )
         pin = gap_mod.Pin(1, "motion_reach", "Fixed: nav_type", None, None)
         quoted = _writer_check(url, [], 0, status, pins=[pin])
         self.assertEqual(quoted.count("```page-data\nFixed: nav_type\n```"), 1)
@@ -2783,7 +3015,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             validate(skipped.replace('"warnings": 0', '"warnings": 1')), ["check-validation"]
         )
 
-        opened = _writer_check(url, [], 0, "not run: impeccable not found", open_=["nav_type"])
+        opened = _writer_check(
+            url,
+            [],
+            0,
+            "not run: impeccable not found",
+            pins=[gap_mod.Pin(1, "nav_type", "Navigation: 12px → 14px", None, None)],
+        )
         self.assertEqual(validate(opened), [])
         self.assertEqual(
             validate(
