@@ -1950,16 +1950,71 @@ raise SystemExit(main())
                 rows, unvalidated, unmeasured = self.worker_rows(source)
                 self.assertEqual((rows, unvalidated, unmeasured), ([], counted, 0))
 
-        controls = (
-            (";".join([accepted] * 256), 0),
-            (";".join([accepted] * 255) + ";" + skipped + ";" + accepted, 0),
-            ("(Array).from([])", 1),
-            ("null?.[Array.from([])," + tween + "]", 1),
+        cap_controls = (
+            (";".join([accepted] * 256), ([], 0, 1)),
+            (";".join([accepted] * 255) + ";" + skipped + ";" + accepted, ([], 0, 1)),
         )
-        for source, expected_unvalidated in controls:
-            with self.subTest(control=source[:80]):
+        for source, expected in cap_controls:
+            with self.subTest(cap_control=source[:80]):
                 rows, unvalidated, unmeasured = self.worker_rows(source)
-                if "256" in source or source.count("gsap.to") > 255:
-                    self.assertEqual((rows, unvalidated, unmeasured), ([], 0, 1))
-                else:
-                    self.assertEqual((rows, unvalidated, unmeasured), ([], expected_unvalidated, 0))
+                self.assertEqual((rows, unvalidated, unmeasured), expected)
+
+        count_controls = (
+            ("(Array).from([])", ([], 1, 0)),
+            ("null?.[Array.from([])," + tween + "]", ([], 1, 0)),
+        )
+        for source, expected in count_controls:
+            with self.subTest(count_control=source):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual((rows, unvalidated, unmeasured), expected)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_counts_calls_under_uncertain_optional_chains(self):
+        tween = "gsap.to('.box',{duration:2})"
+        sources = (
+            ("(x)?.(" + tween + ")", 1),
+            ("(0,x.cb)?.(" + tween + ")", 1),
+            ("(gsap)?.[" + tween + "]", 1),
+            ("(x)?.[(gsap).to('.box',{duration:2})]", 1),
+            ("(0,x.cb)?.((gsap).to('.box',{duration:2}))", 1),
+            ("a?.b\n(0)\n(" + tween + ")", 1),
+            ("a?.b\n(0)\n(new Lenis(opts))", 1),
+            ("(x)?.[(gsap).to('.box',{duration:2})]", 1),
+            ("a?.b\n[0]\n[" + tween + "]", 1),
+            ("make()?.(" + tween + ")", 1),
+        )
+        for source, counted in sources:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual(
+                    (result["unvalidated"], result["unmeasured_scripts"]),
+                    (counted, 0),
+                )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_ends_style_values_at_optional_bracket_close(self):
+        source = "a?.[el.style.transition='opacity 1s ease-in']"
+        accepted = recon.recover([source], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in accepted["values"]],
+            [("duration", 1.0), ("ease", "ease-in")],
+        )
+        self.assertEqual((accepted["unvalidated"], accepted["unmeasured_scripts"]), (0, 0))
+        changed = source.replace("a?.[", "null?.[", 1)
+        rejected = recon.recover([changed], CAPTURE)
+        self.assertEqual(rejected["values"], [])
+        self.assertEqual((rejected["unvalidated"], rejected["unmeasured_scripts"]), (2, 0))
+        paren = recon.recover(["null?.(el.style.transition='opacity 1s ease-in')"], CAPTURE)
+        self.assertEqual(
+            (rejected["values"], rejected["unvalidated"]),
+            (paren["values"], paren["unvalidated"]),
+        )
