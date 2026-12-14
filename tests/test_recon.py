@@ -738,6 +738,29 @@ class ReconTests(unittest.TestCase):
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_duration_rows_use_their_own_utf16_source_spans(self):
+        source = "gsap.to('.a',{duration:1});/* 🎈 */gsap.to('.b',{duration:1});"
+        result = recon.recover([source], CAPTURE)
+        rows = [row for row in result["values"] if row["property"] == "duration"]
+        positions = [
+            source.index("1", source.index("duration:", start) + len("duration:"))
+            for start in (0, source.index("gsap.to", 1))
+        ]
+        expected = [
+            [
+                len(source[:position].encode("utf-16-le")) // 2,
+                len(source[: position + 1].encode("utf-16-le")) // 2,
+            ]
+            for position in positions
+        ]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["span"] for row in rows], expected)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_recovers_use_scroll_offsets(self):
         source = (
             'useScroll({offset:["start 0.85","start 0.4"]});'
