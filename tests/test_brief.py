@@ -338,6 +338,35 @@ class BriefTests(unittest.TestCase):
             brief_mod.brief(refs, choices)
         brief_mod.brief(refs, [choices[0], {**choices[1], "ref": 1}])
 
+    def test_mixed_design_md_borrows_frontmatter_groups(self):
+        refs = [load("ref.json") for _ in range(3)]
+        notes = [
+            {"ref": 2, "concept": "palette", "verdict": "borrow"},
+            {"ref": 3, "concept": "radius", "verdict": "borrow"},
+        ]
+        text = brief_mod.design_md_mixed(refs, notes)
+        front = text.split("---\n", 2)[1].splitlines()
+        expected_colours = [
+            f"  {key}: {brief_mod._quote(value)}"
+            for key, value in brief_mod._colour_tokens(refs[1])
+        ]
+        self.assertEqual(
+            front[front.index("colors:") + 1 : front.index("typography:")], expected_colours
+        )
+        self.assertEqual(
+            front[front.index("rounded:") + 1 :],
+            [
+                line
+                for line in brief_mod._front(refs[2])
+                if line.startswith("  radius-") or line.startswith("  full:")
+            ],
+        )
+        self.assertTrue(all(line in front for line in brief_mod._typography_lines(refs[0])))
+
+    def test_mixed_design_md_without_notes_matches_single_reference(self):
+        ref = load("ref.json")
+        self.assertEqual(brief_mod.design_md_mixed([ref], None), brief_mod.design_md(ref))
+
     def test_motion_is_not_added_to_design_md(self):
         ref = load("ref.json")
         self.assertEqual(

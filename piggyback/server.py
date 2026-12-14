@@ -389,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/brief":
             return self._brief(body)
         if path == "/api/design-md":
-            return self._design_md()
+            return self._design_md(body)
         return self._measure(body)
 
     def _admit(self, api):
@@ -461,14 +461,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, str(exc))
         return self._write("BRIEF.md", text)
 
-    def _design_md(self):
+    def _design_md(self, body):
         refs = self.server.last_refs
         if not refs:
             return self._error(409, "measure a reference first, then copy DESIGN.md")
+        notes = body.get("notes")
         ref = refs[0]
-        return self._write(
-            "DESIGN.md", brief_mod.design_md(ref), source=brief_mod.source_title(ref)
-        )
+        if notes is not None and notes != []:
+            refusal = _note_refusal(body.get("refs"), refs)
+            if refusal:
+                return self._error(*refusal)
+            try:
+                text = brief_mod.design_md_mixed(refs, notes)
+            except ValueError as exc:
+                return self._error(400, str(exc))
+        else:
+            text = brief_mod.design_md(ref)
+        return self._write("DESIGN.md", text, source=brief_mod.source_title(ref))
 
     def _write(self, name, text, **extra):
         path = self.server.out_dir / name

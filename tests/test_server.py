@@ -416,6 +416,36 @@ class ScreenTests(unittest.TestCase):
         written = Path(self.tmp.name, "DESIGN.md").read_text(encoding="utf-8")
         self.assertEqual(written, body["text"])
 
+    def test_design_md_mixes_borrowed_groups_and_refuses_stale_refs(self):
+        refs = ["https://example.com", "https://example.org", "https://example.net"]
+        self.post_measure({"references": refs})
+        notes = [
+            {"ref": 2, "concept": "palette", "verdict": "borrow"},
+            {"ref": 3, "concept": "radius", "verdict": "borrow"},
+        ]
+        status, _, data = self.call("POST", "/api/design-md", {"notes": notes, "refs": refs})
+        body = json.loads(data)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["text"], brief_mod.design_md_mixed(self.screen.last_refs, notes))
+        self.assertEqual(Path(self.tmp.name, "DESIGN.md").read_text(encoding="utf-8"), body["text"])
+        status, _, data = self.call("POST", "/api/design-md", {"notes": notes, "refs": refs})
+        body = json.loads(data)
+        self.assertEqual(status, 409)
+        self.assertIn("DESIGN.md already exists", body["error"])
+        self.assertEqual(body["text"], brief_mod.design_md_mixed(self.screen.last_refs, notes))
+
+    def test_design_md_rejects_stale_borrow_refs(self):
+        refs = ["https://example.com", "https://example.org"]
+        self.post_measure({"references": refs})
+        notes = [{"ref": 2, "concept": "palette", "verdict": "borrow"}]
+        status, _, data = self.call("POST", "/api/design-md", {"notes": notes, "refs": [refs[0]]})
+        self.assertEqual(status, 409)
+        self.assertEqual(
+            json.loads(data)["error"],
+            "the references changed since you added notes: measure again",
+        )
+        self.assertFalse(Path(self.tmp.name, "DESIGN.md").exists())
+
     def test_design_md_is_refused_after_a_build_only_run(self):
         self.post_measure({"references": ["https://example.com"]})
         self.post_measure({"build": "http://localhost:3000"})

@@ -392,14 +392,21 @@ def _typography_lines(ref, *, fonts=True):
     return ["typography:"] + lines if lines else []
 
 
-def _front(ref, *, fonts=True):
+def _front_ref(ref, selected):
+    return ref if selected is None else selected
+
+
+def _front(ref, *, fonts=True, palette_ref=None, typography_ref=None, radius_ref=None):
     """YAML frontmatter: only the tokens Impeccable reads (colors, typography, rounded)."""
+    palette_ref = _front_ref(ref, palette_ref)
+    typography_ref = _front_ref(ref, typography_ref)
+    radius_ref = _front_ref(ref, radius_ref)
     lines = ['name: "Reference"']
-    colours = [f"  {key}: {_quote(hex_)}" for key, hex_ in _colour_tokens(ref)]
+    colours = [f"  {key}: {_quote(hex_)}" for key, hex_ in _colour_tokens(palette_ref)]
     if colours:
         lines += ["colors:"] + colours
-    lines += _typography_lines(ref, fonts=fonts)
-    radii = _sizes(fp.get(ref, "radius"))
+    lines += _typography_lines(typography_ref, fonts=fonts)
+    radii = _sizes(fp.get(radius_ref, "radius"))
     # Impeccable treats a radius as a pill only under the key "full"; one pill token is enough.
     rounded = [("full", radii[0])] if radii and radii[0] >= PILL_PX else []
     rounded += [
@@ -433,6 +440,36 @@ def _body(ref):
 def design_md(ref, *, fonts=True):
     """DESIGN.md for ONE reference: measured tokens in frontmatter, then a short markdown body."""
     return "---\n" + "\n".join(_front(ref, fonts=fonts)) + "\n---\n\n" + _body(ref) + "\n"
+
+
+def design_md_mixed(refs, notes):
+    """Create-only DESIGN.md seed with borrowed token groups and reference-one body."""
+    _check_count(refs)
+    marks = _checked(refs, notes)
+    if not any(verdict == "borrow" for verdict, _ in marks.values()):
+        return design_md(refs[0])
+    picked = {
+        concept: next(
+            (
+                refs[index - 1]
+                for (index, row), (verdict, _) in marks.items()
+                if row in concepts and verdict == "borrow"
+            ),
+            refs[0],
+        )
+        for concept, concepts in (
+            ("palette", {"palette"}),
+            ("typography", {"type_scale", "fonts"}),
+            ("radius", {"radius"}),
+        )
+    }
+    front = _front(
+        refs[0],
+        palette_ref=picked["palette"],
+        typography_ref=picked["typography"],
+        radius_ref=picked["radius"],
+    )
+    return "---\n" + "\n".join(front) + "\n---\n\n" + _body(refs[0]) + "\n"
 
 
 def stage_design(ref, frozen_text):
