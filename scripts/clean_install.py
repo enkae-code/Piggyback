@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piggyback import gap as gap_mod  # noqa: E402
 from piggyback import kit as kit_mod  # noqa: E402
 from piggyback import tools  # noqa: E402
+from piggyback.glossary import CIRCLED, TERMS  # noqa: E402
 from piggyback.kit import plain_directory  # noqa: E402
 
 
@@ -284,7 +285,9 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if raw is None or not isinstance(state := kit_mod._parse_state(raw), dict):
         return invalid
     text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
-    lines = text.splitlines()
+    if any(char != "\n" and len(f"a{char}b".splitlines()) > 1 for char in text):
+        return invalid
+    lines = text.removesuffix("\n").split("\n")
     attempts = kit_mod._attempts(state.get("attempts"))
     if not lines or not lines[-1].startswith(kit_mod.MARKER):
         return invalid
@@ -359,15 +362,39 @@ def check_validation_findings(raw, url, windows, *, plugs):
     if len(sections) != impeccable_index + 1:
         return invalid
     differences_start, differences_end = sections[differences_index][1:]
+    matched_line = gap_mod.MATCHED_IN_BUILD.strip()
+    no_differences_line = gap_mod.render([]).split("\n")[2]
+    pin_labels = {label for label, _ in TERMS.values()}
+    unnumbered_labels = {label for label, _ in gap_mod.ANCHORS.values()} | {
+        "Accent share",
+        "Container width",
+    }
+    active_pin = False
     for index in range(differences_start, differences_end):
         if not structure[index]:
             continue
         line = lines[index]
-        if not line or line == "No differences above the thresholds.":
+        if not line or line == no_differences_line:
             continue
-        if re.fullmatch(r"- (?:[①-⑳]|\(\d+\) )?.+", line):
+        if line == matched_line:
+            prior_is_pin = index > differences_start and re.match(
+                r"- (?:[①-⑳]|\(\d+\)) [^:]+:.*", lines[index - 1]
+            )
+            if not prior_is_pin or index + 1 not in page_data:
+                return invalid
             continue
+        numbered = re.fullmatch(r"- ([①-⑳]|\((\d+)\)) ([^:]+):.*", line)
+        if numbered and numbered.group(3) in pin_labels:
+            marker_number = numbered.group(1)
+            if marker_number in CIRCLED or 1 <= int(numbered.group(2)) <= len(CIRCLED):
+                active_pin = True
+                continue
         if re.fullmatch(r"  - Why it matters: .+", line):
+            if not active_pin:
+                return invalid
+            continue
+        if any(line.startswith(f"- {label}: ") for label in unnumbered_labels):
+            active_pin = False
             continue
         return invalid
     if not any(

@@ -221,6 +221,112 @@ class CleanInstallParsingTests(unittest.TestCase):
                 with self.subTest(line=line), self.assertRaises(ValueError):
                     clean_install.plug_install_argv(line, pins)
 
+    def test_check_validation_rejects_non_writer_difference_forms_and_breaks(self):
+        url = "https://example.test/"
+        valid = _valid_check(url)
+        self.assertEqual(
+            clean_install.check_validation_findings(valid.encode(), url, False, plugs=False), []
+        )
+        page_data_valid = _writer_check(
+            url,
+            [],
+            0,
+            pins=[gap_mod.Pin(1, "motion_reach", "separator-control", None, None)],
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                page_data_valid.encode(), url, False, plugs=False
+            ),
+            [],
+        )
+        broken_page_data = page_data_valid.replace("separator-control", "separator\u2028control", 1)
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                broken_page_data.encode(), url, False, plugs=False
+            ),
+            ["check-validation"],
+        )
+        crlf = valid.replace("\n", "\r\n").encode()
+        self.assertEqual(clean_install.check_validation_findings(crlf, url, False, plugs=False), [])
+        changes = [
+            ("\u2028\u2028", "non-writer separator"),
+            ("\u2029", "paragraph separator"),
+            ("\r", "lone carriage return"),
+            ("\v", "vertical tab"),
+            ("\f", "form feed"),
+            ("\x1c", "file separator"),
+            ("\x1d", "group separator"),
+            ("\x1e", "record separator"),
+            ("\x85", "NEL"),
+            ("- <pre>", "html bullet"),
+            ("- ```text", "fenced bullet"),
+            ("- <div>", "div bullet"),
+            ("- anything", "arbitrary bullet"),
+        ]
+        for replacement, label in changes:
+            with self.subTest(label=label):
+                text = valid.replace("No differences above the thresholds.", replacement)
+                result = clean_install.check_validation_findings(
+                    text.encode(), url, False, plugs=False
+                )
+                self.assertEqual(result, ["check-validation"])
+
+    def test_check_validation_requires_matched_in_build_in_writer_position(self):
+        url = "https://example.test/"
+        pin = gap_mod.Pin(1, "heading_type", "Heading: 20px → 16px", None, None)
+        valid = _writer_check(url, [], 0, pins=[pin])
+        self.assertEqual(
+            clean_install.check_validation_findings(valid.encode(), url, False, plugs=False), []
+        )
+        section = valid.index(gap_mod.DIFFERENCES_HEADING) + len(gap_mod.DIFFERENCES_HEADING) + 1
+        misplaced_lines = (
+            valid[:section] + "matched in the build:\n" + valid[section:],
+            valid.replace("  - Why it matters:", "matched in the build:\n  - Why it matters:", 1),
+        )
+        for misplaced in misplaced_lines:
+            with self.subTest(misplaced=misplaced[section : section + 40]):
+                result = clean_install.check_validation_findings(
+                    misplaced.encode(), url, False, plugs=False
+                )
+                self.assertEqual(result, ["check-validation"])
+        empty = _valid_check(url).replace(
+            "No differences above the thresholds.", "matched in the build:"
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(empty.encode(), url, False, plugs=False),
+            ["check-validation"],
+        )
+
+    def test_check_validation_accepts_real_compare_writer_output(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "84px"
+        build["anchors"]["cta"]["font_size"] = "24px"
+        prior_anchors = {"nav_type": "0000000000000000"}
+        comparison = kit_mod.compare(ref, build, {"nav_type"}, prior_anchors=prior_anchors)
+        self.assertIn(gap_mod.MATCHED_IN_BUILD.strip(), comparison["diffs"])
+        self.assertIn("- Navigation:", comparison["diffs"])
+        attempt = {
+            "n": 1,
+            "fixed": [],
+            "open": comparison["open"],
+            "uncomparable": comparison["uncomparable"],
+            "diffs": comparison["diffs"],
+            "impeccable": "not run: impeccable not found",
+            "warnings": [],
+            "warning_total": 0,
+            "anchors": comparison["anchors"],
+        }
+        text = kit_mod._check_text(
+            hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+        )
+        result = clean_install.check_validation_findings(text.encode(), url, False, plugs=False)
+        self.assertEqual(result, [])
+
     def test_inherited_plug_findings_include_unverified_paths(self):
         root = Path("/clean")
         self.assertEqual(
