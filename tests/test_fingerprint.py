@@ -39,6 +39,12 @@ class CleanTests(unittest.TestCase):
     def test_visible_text_passes_through(self):
         self.assertEqual(fp.clean("Inter Tight 4.5"), "Inter Tight 4.5")
 
+    def test_page_text_leading_offset_counts_only_removed_prefix(self):
+        cases = (("  a  ", 2), ("\t\na", 2), ("a  ", 0), ("", 0))
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(fp.page_text_leading_offset(value), expected)
+
 
 class NumberTests(unittest.TestCase):
     def test_an_integer_too_big_for_a_float_is_not_a_number(self):
