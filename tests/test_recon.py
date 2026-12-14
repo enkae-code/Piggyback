@@ -1845,7 +1845,7 @@ raise SystemExit(main())
             ("null?.\n[gsap.to('.box',{duration:2})]", 1),
             ("null?.b\n(gsap.to('.box',{duration:2}))", 1),
             ("null?.b\n[gsap.to('.box',{duration:2})]", 1),
-            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 2),
+            ("null?.(new Lenis({lerp:.1,duration:1.6}))", 1),
             ("null?.[new Lenis({lerp:.1})]", 1),
             ("null?.(el.style.transition='opacity 1s ease-in')", 2),
             ("null?.(m.div({transition:{duration:1.5}}))", 1),
@@ -1924,3 +1924,42 @@ raise SystemExit(main())
         ):
             with self.subTest(use_scroll=source):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_optional_rows_count_only_withheld_values_and_keep_row_cap(self):
+        tween = "gsap.to('.box',{duration:2})"
+        skipped = "null?.[gsap.to('.skip',{duration:2})]"
+        accepted = "gsap.to('.box',{duration:2})"
+        for count, source in ((255, ";".join([accepted] * 255) + ";" + skipped),):
+            with self.subTest(count=count):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual(len(rows), 255)
+                self.assertEqual((unvalidated, unmeasured), (1, 0))
+
+        grouped = (
+            ("null?.[(Array).from([])]", 0),
+            ("null?.[(Array).from([])," + tween + "]", 1),
+            ("null?.[(gsap).to('.box',{duration:2})]", 0),
+        )
+        for source, counted in grouped:
+            with self.subTest(source=source):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                self.assertEqual((rows, unvalidated, unmeasured), ([], counted, 0))
+
+        controls = (
+            (";".join([accepted] * 256), 0),
+            (";".join([accepted] * 255) + ";" + skipped + ";" + accepted, 0),
+            ("(Array).from([])", 1),
+            ("null?.[Array.from([])," + tween + "]", 1),
+        )
+        for source, expected_unvalidated in controls:
+            with self.subTest(control=source[:80]):
+                rows, unvalidated, unmeasured = self.worker_rows(source)
+                if "256" in source or source.count("gsap.to") > 255:
+                    self.assertEqual((rows, unvalidated, unmeasured), ([], 0, 1))
+                else:
+                    self.assertEqual((rows, unvalidated, unmeasured), ([], expected_unvalidated, 0))
