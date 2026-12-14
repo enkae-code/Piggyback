@@ -155,69 +155,26 @@ class VersionPinTests(unittest.TestCase):
                         continue
                     for index, token in enumerate(tokens):
                         args = tokens[index + 1 :]
-                        install_index = None
-                        if token == "uvx" and "--from" in args:
-                            source_index = args.index("--from")
-                            target = (
-                                args[source_index + 1] if source_index + 1 < len(args) else None
-                            )
-                        elif token == "uvx":
-                            target = next((item for item in args if names_piggyback(item)), None)
-                            if target is None and "piggyback" in args:
-                                target = "piggyback"
-                        elif token == "uv":
-                            # Fail closed: a global option's value can't hide the subcommand.
-                            install_index = next(
-                                (
-                                    i + (args[i] != "add")
-                                    for i in range(len(args))
-                                    if args[i] == "add"
-                                    or args[i : i + 2] in (["tool", "install"], ["pip", "install"])
-                                ),
-                                None,
-                            )
-                            target = None
-                        elif re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token) and not (
-                            token == "pip" and index > 0 and tokens[index - 1] == "uv"
-                        ):
-                            install_index = next(
-                                (offset for offset, arg in enumerate(args) if arg == "install"),
-                                None,
-                            )
-                            target = None
-                        else:
-                            install_index = None
-                            target = None
-                        if (
-                            token == "uvx"
-                            and target is not None
-                            and (names_piggyback(target) or "piggyback" in args)
-                        ):
-                            expected = f"piggyback-design[measure]=={__version__}"
-                            if target != expected:
-                                bad.append(f"{token} install unpinned or wrong: {invocation}")
-                        elif install_index is not None and (
-                            token == "uv" or re.fullmatch(r"pip(\d+(\.\d+)?)?|pipx", token)
-                        ):
+                        if re.fullmatch(r"uv|uvx|pip(?:\d+(?:\.\d+)?)?|pipx", token):
+                            # uv already checked every argument of its pip subcommand.
+                            if token == "pip" and index and tokens[index - 1] == "uv":
+                                continue
                             spec = f"piggyback-design[measure]=={__version__}"
-                            start = install_index + 1
-                            for item in args[start:]:
-                                if names_piggyback(item) and item != spec:
-                                    bad.append(f"{token} install unpinned or wrong: {invocation}")
-                        if token == "pip" and (index == 0 or tokens[index - 1] != "uv"):
-                            install_index = next(
-                                (
-                                    offset
-                                    for offset, arg in enumerate(tokens[index + 1 :], start=1)
-                                    if arg == "install"
-                                ),
-                                None,
+                            targets = [arg for arg in args if names_piggyback(arg)]
+                            # Match in order, allowing options between subcommands.
+                            words = iter(args)
+                            runner = (
+                                token == "uvx"
+                                or (token == "uv" and "tool" in words and "run" in words)
+                                or (token == "pipx" and "run" in words)
                             )
-                            if install_index is not None:
-                                spec = f"piggyback-design[measure]=={__version__}"
-                                for target in tokens[index + install_index + 1 :]:
-                                    if names_piggyback(target) and target != spec:
-                                        bad.append(f"pip install unpinned or wrong: {invocation}")
+                            if runner and "piggyback" in words and not targets:
+                                targets.append("piggyback")
+                            for target in targets:
+                                if target != spec:
+                                    error = f"{token} install unpinned or wrong: {invocation}"
+                                    # Preserve the two diagnostics per scan for standalone pip.
+                                    bad.extend([error] * (2 if token == "pip" else 1))
                         if token == "npm" and args:
                             subcommand_index = next(
                                 (
@@ -555,6 +512,19 @@ class VersionPinTests(unittest.TestCase):
             "uv pip install piggyback-design",
             "python3 -m pip --quiet install --target x piggyback-design",
             "pip3.12 install -i URL piggyback-design",
+            "uv tool run --from piggyback-design piggyback doctor",
+            "uv tool run piggyback-design",
+            "uv run --with piggyback-design piggyback doctor",
+            "pipx run --spec piggyback-design piggyback doctor",
+            "pipx run piggyback-design",
+            "uv tool --color always install piggyback-design",
+            "uv pip --color always install piggyback-design",
+            "uv tool --quiet install piggyback-design",
+            "uv pip --quiet install piggyback-design",
+            "uvx --from piggyback-design piggyback doctor",
+            "pip3.12 download piggyback-design",
+            "pipx inject example piggyback-design",
+            "uv tool upgrade piggyback-design",
         )
         for command in unpinned:
             with self.subTest(rejects=command):
@@ -577,6 +547,31 @@ class VersionPinTests(unittest.TestCase):
                     [f"{rule_name} install unpinned or wrong: {command}"] * expected_count,
                 )
 
+        for runner, option in (
+            ("uvx", "--from"),
+            ("uv tool run", "--from"),
+            ("uv --quiet tool --color always run", "--from"),
+            ("pipx run", "--spec"),
+            ("pipx run --quiet", "--spec"),
+        ):
+            pinned = f"{runner} {option} {spec} piggyback doctor"
+            command = pinned.replace(f" {option} {spec}", "", 1)
+            with self.subTest(rejects=command):
+                self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), [])
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{command}\n```\n"),
+                    [f"{runner.split()[0]} install unpinned or wrong: {command}"] * 2,
+                )
+
+        pinned = f"uvx --from {spec} --with {spec} piggyback doctor"
+        self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), [])
+        command = pinned.replace(f"--with {spec}", "--with Piggyback_Design")
+        with self.subTest(rejects=command):
+            self.assertEqual(
+                drift(readme + f"\n```sh\n{command}\n```\n"),
+                [f"uvx install unpinned or wrong: {command}"] * 2,
+            )
+
         controls = (
             f"pip3 install --index-url URL {spec}",
             f"pipx install --python python3.12 {spec}",
@@ -589,6 +584,7 @@ class VersionPinTests(unittest.TestCase):
             f"python3 -m pip --quiet install --target x {spec}",
             f"pip3.12 install -i URL {spec}",
             "pip3 install packaging",
+            "uv tool uninstall ruff",
         )
         for command in controls:
             with self.subTest(accepts=command):

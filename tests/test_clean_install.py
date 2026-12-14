@@ -95,6 +95,15 @@ SPEC.loader.exec_module(clean_install)
 
 
 def _writer_check(url, warnings, total, status="ran", open_=None, *, pins=()):
+    from dataclasses import replace
+
+    from piggyback import fingerprint as fp
+
+    matched = gap_mod.MATCHED_IN_BUILD + fp.page_data('div "fixture matched element"')
+    pins = [
+        replace(pin, detail=pin.detail + matched) if pin.concept in gap_mod.CONCEPT_ANCHORS else pin
+        for pin in pins
+    ]
     attempt = {
         "n": 1,
         "fixed": [],
@@ -588,6 +597,13 @@ class CleanInstallParsingTests(unittest.TestCase):
             sum(line.startswith(("- ① ", "- ② ")) for line in same_text.splitlines()), 2
         )
         self.assertEqual(accept(same_text), [])
+        (why,) = [line for line in same_text.splitlines(True) if line.startswith("  - Why it")]
+        second_end = same_text.index("```\n", same_text.index("- ② ")) + len("```\n")
+        second_why = same_text[:second_end] + why + same_text[second_end:]
+        with self.subTest(change="later Why"):
+            self.assertEqual(accept(second_why), ["check-validation"])
+        with self.subTest(change="move first Why to second pin"):
+            self.assertEqual(accept(second_why.replace(why, "", 1)), ["check-validation"])
 
         fenced_ref, fenced_build = copy.deepcopy(ref), copy.deepcopy(ref)
         fenced_ref["motion"] = [
@@ -605,7 +621,12 @@ class CleanInstallParsingTests(unittest.TestCase):
         _, fenced = report(fenced_ref, fenced_build)
         self.assertEqual(accept(fenced), [])
         self.assertIn("```page-data\n", fenced)
-        self.assertEqual(accept(fenced.replace("```page-data\n", "", 1)), ["check-validation"])
+        motion_line = fenced.index("- ① Motion count")
+        motion_fence = fenced.index("```page-data\n", motion_line)
+        self.assertEqual(
+            accept(fenced[:motion_fence] + fenced[motion_fence + len("```page-data\n") :]),
+            ["check-validation"],
+        )
 
         for count in (5, 20, 21, 25):
             with self.subTest(motion_count=count):
@@ -626,6 +647,156 @@ class CleanInstallParsingTests(unittest.TestCase):
                     row["count"] = 1
                 _, motion_text = report(motion_ref, motion_build)
                 self.assertEqual(accept(motion_text), [])
+                pins = [line for line in motion_text.splitlines(True) if " Motion count (" in line]
+                self.assertEqual(len(pins), count)
+                if count == 21:
+                    for marker in ("⑳", "(20)", "(022)", "(021)", "(２１)", "(22)"):
+                        with self.subTest(marker=marker):
+                            changed = pins[20].replace("(21)", marker)
+                            self.assertEqual(
+                                accept(motion_text.replace(pins[20], changed)), ["check-validation"]
+                            )
+                    changed = pins[19].replace("⑳", "(20)")
+                    self.assertEqual(
+                        accept(motion_text.replace(pins[19], changed)), ["check-validation"]
+                    )
+
+    def test_check_validation_requires_each_pin_to_keep_writer_shape_and_order(self):
+        import copy
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+
+        def validate(text):
+            return clean_install.check_validation_findings(text.encode(), url, False, plugs=False)
+
+        def report(build, expected):
+            comparison = kit_mod.compare(ref, build, set())
+            self.assertEqual(comparison["open"], expected)
+            attempt = dict(comparison, n=1, impeccable="ran", warnings=[])
+            text = kit_mod._check_text(
+                hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+            )
+            self.assertEqual(validate(text), [])
+            return text
+
+        def reject(text, edits):
+            for change, edited in edits.items():
+                with self.subTest(change=change):
+                    self.assertNotEqual(edited, text)
+                    self.assertEqual(validate(edited), ["check-validation"])
+
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "84px"
+        build["anchors"]["body"]["font_size"] = "24px"
+        text = report(build, ["body_type", "heading_type"])
+        first, second = [
+            line for line in text.splitlines(True) if line.startswith(("- ① ", "- ② "))
+        ]
+        why, other_why = [line for line in text.splitlines(True) if line.startswith("  - Why it")]
+        matched = "matched in the build:\n"
+        opener = "```page-data\n"
+        closer = "```\n"
+        blocks = re.findall(r"matched in the build:\n```page-data\n[^\n]+\n```\n", text)
+        self.assertEqual(len(blocks), 2)
+        block, other = blocks
+        fence = block.removeprefix(matched)
+        reject(
+            text,
+            {
+                "delete matched block": text.replace(block, ""),
+                "delete both matched blocks": text.replace(block, "").replace(other, ""),
+                "delete matched line": text.replace(matched, "", 1),
+                "alter matched line": text.replace(matched, "matched in the built:\n", 1),
+                "duplicate matched line": text.replace(matched, matched * 2, 1),
+                "separate matched opener": text.replace(block, matched + "\n" + fence),
+                "remove matched fence": text.replace(block, matched),
+                "empty matched body": text.replace(block, matched + opener + closer),
+                "blank matched body": text.replace(block, matched + opener + " \n" + closer),
+                "duplicate matched block": text.replace(block, block * 2),
+                "delete pin line": text.replace(first, ""),
+                "duplicate pin line": text.replace(first, first * 2),
+                "parenthesized first": text.replace(first, first.replace("①", "(1)")),
+                "duplicate marker": text.replace(second, second.replace("②", "①")),
+                "skip marker": text.replace(second, second.replace("②", "③")),
+                "swap markers": text.replace(first, first.replace("①", "②")).replace(
+                    second, second.replace("②", "①")
+                ),
+                "delete first Why": text.replace(why, ""),
+                "delete second Why": text.replace(other_why, ""),
+                "blank Why": text.replace(why, "  - Why it matters:   \n"),
+                "duplicate Why": text.replace(why, why * 2),
+                "move Why": text.replace(why, "").replace(other_why, why + other_why),
+                "stray fence": text.replace(why, why + fence),
+            },
+        )
+
+        for count_only in (False, True):
+            build = copy.deepcopy(ref)
+            if count_only:
+                build["motion"][0]["count"] += 1
+                text = report(build, ["motion_reach"])
+                prefix = "- ① Motion count"
+            else:
+                build["motion"] = []
+                text = report(build, ["motion_only_one_page", "motion_total"])
+                prefix = "- ② Motion signature on one page only"
+            start = text.index(prefix, text.index(gap_mod.DIFFERENCES_HEADING))
+            opening = text.index(opener, start)
+            end = text.index(closer, opening) + len(closer)
+            pin, fence = text[start:opening], text[opening:end]
+            why = text[end : text.index("\n", end) + 1]
+            self.assertTrue(why.startswith("  - Why it matters: "))
+            with self.subTest(pin=prefix):
+                reject(
+                    text,
+                    {
+                        "empty motion body": text.replace(fence, opener + closer),
+                        "blank motion body": text.replace(fence, opener + " \t\n" + closer),
+                        "delete motion fence": text.replace(fence, ""),
+                        "plain motion lines": text.replace(
+                            fence, fence[len(opener) : -len(closer)]
+                        ),
+                        "delete motion closer": text.replace(fence, fence.removesuffix(closer)),
+                        "duplicate motion fence": text.replace(fence, fence * 2),
+                        "detach motion fence": text.replace(fence + why, why + fence),
+                        "blank before motion opener": text.replace(fence, "\n" + fence),
+                        "note before motion opener": text.replace(fence, "  - note\n" + fence),
+                        "inline motion detail": text.replace(pin, pin.rstrip() + " x\n"),
+                    },
+                )
+
+        build = copy.deepcopy(ref)
+        build["container_width"] = 900
+        text = report(build, ["container"])
+        pin = next(line for line in text.splitlines(True) if line.startswith("- ① "))
+        reject(
+            text,
+            {
+                "empty inline detail": text.replace(pin, pin.partition(":")[0] + ": \n"),
+                "unexpected inline fence": text.replace(pin, pin + fence),
+            },
+        )
+
+        ref["reduced_motion"] = {"still_running": 0}
+        build = copy.deepcopy(ref)
+        build["reduced_motion"] = {"still_running": 1}
+        report(build, ["reduced_motion"])
+        build["reduced_motion"]["groups"] = [
+            {
+                "kind": "animation",
+                "name": "fade",
+                "duration": 300,
+                "iterations": 2,
+                "count": 1,
+                "target": "div",
+            }
+        ]
+        text = report(build, ["reduced_motion"])
+        start = text.index(opener, text.index("- ① Reduced motion"))
+        end = text.index(closer, start) + len(closer)
+        reject(text, {"empty group body": text[:start] + opener + closer + text[end:]})
 
     def test_check_validation_rejects_matched_build_block_moved_after_why(self):
         import copy
@@ -1388,7 +1559,10 @@ class CleanInstallParsingTests(unittest.TestCase):
                 None, None, "Navigation: not found on the build — can't compare", None, None
             ),
         ]
-        for pins in ([several[2]], several):
+        for pins in (
+            [gap_mod.Pin(1, "motion_reach", "motion count differs", None, None)],
+            several,
+        ):
             with self.subTest(pins=len(pins)):
                 self.assertEqual(
                     validate(_writer_check(url, [], 0, "not run: impeccable not found", pins=pins)),
