@@ -856,7 +856,9 @@ def _finding(item, stage, reference=None):
     colour_text = tuple(
         (
             shown,
-            _raw_page_text(item[key], TEXT_MAX + lookahead, roots=roots),
+            _raw_page_text(
+                item[key], _displayed_offset(item[key]) + TEXT_MAX + lookahead, roots=roots
+            ),
         )
         for key, shown in fields.items()
     )

@@ -1512,6 +1512,50 @@ class KitCheckTests(unittest.TestCase):
         self.assertIn("```page-data" + chr(10) + "#ffffff" + chr(10) + "```", text)
         self.assertIn("#fff", text)
 
+    def test_colour_window_starts_after_the_displayed_leading_trim(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"]["text"] = [{"value": "#ffffff", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        cases = (
+            ("spaces_hex_after_116", " " * 60 + "x" * 116 + "#fff", True),
+            ("spaces_hex_after_60", " " * 118 + "x" * 60 + "#fff", True),
+            ("spaces_hex", " " * 300 + "#fff", True),
+            ("tabs_rgb", "\t" * 300 + "rgb(255 255 255)", True),
+            ("spaces_hex_at_cut", " " * 300 + "x" * 116 + "#fff", True),
+            ("spaces_hex_past_cut", " " * 300 + "x" * 117 + "#fff", False),
+        )
+        findings = [
+            {"name": name, "severity": "warning", "file": "index.html", "snippet": snippet}
+            for name, snippet, _ in cases
+        ]
+        (self.engine.parent / "count").write_text(str(len(findings)))
+        self.write_engine(
+            f"#!{sys.executable}{chr(10)}import json{chr(10)}"
+            f"print(json.dumps({findings!r})){chr(10)}"
+        )
+
+        text = self.check().read_text(encoding="utf-8")
+        self.assertEqual(text.count("Possible borrow conflict:"), 5)
+        for index, (name, snippet, marked) in enumerate(cases):
+            with self.subTest(name=name):
+                block = text.split(f"{name} (warning) at index.html: ", 1)[1].split("\n```", 1)[0]
+                self.assertEqual(
+                    block,
+                    kit._page_text(snippet, kit.TEXT_MAX, preserve_spaces=True),
+                )
+                section = text.split(f"{name} (warning)", 1)[1]
+                if index + 1 < len(cases):
+                    section = section.split(f"{cases[index + 1][0]} (warning)", 1)[0]
+                self.assertEqual("Possible borrow conflict:" in section, marked)
+                self.assertEqual(section.count("```page-data\n#ffffff\n```"), int(marked))
+
     def test_projected_quoted_font_stack_does_not_create_borrow_conflict(self):
         finding = {"name": "Primary font: Inter", "severity": "x"}
         for stack, marked in (
