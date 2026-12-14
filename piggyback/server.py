@@ -283,7 +283,21 @@ class Screen(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.out_dir = Path(out_dir).resolve()
+        self.kit_dir = self.out_dir
         self.shot_dir = Path(shot_dir)
+        from . import cli
+
+        self.installed = {
+            "checked_at": time.strftime("%H:%M", time.localtime()),
+            "plugs": [
+                cli._doctor_tool(name, env)
+                for name, env in (
+                    ("impeccable", "PIGGYBACK_IMPECCABLE"),
+                    ("rea", "PIGGYBACK_REA"),
+                    ("craft-anything-cli", "PIGGYBACK_CRAFT"),
+                )
+            ],
+        }
         self.busy = threading.Lock()  # one measure batch at a time
         self.shots = {}  # opaque id -> screenshot path: the reference captures and the last build
         self.refs_key = None  # reference URLs the captures in ref_fps were measured for
@@ -366,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if not self._admit(api=path.startswith("/api/")):
             return
+        if path == "/plugs.json":
+            return self._plugs_json()
         if path in STATIC:
             name, ctype = STATIC[path]
             return self._send(200, (WEB / name).read_bytes(), ctype)
@@ -376,6 +392,41 @@ class Handler(BaseHTTPRequestHandler):
         if shot is None:
             return self._error(404, "not found")
         return self._send(200, shot.read_bytes(), "image/png")
+
+    def _plugs_json(self):
+        kit_path = self.server.kit_dir / "kit.json"
+        try:
+            kit = json.loads(kit_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kit = {}
+        check_path = self.server.kit_dir / "CHECK.md"
+        try:
+            check_md = check_path.read_text(encoding="utf-8")
+        except OSError:
+            check_md = ""
+        from .plugs_panel import kit_plug_states
+
+        states = kit_plug_states(kit.get("stages", {}), check_md)
+        this_kit = [
+            {"name": name, "state": state, "detail": detail}
+            for name, (state, detail) in states.items()
+        ]
+        reported = [
+            {
+                "name": name,
+                "state": "agent-reported, unverified",
+                "detail": "your agent's install, unverified",
+            }
+            for name in ("Hallmark", "taste-skill", "no-ai-slop")
+        ]
+        return self._json(
+            200,
+            {
+                "installed": self.server.installed,
+                "this_kit": this_kit,
+                "agent_reported": reported,
+            },
+        )
 
     def do_POST(self):
         path = urlsplit(self.path).path

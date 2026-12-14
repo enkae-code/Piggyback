@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import tempfile
 import threading
@@ -17,10 +18,10 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from piggyback import brief as brief_mod
+from piggyback import cli, server
 from piggyback import defaults as defaults_mod
 from piggyback import fingerprint as fp
 from piggyback import gap as gap_mod
-from piggyback import server
 from piggyback.measure import MeasureError
 from tests.offline import offline_dns
 
@@ -87,6 +88,66 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
         self.assertIn("object-src 'none'", headers["Content-Security-Policy"])
+
+    def test_plugs_json_serves_installed_and_kit_states_without_rechecking(self):
+        fixture = Path(__file__).parent / "fixtures" / "plugs-panel"
+        shutil.copy(fixture / "kit.json", Path(self.tmp.name) / "kit.json")
+        shutil.copy(fixture / "CHECK.md", Path(self.tmp.name) / "CHECK.md")
+        status, headers, body = self.call("GET", "/plugs.json", token=False)
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(data["installed"], self.screen.installed)
+        self.assertEqual(
+            data["this_kit"],
+            [
+                {"name": "craft-anything-cli", "state": "done, findings", "detail": "2"},
+                {"name": "rea", "state": "skipped", "detail": "unverified: pin"},
+                {"name": "impeccable", "state": "done, no findings", "detail": ""},
+            ],
+        )
+        self.assertEqual(
+            data["agent_reported"],
+            [
+                {
+                    "name": name,
+                    "state": "agent-reported, unverified",
+                    "detail": "your agent's install, unverified",
+                }
+                for name in ("Hallmark", "taste-skill", "no-ai-slop")
+            ],
+        )
+        self.call("GET", "/plugs.json", token=False)
+        self.assertEqual(self.screen.installed, data["installed"])
+
+    def test_plugs_json_checks_identity_only_during_screen_startup(self):
+        self.screen.shutdown()
+        self.screen.server_close()
+        with mock.patch("piggyback.cli._doctor_tool", wraps=cli._doctor_tool) as doctor:
+            self.screen = server.Screen(0, self.tmp.name, self.tmp.name)
+            self.assertEqual(doctor.call_count, 3)
+            threading.Thread(target=self.screen.serve_forever, daemon=True).start()
+            for _ in range(3):
+                self.assertEqual(self.call("GET", "/plugs.json", token=False)[0], 200)
+            self.assertEqual(doctor.call_count, 3)
+
+    def test_plugs_json_uses_stage_states_when_check_is_missing(self):
+        fixture = Path(__file__).parent / "fixtures" / "plugs-panel"
+        shutil.copy(fixture / "kit.json", Path(self.tmp.name) / "kit.json")
+        status, _, body = self.call("GET", "/plugs.json", token=False)
+        self.assertEqual(status, 200)
+        states = {item["name"]: item["state"] for item in json.loads(body)["this_kit"]}
+        self.assertEqual(
+            states,
+            {
+                "craft-anything-cli": "done, findings",
+                "rea": "skipped",
+                "impeccable": "not in this kit's check",
+            },
+        )
+
+    def test_unknown_post_plugs_json_is_not_found(self):
+        self.assertEqual(self.call("POST", "/plugs.json", {})[0], 404)
 
     def test_unknown_static_path_is_not_found(self):
         self.assertEqual(self.call("GET", "/../server.py", token=False)[0], 404)
