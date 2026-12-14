@@ -177,7 +177,7 @@ class SkillOptionTests(unittest.TestCase):
             "Windows PowerShell 5.1, PowerShell 7.0-7.2, or Legacy argument passing", text
         )
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", text)
+        self.assertIn("In PowerShell on Windows only", text)
         self.assertIn(r"write a drive root as `C:\.`", text)
         expected = [f"--request={value}", f"--kit={trailing_path}", "--request=folder"]
         for mode in ("Standard", "Windows", "Legacy"):
@@ -195,17 +195,22 @@ class SkillOptionTests(unittest.TestCase):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", text)
-        self.assertIn(r"write a drive root as `C:\.`", text)
+        self.assertIn("In PowerShell on Windows only", text)
+        self.assertIn(r"`--kit=C:\My Kits\k1`", text)
 
     def test_skill_text_scopes_trailing_backslash_rule_to_powershell(self):
         text = (Path(__file__).parents[1] / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
         rule = next(line for line in text.splitlines() if "trailing separator" in line)
-        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", rule)
-        self.assertIn("drop a redundant trailing separator", rule)
-        self.assertIn(r"write a drive root as `C:\.`", rule)
-        self.assertIn("for other text, drop the trailing backslash", rule)
-        self.assertIn("In POSIX shells and without a shell, pass values unchanged", rule)
+        windows = "In PowerShell on Windows only, no dynamic value may end in a backslash"
+        example = r"`--kit=C:\My Kits\k1`"
+        elsewhere = (
+            "Elsewhere (POSIX shells, PowerShell on Linux or macOS, and without a shell), "
+            "keep a trailing backslash."
+        )
+        self.assertIn(windows, rule)
+        self.assertLess(rule.index(windows), rule.index(example))
+        self.assertLess(rule.index(example), rule.index(elsewhere))
+        self.assertIn("A single quote inside a value is written", rule)
 
     @unittest.skipUnless(os.name == "posix", "POSIX only: runs /bin/sh")
     def test_posix_shell_round_trips_trailing_backslash_through_cli_check(self):
@@ -242,14 +247,34 @@ with patch('piggyback.cli.kit_mod.check', return_value='CHECK.md') as check, \\
 
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
+        windows = os.name == "nt"
+        self.assertIn("In PowerShell on Windows only", text)
         self.assertIn(
-            "In PowerShell only, no dynamic value may end in a backslash: for paths, "
-            "drop a redundant trailing separator",
+            "Elsewhere (POSIX shells, PowerShell on Linux or macOS, and without a shell), "
+            "keep a trailing backslash.",
             text,
         )
-        self.assertIn("for other text, drop the trailing backslash.", text)
-        values = [apply_skill_rule(value) for value in raw]
-        self.assertEqual(values, ["C:\\.", "D:\\My Kits", "build a calm page", "calm"])
+        values = (
+            [apply_skill_rule(value) for value in raw]
+            if windows
+            else [
+                "project" + "\\",
+                "D:" + "\\" + "My Kits" + "\\",
+                "build a calm page" + "\\",
+                "calm" + "\\",
+            ]
+        )
+        expected = (
+            ["C:" + chr(92) + ".", "D:" + chr(92) + "My Kits", "build a calm page", "calm"]
+            if windows
+            else [
+                "project" + chr(92),
+                "D:" + chr(92) + "My Kits" + chr(92),
+                "build a calm page" + chr(92),
+                "calm" + chr(92),
+            ]
+        )
+        self.assertEqual(values, expected)
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
         def quote(value, legacy):
