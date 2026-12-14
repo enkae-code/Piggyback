@@ -1429,8 +1429,9 @@ class KitCheckTests(unittest.TestCase):
         )
         self.write_engine(
             f"#!{sys.executable}\nimport json\n"
-            "print(json.dumps([{'name':'Overused font: mona sans #FFF', "
-            "'severity':'warning', 'file':'index.html', "
+            "print(json.dumps(["
+            "{'name':'Overused font: mona sans', 'severity':'warning', 'file':'index.html'},"
+            "{'name':'Colour', 'severity':'warning', 'file':'index.html', "
             "'snippet':'#ffffff and rgb(255, 255, 255)'}]))\n"
         )
         text = self.check().read_text(encoding="utf-8")
@@ -1531,6 +1532,44 @@ class KitCheckTests(unittest.TestCase):
         )
 
     def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
+        item = {
+            "name": "Font report",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "font-family: Source Sans, serif",
+        }
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps([item]), encoding="utf-8")
+        self.write_engine(
+            f"#!{sys.executable}\nfrom pathlib import Path\nimport json\n"
+            f"print(Path({str(findings)!r}).read_text())\n"
+        )
+        projections = (
+            fp.page_fields(
+                [{"value": '" Source Sans ", Arial', "share": 1}],
+                fp.CAPTURE_FIELDS["type"]["families"],
+            ),
+            fp.page_fields(
+                [{"value": '"Source Sans", Arial', "share": 1}],
+                fp.CAPTURE_FIELDS["type"]["families"],
+            ),
+        )
+        expected = (0, 1)
+        for families, mark_count in zip(projections, expected, strict=True):
+            reference = json.loads((self.kit / "fingerprint.json").read_text())
+            reference["type"]["families"] = families
+            (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+            digests = {
+                name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+                for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+            }
+            (self.kit / "kit.json").write_text(
+                json.dumps({"piggyback": __version__, "artifacts": digests}), encoding="utf-8"
+            )
+            text = self.check().read_text(encoding="utf-8")
+            self.assertEqual(text.count("Borrow conflict:"), mark_count)
+            self.assertEqual(text.count("Font report (warning) at index.html:"), 1)
+
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
         fingerprint["type"]["families"] = [{"value": "Source Sans", "share": 1}]
         (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
@@ -1743,6 +1782,45 @@ class KitCheckTests(unittest.TestCase):
                 self.assertEqual("Borrow conflict" in output, marked)
 
     def test_each_opaque_colour_and_primary_font_form_is_matched(self):
+        family = "Source Sans"
+        reference = {"type": {"families": [{"value": family, "share": 1}]}}
+        abstain = (
+            "Source Sans\u200bPro",
+            "Source Sans\u2060Pro",
+            "Source Sans\u00adPro",
+            "Source Sans\ufeffPro",
+            "Adobe\u200bSource Sans",
+            "untrusted\u200bprefix: Source Sans, serif",
+            "Source Sans" + chr(92) + "-Pro",
+            '"A\\" Source Sans"',
+            "it's here; font-family: ' Source Sans ', serif",
+            "it's here; font-family: 'Source Sans', serif",
+            "Source Sans\u00a0Pro",
+            "Source Sans\tPro",
+            "Overused font: mona sans #FFF",
+            "x " + " " * (kit.TEXT_MAX - len(family) - 2) + family,
+            "x," + " " * (kit.TEXT_MAX - len(family) - 2) + family,
+            "x" * 93 + ", Source Sans" + " " * 34 + "Pro, serif",
+        )
+        for text in abstain:
+            with self.subTest(text=text):
+                item = {"name": "Font report", "severity": "warning", "snippet": text}
+                output = kit._finding(item, self.root, reference)
+                self.assertEqual(output.count("Borrow conflict:"), 0)
+
+        for text in (
+            "font-family: Source Sans, serif",
+            "font-family: 'Source Sans', serif",
+            'font-family: "Source Sans", Arial',
+        ):
+            with self.subTest(text=text):
+                item = {"name": "Font report", "severity": "warning", "snippet": text}
+                output = kit._finding(item, self.root, reference)
+                self.assertEqual(output.count("Borrow conflict:"), 1)
+
+        item = {"name": "Font report", "severity": "warning", "snippet": "Source Sans Pro"}
+        self.assertEqual(kit._finding(item, self.root, reference).count("Borrow conflict:"), 0)
+
         reference = {
             "type": {"families": [{"value": "Mona Sans, Arial, sans-serif", "share": 1}]},
             "palette": {"text": [{"value": "#ffffff", "share": 1}]},
@@ -1794,6 +1872,45 @@ class KitCheckTests(unittest.TestCase):
                     for label in ("Borrow conflict:", "Possible borrow conflict:")
                 )
                 self.assertEqual(marks, int(marked))
+
+    def test_font_borrow_marks_require_plain_complete_family_items(self):
+        family = "Source Sans"
+        reference = {"type": {"families": [{"value": family, "share": 1}]}}
+        abstain = (
+            "Source Sans" + chr(0x200B) + "Pro",
+            "Source Sans" + chr(0x2060) + "Pro",
+            "Source Sans" + chr(0x00AD) + "Pro",
+            "Source Sans" + chr(0xFEFF) + "Pro",
+            "Adobe" + chr(0x200B) + "Source Sans",
+            "untrusted" + chr(0x200B) + "prefix: Source Sans, serif",
+            "Source Sans" + chr(92) + "-Pro",
+            '"A\\" Source Sans"',
+            "it's here; font-family: ' Source Sans ', serif",
+            "it's here; font-family: 'Source Sans', serif",
+            "Source Sans" + chr(0x00A0) + "Pro",
+            "Source Sans\tPro",
+            "Overused font: mona sans #FFF",
+            "x," + " " * (kit.TEXT_MAX - len(family) - 2) + family,
+            "x" * 93 + ", Source Sans" + " " * 34 + "Pro, serif",
+        )
+        for text in abstain:
+            with self.subTest(text=text):
+                item = {"name": "Font report", "severity": "warning", "snippet": text}
+                self.assertEqual(
+                    kit._finding(item, self.root, reference).count("Borrow conflict:"), 0
+                )
+        for text in (
+            "font-family: Source Sans, serif",
+            "font-family: 'Source Sans', serif",
+            'font-family: "Source Sans", Arial',
+        ):
+            with self.subTest(text=text):
+                item = {"name": "Font report", "severity": "warning", "snippet": text}
+                self.assertEqual(
+                    kit._finding(item, self.root, reference).count("Borrow conflict:"), 1
+                )
+        item = {"name": "Font report", "severity": "warning", "snippet": "Source Sans Pro"}
+        self.assertEqual(kit._finding(item, self.root, reference).count("Borrow conflict:"), 0)
 
     def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
         shared = (
