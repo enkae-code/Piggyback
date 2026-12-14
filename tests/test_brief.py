@@ -8,7 +8,16 @@ from piggyback import gap as gap_mod
 from piggyback import glossary
 
 MOTION_CONCEPTS = {"motion_total", "motion_only_one_page", "motion_reach"}
-CONCEPT_ORDER = ("type_scale", "palette", "accent", "radius", "spacing", "container", "fonts")
+CONCEPT_ORDER = (
+    "type_scale",
+    "palette",
+    "accent",
+    "radius",
+    "spacing",
+    "container",
+    "fonts",
+    "motion",
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
 BRACKETS = re.compile(r"(?<!\\)[\[\]`<>]")  # an unescaped character a renderer could act on
@@ -86,7 +95,7 @@ class BriefTests(unittest.TestCase):
             "- Accent (the saturated colour that draws the eye): 2% of the first screen", text
         )
         self.assertIn("- Container width (how wide the main content column is): 1200px", text)
-        self.assertEqual(text.count("  - Why it matters:"), 7)
+        self.assertEqual(text.count("  - Why it matters:"), 8)
 
     def test_motion_rows_and_reduced_motion_are_factual(self):
         ref = {
@@ -224,15 +233,62 @@ class BriefTests(unittest.TestCase):
 
     def test_every_row_of_three_references_can_carry_a_note(self):
         refs = [load("ref.json")] * 3
+        borrow_concepts = {1: "palette", 2: "radius", 3: "spacing"}
         notes = [
-            {"ref": 1 + i // 7, "concept": CONCEPT_ORDER[i % 7], "verdict": "borrow"}
+            {
+                "ref": 1 + i // 8,
+                "concept": CONCEPT_ORDER[i % 8],
+                "verdict": "borrow"
+                if borrow_concepts.get(1 + i // 8) == CONCEPT_ORDER[i % 8]
+                else "avoid",
+            }
             for i in range(brief_mod.MAX_NOTES)
         ]
-        self.assertEqual(brief_mod.MAX_NOTES, 21)
+        self.assertEqual(brief_mod.MAX_NOTES, 24)
         self.assertEqual(brief_mod.brief(refs, notes).count("### Borrow"), 3)
         extra = {"ref": 3, "concept": "fonts", "verdict": "avoid"}
         with self.assertRaises(ValueError):
             brief_mod.brief(refs, [*notes, extra])
+
+    def test_motion_borrow_is_labeled_and_only_shown_when_measured(self):
+        measured = {"motion": [{"kind": "animation", "duration": 100, "delay": 0, "count": 1}]}
+        notes = [{"ref": 1, "concept": "motion", "verdict": "borrow"}]
+        text = brief_mod.brief([measured], notes)
+        self.assertIn("Load-time animation timings: 1 measured motion timings", text)
+        self.assertIn("(targets unknown; don't apply to a guessed component)", text)
+        self.assertEqual(brief_mod.brief([{}], notes), brief_mod.brief([{}]))
+
+    def test_borrow_is_unique_across_references_but_avoid_is_not(self):
+        refs = [load("ref.json"), load("build.json"), load("hostile.json")]
+        duplicate = [
+            {"ref": 2, "concept": "palette", "verdict": "borrow"},
+            {"ref": 3, "concept": "palette", "verdict": "borrow"},
+        ]
+        with self.assertRaisesRegex(ValueError, "^borrow each row from one reference only$"):
+            brief_mod.brief(refs, duplicate)
+        accepted = [duplicate[0], {**duplicate[1], "verdict": "avoid"}]
+        brief_mod.brief(refs, accepted)
+
+    def test_type_scale_and_fonts_must_be_borrowed_from_one_reference(self):
+        refs = [load("ref.json"), load("build.json")]
+        choices = [
+            {"ref": 1, "concept": "type_scale", "verdict": "borrow"},
+            {"ref": 2, "concept": "fonts", "verdict": "borrow"},
+        ]
+        with self.assertRaisesRegex(
+            ValueError, "^borrow type scale and fonts from the same reference$"
+        ):
+            brief_mod.brief(refs, choices)
+        brief_mod.brief(refs, [choices[0], {**choices[1], "ref": 1}])
+
+    def test_motion_is_not_added_to_design_md(self):
+        ref = load("ref.json")
+        self.assertEqual(
+            brief_mod.design_md(ref),
+            brief_mod.design_md(
+                {**ref, "motion": [{"kind": "animation", "duration": 100, "delay": 0, "count": 1}]}
+            ),
+        )
 
     def test_concepts_are_the_rows_the_brief_prints_in_order(self):
         rows = brief_mod._rows({})[1]

@@ -35,7 +35,8 @@ class RealSampleGolden(unittest.TestCase):
         self.assertIn("background #08090a", palette)
         self.assertIn("13.3px", text)
         self.assertNotIn("13.3333", text)
-        self.assertEqual(text.count("  - Why it matters:"), 7)
+        self.assertEqual(text.count("  - Why it matters:"), 8)
+        self.assertIn("Load-time animation timings", text)
 
     def test_real_page_columns(self):
         # Measured on the host 2026-11-16; example.com's column is body max-width 26em = 416px.

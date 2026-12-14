@@ -9,7 +9,7 @@ from .glossary import TERMS, note
 MAX_REFS = 3
 NOTE_CHARS = 200
 VERDICTS = ("borrow", "avoid")
-CONCEPTS = ("type_scale", "palette", "accent", "radius", "spacing", "container", "fonts")
+CONCEPTS = ("type_scale", "palette", "accent", "radius", "spacing", "container", "fonts", "motion")
 MAX_NOTES = MAX_REFS * len(CONCEPTS)  # one note per measured row: the screen can never exceed it
 TOP = 6
 FONT_CAP = 3  # primary families only, most visible first
@@ -204,6 +204,8 @@ def _motion(ref):
 def _rows(ref, *, page_blocks=False):
     """(title, [(concept, detail)]) for one reference: the measured rows, before any markdown."""
     title = fp.page_data(_source(ref), 120) if page_blocks else source_title(ref)
+    motion = fp.get(ref, "motion")
+    motion = motion if isinstance(motion, list) else []
     entries = (
         ("type_scale", _lengths(fp.get(ref, "type", "font_size"))),
         ("palette", _or_unmeasured(_palette(ref))),
@@ -212,6 +214,12 @@ def _rows(ref, *, page_blocks=False):
         ("spacing", _lengths(fp.get(ref, "spacing", "gaps"))),
         ("container", _container(ref)),
         ("fonts", _fonts(fp.get(ref, "type", "families"), page_blocks)),
+        (
+            "motion",
+            f"{sum(bool(_motion_line(row)) for row in motion)} measured motion timings"
+            if any(_motion_line(row) for row in motion)
+            else NOT_MEASURED,
+        ),
     )
     return title, [(concept, _or_unmeasured(detail)) for concept, detail in entries]
 
@@ -252,6 +260,21 @@ def _one_note(item, count):
     return (number, concept), (verdict, _note_text(item.get("text", "")))
 
 
+def _check_borrow_rules(checked, key, mark):
+    if mark[0] == "borrow" and any(
+        concept == key[1] and verdict == "borrow" and reference != key[0]
+        for (reference, concept), (verdict, _) in checked.items()
+    ):
+        raise ValueError("borrow each row from one reference only")
+    type_refs = {
+        reference
+        for (reference, concept), (verdict, _) in (*checked.items(), (key, mark))
+        if concept in ("type_scale", "fonts") and verdict == "borrow"
+    }
+    if len(type_refs) > 1:
+        raise ValueError("borrow type scale and fonts from the same reference")
+
+
 def _checked(refs, notes):
     """{(reference number, concept): (verdict, text)} for the notes. ValueError on a bad shape."""
     if notes is None:
@@ -265,23 +288,34 @@ def _checked(refs, notes):
         key, mark = _one_note(item, len(refs))
         if key in checked:
             raise ValueError("one note per reference and measured row")
+        _check_borrow_rules(checked, key, mark)
         checked[key] = mark
     return checked
+
+
+def _marked_lines(entries, index, marks, verdict):
+    lines = []
+    for concept, detail in entries:
+        mark = marks.get((index, concept))
+        if mark is None or mark[0] != verdict or detail == NOT_MEASURED:
+            continue
+        text = f" — {fp.clean(mark[1], NOTE_CHARS)}" if mark[1] else ""
+        if text and concept == "fonts":
+            text = "\n" + text.lstrip()
+        suffix = (
+            " (targets unknown; don't apply to a guessed component)"
+            if concept == "motion" and verdict == "borrow"
+            else ""
+        )
+        lines.append(f"- {TERMS[concept][0]}: {detail}{text}{suffix}")
+    return lines
 
 
 def _verdict_lists(entries, index, marks):
     """### Borrow and ### Avoid lists for one reference, in row order. Unmeasured rows drop out."""
     blocks = []
     for verdict in VERDICTS:
-        lines = []
-        for concept, detail in entries:
-            mark = marks.get((index, concept))
-            if mark is None or mark[0] != verdict or detail == NOT_MEASURED:
-                continue
-            text = f" — {fp.clean(mark[1], NOTE_CHARS)}" if mark[1] else ""
-            if text and concept == "fonts":
-                text = "\n" + text.lstrip()
-            lines.append(f"- {TERMS[concept][0]}: {detail}{text}")
+        lines = _marked_lines(entries, index, marks, verdict)
         if lines:
             blocks.append(f"### {verdict.capitalize()}\n\n" + "\n".join(lines))
     return blocks

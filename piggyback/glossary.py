@@ -34,6 +34,10 @@ TERMS = {
         "Fonts (the typefaces used for text in the first screen)",
         "The typeface sets the page's voice, so matching it matters as much as matching sizes.",
     ),
+    "motion": (
+        "Load-time animation timings",
+        "Measured timings describe animation, not which component should use them.",
+    ),
     "heading_type": (
         "Heading type (size and line spacing of the main heading)",
         "A heading's size sets the top step of the hierarchy.",
