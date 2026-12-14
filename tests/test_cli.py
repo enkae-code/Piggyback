@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -176,7 +177,7 @@ class SkillOptionTests(unittest.TestCase):
             "Windows PowerShell 5.1, PowerShell 7.0-7.2, or Legacy argument passing", text
         )
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", text)
         self.assertIn(r"write a drive root as `C:\.`", text)
         expected = [f"--request={value}", f"--kit={trailing_path}", "--request=folder"]
         for mode in ("Standard", "Windows", "Legacy"):
@@ -194,25 +195,44 @@ class SkillOptionTests(unittest.TestCase):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
         self.assertNotIn("at the end of the value", text)
-        self.assertIn("No dynamic value may end in a backslash", text)
+        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", text)
         self.assertIn(r"write a drive root as `C:\.`", text)
 
-    def test_skill_text_forbids_trailing_backslashes_for_every_value(self):
+    def test_skill_text_scopes_trailing_backslash_rule_to_powershell(self):
         text = (Path(__file__).parents[1] / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("No dynamic value may end in a backslash", text)
-        self.assertIn(r"write a drive root as `C:\.`", text)
-        self.assertIn("for other text, drop the trailing backslash", text)
+        rule = next(line for line in text.splitlines() if "trailing separator" in line)
+        self.assertIn("In PowerShell only, no dynamic value may end in a backslash", rule)
+        self.assertIn("drop a redundant trailing separator", rule)
+        self.assertIn(r"write a drive root as `C:\.`", rule)
+        self.assertIn("for other text, drop the trailing backslash", rule)
+        self.assertIn("In POSIX shells and without a shell, pass values unchanged", rule)
+
+    def test_posix_shell_round_trips_trailing_backslash_through_cli_check(self):
+        script = """import json, sys, contextlib, io
+from unittest.mock import patch
+from piggyback.cli import main
+with patch('piggyback.cli.kit_mod.check', return_value='CHECK.md') as check, \\
+        patch('piggyback.cli.run_kit', return_value=0) as make:
+    with contextlib.redirect_stdout(io.StringIO()):
+        main(['kit', 'check', '--kit=kit', '--build=https://example.com',
+              '--workspace=' + sys.argv[2]])
+        main(['kit', 'https://example.com', '--out=kit',
+              '--request=' + sys.argv[3]])
+    print(json.dumps({'workspace': check.call_args.kwargs['workspace'],
+                      'request': make.call_args.args[2]}))
+"""
+        command = (
+            f"exec {shlex.quote(sys.executable)} -c {shlex.quote(script)} -- 'project\\' 'a\\'"
+        )
+        result = subprocess.run(
+            ["/bin/sh", "-c", command], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"workspace": "project\\", "request": "a\\"})
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell (pwsh) isn't installed")
     def test_skill_powershell_rule_round_trips_drive_root_paths_and_request_text(self):
         raw = ["C:" + "\\", "D:\\My Kits" + "\\", "build a calm page\\", "calm\\"]
-        expected = [
-            "--out=C:\\.",
-            "--kit=D:\\My Kits",
-            "--request=build a calm page",
-            "--request=calm",
-            "--request=folder",
-        ]
 
         def apply_skill_rule(value):
             if re.fullmatch(r"[A-Za-z]:\\", value):
@@ -222,7 +242,7 @@ class SkillOptionTests(unittest.TestCase):
         skill = Path(__file__).parents[1] / "skills/piggyback/SKILL.md"
         text = skill.read_text(encoding="utf-8")
         self.assertIn(
-            "No dynamic value may end in a backslash: for paths, "
+            "In PowerShell only, no dynamic value may end in a backslash: for paths, "
             "drop a redundant trailing separator",
             text,
         )
