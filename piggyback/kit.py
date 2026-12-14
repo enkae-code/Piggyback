@@ -785,21 +785,20 @@ def _quoted_family_allows(text, family, span):
     )
 
 
-def _family_boundaries(text, match, cut):
+def _family_boundaries(text, match):
     before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
     return not (
-        (cut and after in ("", "."))
-        or _dot_joins(text, match.start(), match.end())
+        _dot_joins(text, match.start(), match.end())
         or (before and re.match(r"[\w-]", before[-1]))
         or (after and re.match(r"[\w-]", after[0]))
     )
 
 
-def _complete_family(text, family, cut):
+def _complete_family(text, family):
     """Match a complete family with the detector's original token boundaries."""
     quoted_spans = tuple(re.finditer(r"(['\"])(.*?)(\1|$)", text, re.S))
     for match in re.finditer(re.escape(family), text, re.I):
-        if not _family_boundaries(text, match, cut):
+        if not _family_boundaries(text, match):
             continue
         span = next(
             (quote for quote in quoted_spans if quote.start(2) <= match.start() < quote.end(2)),
@@ -817,7 +816,7 @@ def _font_marks(fonts, font_text):
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family, limit=fingerprints.FONT_MAX, preserve_spaces=True)}"
         for family in fonts
-        if any(_complete_family(text, family, cut) for text, cut in font_text)
+        if any(_complete_family(text, family) for text in font_text)
     ]
 
 
@@ -863,11 +862,7 @@ def _finding(item, stage, reference=None):
         if isinstance(item.get(key), str)
     }
     font_text = tuple(
-        (
-            _raw_page_text(item[key], _displayed_offset(item[key]) + TEXT_MAX + 32, roots=roots),
-            len(_page_text(item[key], TEXT_MAX + 1, roots=roots, preserve_spaces=True))
-            > len(fields[key]),
-        )
+        _raw_page_text(item[key], _displayed_offset(item[key]) + TEXT_MAX + 32, roots=roots)
         for key in fields
     )
     lookahead = 32
