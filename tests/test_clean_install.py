@@ -389,22 +389,57 @@ class CleanInstallParsingTests(unittest.TestCase):
         self.assertEqual(
             clean_install.check_validation_findings(
                 twenty_five.replace("- (21) ", "- (5) ", 1).encode(), url, False, plugs=False
-            ), ["check-validation"],
+            ),
+            ["check-validation"],
         )
         self.assertEqual(
             clean_install.check_validation_findings(
                 twenty_five.replace("- (21) ", "- (0) ", 1).encode(), url, False, plugs=False
-            ), ["check-validation"],
+            ),
+            ["check-validation"],
         )
         self.assertEqual(
             clean_install.check_validation_findings(
                 twenty.replace("- Motion:", "- Motionless:", 1).encode(), url, False, plugs=False
-            ), ["check-validation"],
+            ),
+            ["check-validation"],
         )
         self.assertEqual(
             clean_install.check_validation_findings(
                 twenty.replace("- Motion:", "- Motion x:", 1).encode(), url, False, plugs=False
-            ), ["check-validation"],
+            ),
+            ["check-validation"],
+        )
+
+    def test_check_validation_accepts_compare_lossy_motion_note(self):
+        import copy
+        import hashlib
+        import json
+
+        url = "https://example.test/"
+        ref = json.loads((Path(__file__).parent / "fixtures/fingerprints/ref.json").read_text())
+        ref["motion"][0]["lossy"] = True
+        build = copy.deepcopy(ref)
+        build["motion"][0]["count"] += 1
+        comparison = kit_mod.compare(ref, build, set())
+        attempt = {
+            "n": 1,
+            "fixed": [],
+            "open": comparison["open"],
+            "uncomparable": comparison["uncomparable"],
+            "diffs": comparison["diffs"],
+            "impeccable": "not run: impeccable not found",
+            "warnings": [],
+            "warning_total": 0,
+            "anchors": comparison["anchors"],
+        }
+        text = kit_mod._check_text(
+            hashlib.sha256(url.encode()).hexdigest(), [], attempt, "", "example.test"
+        )
+        note = "- Motion: the reference capture has motion whose easing or properties were too long"
+        self.assertIn(note, text)
+        self.assertEqual(
+            clean_install.check_validation_findings(text.encode(), url, False, plugs=False), []
         )
 
     def test_inherited_plug_findings_include_unverified_paths(self):
