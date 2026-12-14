@@ -636,12 +636,12 @@ def _page_text(value, limit=TEXT_MAX, roots=(), *, preserve_spaces=False):
     )
 
 
-def _raw_page_text(value, limit, roots=()):
+def _raw_page_text(value, roots=()):
     text = value if isinstance(value, str) else "?"
     for root in roots:
         if len(root) > 1:
             text = re.sub(re.escape(root) + RUN, "[path]", text)
-    return ABS_PATH.sub("[path]", text)[:limit]
+    return ABS_PATH.sub("[path]", text)
 
 
 def redact(message, limit=TEXT_MAX):
@@ -777,37 +777,78 @@ def _dot_joins(text, start, end):
     )
 
 
-def _quoted_family_allows(text, family, span):
-    return not span or (
-        bool(span.group(3))
-        and span.group(2).casefold() == family.casefold()
-        and not _dot_joins(text, span.start(), span.end())
+def _plain_family(text):
+    return text.isascii() and all(" " <= char <= "~" for char in text) and "\\" not in text
+
+
+def _quote_next(quote, char):
+    if char not in "'\"":
+        return quote
+    return None if quote == char else char if quote is None else quote
+
+
+def _family_separator(text, index, char):
+    return (
+        char == ","
+        or (char == ":" and text[index : index + 2] == ": ")
+        or (char == "." and (index + 1 == len(text) or text[index + 1] == " "))
     )
 
 
-def _family_boundaries(text, match):
-    before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
-    return not (
-        _dot_joins(text, match.start(), match.end())
-        or (before and re.match(r"[\w-]", before[-1]))
-        or (after and re.match(r"[\w-]", after[0]))
-    )
+def _quotes_balanced(text):
+    quote = None
+    for char in text:
+        if char in "'\"":
+            quote = None if quote == char else char if quote is None else quote
+    return quote is None
+
+
+def _family_items(text, balanced):
+    quote = None
+    start = 0
+    items = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        next_quote = _quote_next(quote, char) if balanced else quote
+        if next_quote != quote or (balanced and char in "'\""):
+            quote = next_quote
+        elif quote is None and _family_separator(text, index, char):
+            items.append((start, index, text[start:index]))
+            start = index + (2 if char == ":" else 1)
+            index = start
+            continue
+        index += 1
+    items.append((start, len(text), text[start:]))
+    return tuple(items)
+
+
+def _plain_family_items(text):
+    if not _plain_family(text):
+        return ()
+    balanced = _quotes_balanced(text)
+    if not balanced:
+        return ()
+    return _family_items(text, balanced)
 
 
 def _complete_family(text, family):
-    """Match a complete family with the detector's original token boundaries."""
-    quoted_spans = tuple(re.finditer(r"(['\"])(.*?)(\1|$)", text, re.S))
-    for match in re.finditer(re.escape(family), text, re.I):
-        if not _family_boundaries(text, match):
-            continue
-        span = next(
-            (quote for quote in quoted_spans if quote.start(2) <= match.start() < quote.end(2)),
-            None,
-        )
-        if not _quoted_family_allows(text, family, span):
-            continue
-        if match.end() - _displayed_offset(text) <= TEXT_MAX:
-            return True
+    """Match only a fully visible item in a plainly readable detector field."""
+    for item_start, _item_end, item in _plain_family_items(text):
+        left = len(item) - len(item.lstrip(" "))
+        right = len(item.rstrip(" "))
+        content = item[left:right]
+        if content.startswith(("'", '"')):
+            if len(content) < 2 or content[-1] != content[0]:
+                continue
+            content = content[1:-1]
+            content_end = item_start + right - 1
+        else:
+            content_end = item_start + right
+        if content.casefold() == family.casefold():
+            shown_end = content_end - _displayed_offset(text)
+            if 0 <= shown_end < TEXT_MAX:
+                return True
     return False
 
 
@@ -861,17 +902,11 @@ def _finding(item, stage, reference=None):
         for key in ("name", "snippet")
         if isinstance(item.get(key), str)
     }
-    font_text = tuple(
-        _raw_page_text(item[key], _displayed_offset(item[key]) + TEXT_MAX + 32, roots=roots)
-        for key in fields
-    )
-    lookahead = 32
+    font_text = tuple(_raw_page_text(item[key], roots=roots) for key in fields)
     colour_text = tuple(
         (
             shown,
-            _raw_page_text(
-                item[key], _displayed_offset(item[key]) + TEXT_MAX + lookahead, roots=roots
-            ),
+            _raw_page_text(item[key], roots=roots),
         )
         for key, shown in fields.items()
     )

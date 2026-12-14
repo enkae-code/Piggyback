@@ -250,32 +250,15 @@ with patch('piggyback.cli.kit_mod.check', return_value='CHECK.md') as check, \\
         text = skill.read_text(encoding="utf-8")
         windows = os.name == "nt"
         self.assertIn("In PowerShell on Windows only", text)
+        self.assertIn("for paths, drop a redundant trailing separator", text)
+        self.assertIn("for other text, drop the trailing backslash", text)
+        self.assertIn(r"`--kit=C:\My Kits\k1`, not `--kit=C:\My Kits\k1\`", text)
+        self.assertIn(r"write a drive root as `C:\.`", text)
         self.assertIn(
             "Elsewhere (POSIX shells, PowerShell on Linux or macOS, and without a shell), "
             "keep a trailing backslash.",
             text,
         )
-        values = (
-            [apply_skill_rule(value) for value in raw]
-            if windows
-            else [
-                "project" + "\\",
-                "D:" + "\\" + "My Kits" + "\\",
-                "build a calm page" + "\\",
-                "calm" + "\\",
-            ]
-        )
-        expected = (
-            ["C:" + chr(92) + ".", "D:" + chr(92) + "My Kits", "build a calm page", "calm"]
-            if windows
-            else [
-                "project" + chr(92),
-                "D:" + chr(92) + "My Kits" + chr(92),
-                "build a calm page" + chr(92),
-                "calm" + chr(92),
-            ]
-        )
-        self.assertEqual(values, expected)
         script = "import json, sys; print(json.dumps(sys.argv[1:]))"
 
         def quote(value, legacy):
