@@ -1191,7 +1191,11 @@ class _Scan:
                 optional = self.optional[end]
                 break
             walked.append(end)
-            end, verdict = self.receiver_step(end)
+            if self.w[end] in (")", "]"):
+                end = self.before_bracket(self.openers[end])
+                verdict = None
+            else:
+                end, verdict = self.receiver_step(end)
             if verdict is not None:
                 break
             if self.hop_is_optional(end):
