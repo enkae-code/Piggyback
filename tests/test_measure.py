@@ -310,6 +310,62 @@ class MeasureRefusalTests(unittest.TestCase):
         self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
         self.assertFalse(shot.exists())
 
+    def test_late_navigation_relabels_viewport_measure_error_and_removes_old_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            shot.write_bytes(b"old screenshot")
+            page = self._receipt_page(200, URL)
+            page.evaluate = lambda script: (
+                (_ for _ in ()).throw(MeasureError("the page returned an invalid viewport"))
+                if "innerWidth" in script
+                else None
+            )
+            self.assertTrue(shot.exists())
+            with self.assertRaises(MeasureError) as caught:
+                run_page_capture(shot, page)
+            self.assertEqual(page.navigation_responses, 2)
+            self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
+            self.assertEqual(caught.exception.kind, "load")
+            self.assertFalse(shot.exists())
+
+    def test_late_navigation_relabels_motion_measure_error_and_removes_old_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            shot.write_bytes(b"old screenshot")
+            page = self._receipt_page(200, URL)
+
+            def fail_motion(script):
+                if "innerWidth" in script:
+                    return {"window": [1440, 900], "layout_width": 1440, "dpr": 1}
+                if "playState" not in script:
+                    raise MeasureError("motion capture failed")
+                return None
+
+            page.evaluate = fail_motion
+            self.assertTrue(shot.exists())
+            with self.assertRaises(MeasureError) as caught:
+                run_page_capture(shot, page)
+            self.assertEqual(page.navigation_responses, 2)
+            self.assertEqual(str(caught.exception), measure_mod.CAPTURE_NAVIGATED)
+            self.assertEqual(caught.exception.kind, "load")
+            self.assertFalse(shot.exists())
+
+    def test_viewport_measure_error_without_later_navigation_keeps_its_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot.png"
+            page = self._receipt_page(200, URL)
+            page.navigation_responses = 1
+            page.goto = lambda url, **kwargs: types.SimpleNamespace(status=200)
+            page.evaluate = lambda script: (
+                (_ for _ in ()).throw(MeasureError("the page returned an invalid viewport"))
+                if "innerWidth" in script
+                else None
+            )
+            with self.assertRaises(MeasureError) as caught:
+                run_page_capture(shot, page)
+            self.assertEqual(str(caught.exception), "the page returned an invalid viewport")
+            self.assertIsNone(caught.exception.kind)
+
     def _assert_late_receipt_refusal(self, status, final_url, message):
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot.png"
