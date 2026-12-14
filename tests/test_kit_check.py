@@ -655,7 +655,12 @@ class KitCheckTests(unittest.TestCase):
         )
         values = (
             "rgb(1e999999999999999999999 0 0)",
+            "rgb(1e-999999999999999999999 0 0)",
+            "rgb(0e999999999999999999999 0 0)",
+            "rgb(255 255 255 / 1e999999999999999999999)",
             "rgb(255 255 255 / 1e-999999999999999999999)",
+            "rgb(255 255 255 / 0e999999999999999999999)",
+            "rgb(255 255 255 / 1)",
             "#ffffff",
         )
         items = [
@@ -673,14 +678,70 @@ class KitCheckTests(unittest.TestCase):
         report_path = self.check()
         self.assertTrue(report_path.is_file())
         report = report_path.read_text(encoding="utf-8")
-        self.assertEqual(report.count("Neutral detector finding (warning)"), 3)
-        self.assertEqual(report.count("Possible borrow conflict:"), 1)
-        for value in values[:2]:
-            self.assertNotIn(
-                "Possible borrow conflict",
-                report.split(value, 1)[1].split("```", 1)[0],
-            )
-        self.assertIn("#ffffff", report)
+        self.assertEqual(report.count("Neutral detector finding (warning)"), len(values))
+        mark = (
+            "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+            "```page-data\n#ffffff\n```"
+        )
+        self.assertEqual(report.count(mark), 2)
+        for index, value in enumerate(values):
+            finding = f"Neutral detector finding (warning) at index.html: {value}"
+            block = report.split(finding, 1)[1].split("\n```", 1)[0]
+            self.assertEqual(block, "")
+            following = report.split(finding, 1)[1].split("\n```", 1)[1]
+            carries_mark = following.startswith("\nPossible borrow conflict:")
+            self.assertEqual(carries_mark, index in (6, 7))
+            if index in (6, 7):
+                self.assertTrue(following.startswith("\n" + mark))
+
+    def test_check_does_not_mark_a_colour_cut_off_by_trailing_whitespace(self):
+        reference = {"palette": {"text": [], "background": [{"value": "#ffffff", "share": 1}]}}
+        cases = (
+            ("x" * 117 + "#fff\n", False),
+            ("x" * 117 + "#fff   ", False),
+            ("x" * 200 + "#fff" + " " * 200, False),
+            ("x" * 116 + "#fff\n", True),
+            (" " * 8 + "x" * 108 + "#fff" + "   ", True),
+            ("x" * 117 + "#fff", False),
+        )
+        for snippet, marked in cases:
+            with self.subTest(snippet=snippet):
+                item = {
+                    "name": "Colour",
+                    "severity": "warning",
+                    "file": "index.html",
+                    "snippet": snippet,
+                }
+                output = kit._finding(item, self.workspace, reference)
+                self.assertIn("```page-data", output)
+                self.assertEqual("Possible borrow conflict" in output, marked)
+
+    def test_check_does_not_mark_colour_cut_off_by_trailing_space(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["palette"] = {"text": [], "background": [{"value": "#ffffff", "share": 1}]}
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        snippet = "x" * 117 + "#fff "
+        item = {
+            "name": "Colour",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": snippet,
+        }
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps([{json.dumps(item)}]))\n"
+        )
+
+        report = self.check().read_text(encoding="utf-8")
+
+        self.assertIn("Colour (warning)", report)
+        self.assertNotIn("Possible borrow conflict", report)
 
     def test_check_marks_leading_whitespace_colours_at_display_offset(self):
         fingerprint = json.loads((self.kit / "fingerprint.json").read_text())

@@ -803,8 +803,7 @@ def _font_marks(fonts, font_text):
 
 
 def _displayed_offset(text):
-    shown = fingerprints.page_text(text, len(text) + 1, preserve_spaces=True)
-    return len(text) - len(shown)
+    return fingerprints.page_text_leading_offset(text)
 
 
 def _colour_marks(colour_text, colours):
