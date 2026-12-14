@@ -492,8 +492,13 @@ class CappedMotionTests(unittest.TestCase):
                 pins = [pin for pin in gap_mod.gap(ref, build) if pin.concept == "heading_type"]
 
                 self.assertEqual(len(pins), 1)
-                self.assertIn('unknown tag "Build"', pins[0].detail)
-                self.assertEqual(pins[0].detail.count("unknown tag"), 1)
+                rendered = gap_mod.render(pins)
+                label = 'unknown tag "Build"'
+                self.assertEqual(rendered.count(label), 1)
+                fences = re.findall(r"(?m)^```page-data\n.*?^```$", rendered, re.DOTALL)
+                self.assertEqual(len(fences), 1)
+                self.assertEqual(fences[0].count(label), 1)
+                self.assertNotIn(label, rendered.replace(fences[0], ""))
 
 
 if __name__ == "__main__":

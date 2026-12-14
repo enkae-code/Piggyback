@@ -363,9 +363,22 @@ def _font_token(raw):
     name = raw.strip(" ")
     if name[:1] in ("'", '"') and name.endswith(name[0]):
         name = name[1:-1]
-    if not 1 <= len(name) <= FONT_MAX or INVISIBLE.search(name) or COMMAND_WORDS.search(name):
-        return None
-    return name if all(c.isalpha() or c.isdigit() or c in " ._-" for c in name) else None
+    return name if _valid_font_token(name) else None
+
+
+def _valid_font_token(name):
+    if not name:
+        return False
+    return all(
+        (
+            1 <= len(name) <= FONT_MAX,
+            not name[0].isspace(),
+            not name[-1].isspace(),
+            not INVISIBLE.search(name),
+            not COMMAND_WORDS.search(name),
+            all(c.isalpha() or c.isdigit() or c in " ._-" for c in name),
+        )
+    )
 
 
 def _font_parts(value):

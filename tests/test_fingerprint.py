@@ -184,6 +184,19 @@ class FontTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(fp.font_names(name), [name])
 
+    def test_space_padded_font_families_are_dropped(self):
+        cases = (
+            ('" Source Sans ", Arial', []),
+            ('"Source Sans ", Arial', []),
+            ('" Source Sans", Arial', []),
+            ('"\tSource Sans", Arial', []),
+            ('"Source\u00a0Sans", Arial', []),
+            ('"Source Sans", Arial', ["Source Sans", "Arial"]),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(fp.font_names(value), expected)
+
     def test_next_font_names_with_underscores_pass(self):
         self.assertEqual(
             fp.primary_font("__Inter_d65c78, __Inter_Fallback_d65c78"), "__Inter_d65c78"

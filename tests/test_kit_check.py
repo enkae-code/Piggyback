@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -306,7 +307,13 @@ class KitCheckTests(unittest.TestCase):
         reference["anchors"]["heading"]["font_size"] = "14px"
         compared = kit.compare(reference, build, set())
         self.assertIn("heading_type", compared["open"])
-        self.assertEqual(compared["diffs"].count('unknown tag "Build heading"'), 1)
+        label = 'unknown tag "Build heading"'
+        self.assertEqual(compared["diffs"].count(label), 1)
+        diff_fences = re.findall(r"(?m)^```page-data\n.*?^```$", compared["diffs"], re.DOTALL)
+        self.assertEqual(sum(block.count(label) for block in diff_fences), 1)
+        self.assertNotIn(
+            label, re.sub(r"(?m)^```page-data\n.*?^```$", "", compared["diffs"], flags=re.DOTALL)
+        )
         (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
         digests = {
             name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
@@ -320,6 +327,10 @@ class KitCheckTests(unittest.TestCase):
             result = kit.check(self.kit, BUILD, workspace=self.workspace, allow_loopback=True)
 
         text = result.read_text(encoding="utf-8")
+        self.assertEqual(text.count(label), 1)
+        check_fences = re.findall(r"(?m)^```page-data\n.*?^```$", text, re.DOTALL)
+        self.assertEqual(sum(block.count(label) for block in check_fences), 1)
+        self.assertNotIn(label, re.sub(r"(?m)^```page-data\n.*?^```$", "", text, flags=re.DOTALL))
         self.assertEqual(text.count('unknown tag "Build heading"'), 1)
         self.assertIn("Still open: accent, container, heading_type, motion_only_one_page", text)
 
@@ -1462,6 +1473,63 @@ class KitCheckTests(unittest.TestCase):
             "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
             "```page-data\nSource  Sans\n```",
             text,
+        )
+
+    def test_check_abstains_on_space_padded_projected_font_name(self):
+        accepted = fp.page_fields(
+            [{"value": '"Source Sans"', "share": 1}],
+            fp.CAPTURE_FIELDS["type"]["families"],
+        )
+        padded = fp.page_fields(
+            [{"value": '" Source Sans ", Arial', "share": 1}],
+            fp.CAPTURE_FIELDS["type"]["families"],
+        )
+        self.assertEqual(accepted, [{"value": "Source Sans", "share": 1}])
+        self.assertEqual(padded, [{"value": None, "share": 1}])
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = accepted
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        self.write_engine(
+            f"#!{sys.executable}\nfrom pathlib import Path\n"
+            f"Path({str(self.root / 'detector-ran')!r}).touch()\nimport json\n"
+            "print(json.dumps([{'name':'Overused font: Source Sans', "
+            "'severity':'warning', 'file':'index.html', 'snippet':'Source Sans'}]))\n"
+        )
+        self.assertIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:",
+            kit._finding(
+                {
+                    "name": "Overused font: Source Sans",
+                    "severity": "warning",
+                    "file": "index.html",
+                    "snippet": "Source Sans",
+                },
+                self.workspace,
+                {"type": {"families": accepted}},
+            ),
+        )
+
+        fingerprint["type"]["families"] = padded
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests["fingerprint.json"] = hashlib.sha256(
+            (self.kit / "fingerprint.json").read_bytes()
+        ).hexdigest()
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        text = self.check().read_text(encoding="utf-8")
+
+        self.assertTrue((self.root / "detector-ran").is_file())
+        self.assertIn("Overused font: Source Sans", text)
+        self.assertNotIn(
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:", text
         )
 
     def test_check_does_not_mark_a_different_font_spacing_as_borrowed(self):
