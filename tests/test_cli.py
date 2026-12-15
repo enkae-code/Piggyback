@@ -213,6 +213,16 @@ class SkillOptionTests(unittest.TestCase):
         self.assertLess(rule.index(example), rule.index(elsewhere))
         self.assertIn("A single quote inside a value is written", rule)
 
+    def test_windows_trailing_backslash_directives_are_inside_windows_clause(self):
+        text = (Path(__file__).parents[1] / "skills/piggyback/SKILL.md").read_text(encoding="utf-8")
+        start = text.index("In PowerShell on Windows only")
+        end = text.index("Elsewhere", start)
+        windows_clause = text[start:end]
+        self.assertIn("for paths, drop a redundant trailing separator", windows_clause)
+        self.assertIn("for other text, drop the trailing backslash", windows_clause)
+        self.assertIn(r"`--kit=C:\My Kits\k1`, not `--kit=C:\My Kits\k1\`", windows_clause)
+        self.assertIn(r"write a drive root as `C:\.`", windows_clause)
+
     @unittest.skipUnless(os.name == "posix", "POSIX only: runs /bin/sh")
     def test_posix_shell_round_trips_trailing_backslash_through_cli_check(self):
         script = """import json, sys, contextlib, io

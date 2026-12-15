@@ -770,29 +770,8 @@ def _reference_values(reference):
     return fonts, {colour for value in colours if (colour := _colour(value))}
 
 
-def _dot_joins(text, start, end):
-    """Whether an adjacent dotted token continues a family name."""
-    return (end + 1 < len(text) and text[end] == "." and text[end + 1].isalnum()) or (
-        start >= 2 and text[start - 1] == "." and text[start - 2].isalnum()
-    )
-
-
 def _plain_family(text):
     return text.isascii() and all(" " <= char <= "~" for char in text) and "\\" not in text
-
-
-def _quote_next(quote, char):
-    if char not in "'\"":
-        return quote
-    return None if quote == char else char if quote is None else quote
-
-
-def _family_separator(text, index, char):
-    return (
-        char == ","
-        or (char == ":" and text[index : index + 2] == ": ")
-        or (char == "." and (index + 1 == len(text) or text[index + 1] == " "))
-    )
 
 
 def _quotes_balanced(text):
@@ -803,37 +782,45 @@ def _quotes_balanced(text):
     return quote is None
 
 
-def _family_items(text, balanced):
+def _plain_family_items(text):
+    if not _plain_family(text):
+        return ()
     quote = None
     start = 0
     items = []
-    index = 0
-    while index < len(text):
-        char = text[index]
-        next_quote = _quote_next(quote, char) if balanced else quote
-        if next_quote != quote or (balanced and char in "'\""):
-            quote = next_quote
-        elif quote is None and _family_separator(text, index, char):
+    for index, char in enumerate(text):
+        if char in "'\"":
+            quote = None if quote == char else char if quote is None else quote
+        elif char == "," and quote is None:
             items.append((start, index, text[start:index]))
-            start = index + (2 if char == ":" else 1)
-            index = start
-            continue
-        index += 1
+            start = index + 1
     items.append((start, len(text), text[start:]))
     return tuple(items)
 
 
-def _plain_family_items(text):
-    if not _plain_family(text):
-        return ()
-    balanced = _quotes_balanced(text)
-    if not balanced:
-        return ()
-    return _family_items(text, balanced)
+def _snippet_family_lists(snippet):
+    lists = []
+    pattern = r"(?:^|[;{][ ]*)(?:[A-Za-z]+[ ]+)*font(?:-family)?[ ]*:[ ]*"
+    for match in re.finditer(pattern, snippet, re.I):
+        if not _quotes_balanced(snippet[: match.start()]):
+            continue
+        start = match.end()
+        end = min(
+            (pos for pos in (snippet.find(";", start), snippet.find("}", start)) if pos >= 0),
+            default=len(snippet),
+        )
+        lists.append((snippet, snippet[start:end], start))
+    return lists
 
 
-def _complete_family(text, family):
-    """Match only a fully visible item in a plainly readable detector field."""
+def _family_lists(name, snippet):
+    label = re.match(r"(?:[A-Za-z]+[ ]+)*font:[ ]*", name, re.I)
+    name_list = [(name, name[label.end() :], label.end())] if label else [(name, name, 0)]
+    return [*name_list, *_snippet_family_lists(snippet)] if name else _snippet_family_lists(snippet)
+
+
+def _complete_family(field, text, family, start_offset):
+    """Match only a whole comma-delimited item strictly inside the display cut."""
     for item_start, _item_end, item in _plain_family_items(text):
         left = len(item) - len(item.lstrip(" "))
         right = len(item.rstrip(" "))
@@ -842,27 +829,35 @@ def _complete_family(text, family):
             if len(content) < 2 or content[-1] != content[0]:
                 continue
             content = content[1:-1]
-            content_end = item_start + right - 1
-        else:
-            content_end = item_start + right
         if content.casefold() == family.casefold():
-            shown_end = content_end - _displayed_offset(text)
-            if 0 <= shown_end < TEXT_MAX:
+            shown_end = start_offset + item_start + right - _displayed_offset(field)
+            display_end = len(_page_text(field, TEXT_MAX, preserve_spaces=True))
+            inside_display = (
+                shown_end < display_end if len(field) > display_end else shown_end <= display_end
+            )
+            if 0 <= shown_end and inside_display:
                 return True
     return False
 
 
-def _font_marks(fonts, font_text):
+def _font_marks(fonts, name, snippet):
     return [
         f"Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
         f"{fingerprints.page_data(family, limit=fingerprints.FONT_MAX, preserve_spaces=True)}"
         for family in fonts
-        if any(_complete_family(text, family) for text in font_text)
+        if any(
+            _complete_family(field, text, family, offset)
+            for field, text, offset in _family_lists(name, snippet)
+        )
     ]
 
 
 def _displayed_offset(text):
     return fingerprints.page_text_leading_offset(text)
+
+
+def _colour_scan_text(candidate, offset):
+    return candidate[: min(len(candidate), offset + TEXT_MAX + 64)]
 
 
 def _colour_marks(colour_text, colours):
@@ -871,11 +866,17 @@ def _colour_marks(colour_text, colours):
         r"#[0-9a-fA-F]{3,8}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|"
         r"(?<![0-9A-Za-z_\-\x80-\U0010ffff])(?<!#)(?<!\\)(?<!\\.)rgba?\([^)]*\)"
     )
+    offsets = {
+        candidate: _displayed_offset(candidate) for candidate in {item[1] for item in colour_text}
+    }
+    bounded = {
+        candidate: _colour_scan_text(candidate, offset) for candidate, offset in offsets.items()
+    }
     marked = dict.fromkeys(
         colour
         for shown, candidate in colour_text
-        for match in re.finditer(pattern, candidate, re.I | re.A)
-        if match.end() - _displayed_offset(candidate) <= TEXT_MAX
+        for match in re.finditer(pattern, bounded[candidate], re.I | re.A)
+        if match.end() - offsets[candidate] <= TEXT_MAX
         if (colour := _colour(match.group())) in colours
     )
     return [
@@ -902,7 +903,6 @@ def _finding(item, stage, reference=None):
         for key in ("name", "snippet")
         if isinstance(item.get(key), str)
     }
-    font_text = tuple(_raw_page_text(item[key], roots=roots) for key in fields)
     colour_text = tuple(
         (
             shown,
@@ -910,7 +910,11 @@ def _finding(item, stage, reference=None):
         )
         for key, shown in fields.items()
     )
-    marks = _font_marks(fonts, font_text)
+    marks = _font_marks(
+        fonts,
+        _raw_page_text(item.get("name"), roots=roots),
+        _raw_page_text(item.get("snippet"), roots=roots),
+    )
     marks.extend(_colour_marks(colour_text, colours))
     return "\n".join([fingerprints.page_data(finding, 6 * TEXT_MAX, preserve_spaces=True), *marks])
 
