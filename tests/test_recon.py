@@ -62,20 +62,26 @@ class ReconTests(unittest.TestCase):
         "isn't verified on Windows yet",
     )
     def test_optional_chain_skips_keep_their_counts(self):
+        accepted = recon.recover(["gsap.to('.box',{duration:2})"], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in accepted["values"]],
+            [("duration", 2.0)],
+        )
+        self.assertEqual(accepted["unvalidated"], 0)
         cases = (
-            "(o).null?.(gsap.to('.box',{duration:2}))",
-            "(o).undefined?.(gsap.to('.box',{duration:2}))",
-            "(x)?.null?.(gsap.to('.box',{duration:2}))",
-            "\"s\".null?.(gsap.to('.box',{duration:2}))",
-            "(o).null?.(new Lenis({lerp:.1,duration:1.6}))",
-            "obj.null?.m\n(0)\n(gsap.to('.box',{duration:2}))",
-            "((undefined)=>undefined?.(gsap.to('.box',{duration:2})))(()=>{})",
+            "(o).null?.(gsap.to('.box',options))",
+            "(o).undefined?.(gsap.to('.box',options))",
+            "(x)?.null?.(gsap.to('.box',options))",
+            "\"s\".null?.(gsap.to('.box',options))",
+            "(o).null?.(new Lenis(opts))",
+            "obj.null?.m\n(0)\n(gsap.to('.box',options))",
+            "((undefined)=>undefined?.(gsap.to('.box',options)))(()=>{})",
         )
         for source in cases:
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
                 self.assertEqual(result["values"], [])
-                self.assertGreaterEqual(result["unvalidated"], 1)
+                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (1, 0))
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -2082,7 +2088,10 @@ raise SystemExit(main())
         from piggyback import _motion_extract
 
         calls = 6_000
-        source = '"null?.a"' + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
+        quoted_source = (
+            '"null?.a"' + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
+        )
+        source = "null?.a" + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
         scan = _Scan(source)
         groups = sum(word in ("(", "[") for word in scan.w)
         original = _Scan.rejects_optional_bracket
@@ -2105,6 +2114,12 @@ raise SystemExit(main())
         ):
             rows, missed = scan.run()
 
+        quoted_scan = _Scan(quoted_source)
+        quoted_rows, quoted_missed = quoted_scan.run()
+        self.assertEqual(
+            [(row[0], row[1], row[2]) for row in quoted_rows], [(".z", "duration", 2.0)]
+        )
+        self.assertEqual(quoted_missed, 6000)
         self.assertEqual([(row[0], row[1], row[2]) for row in rows], [(".z", "duration", 2.0)])
         self.assertEqual(missed, 6000)
         self.assertLessEqual(walked, 2 * groups)
@@ -2116,7 +2131,9 @@ raise SystemExit(main())
         "isn't verified on Windows yet",
     )
     def test_real_worker_keeps_trailing_value_after_8000_optional_receiver_prefixes(self):
-        source = '"null?.a"' + ".m(gsap.to('.box',opts))" * 8_000 + ";gsap.to('.box',{duration:2})"
+        quoted = '"null?.a"' + ".m(gsap.to('.box',opts))" * 8_000 + ";gsap.to('.box',{duration:2})"
+        self.assertEqual(self.worker_rows(quoted), ([(".box", "duration", 2.0)], 8_000, 0))
+        source = "null?.a" + ".m(gsap.to('.box',opts))" * 8_000 + ";gsap.to('.box',{duration:2})"
         self.assertEqual(self.worker_rows(source), ([(".box", "duration", 2.0)], 8_000, 0))
 
     @unittest.skipIf(
