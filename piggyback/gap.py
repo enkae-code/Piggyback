@@ -4,6 +4,8 @@ Page-level comparison only. Pins never claim that one element matches another; e
 compared with itself, and a missing anchor is reported as not found, never guessed.
 """
 
+import hashlib
+import re
 from dataclasses import dataclass
 
 from . import fingerprint as fp
@@ -68,6 +70,31 @@ def _type_gap(label, location, ref_anchor, build_anchor, sizes):
     if tracking_differs:
         detail += f", tracking {bt / bf:.2f}em → {rt / rf:.2f}em"
     return detail
+
+
+def anchor_digests(build):
+    return {
+        concept: hashlib.sha256(
+            (
+                f"{anchor.get('tag', '')}\0"
+                + (
+                    ""
+                    if isinstance(anchor.get("text_digest"), str)
+                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
+                    else str(anchor.get("text", ""))
+                )
+                + (
+                    f"\0{anchor['text_digest']}"
+                    if isinstance(anchor.get("text_digest"), str)
+                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
+                    else ""
+                )
+                + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+        for name, (_, concept) in ANCHORS.items()
+        if (anchor := fp.anchor(build, name)) is not None
+    }
 
 
 def _anchor_rows(ref, build):

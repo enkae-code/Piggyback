@@ -1137,29 +1137,7 @@ def _check_text(digest, earlier, current, note, host):
     return body + MARKER + json.dumps(state) + " -->\n"
 
 
-def _anchor_digests(build):
-    return {
-        concept: hashlib.sha256(
-            (
-                f"{anchor.get('tag', '')}\0"
-                + (
-                    ""
-                    if isinstance(anchor.get("text_digest"), str)
-                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
-                    else str(anchor.get("text", ""))
-                )
-                + (
-                    f"\0{anchor['text_digest']}"
-                    if isinstance(anchor.get("text_digest"), str)
-                    and re.fullmatch(r"[0-9a-f]{16}", anchor["text_digest"])
-                    else ""
-                )
-                + (f"\0{anchor['path']}" if anchor.get("path") is not None else "")
-            ).encode("utf-8")
-        ).hexdigest()[:16]
-        for name, (_, concept) in gap_mod.ANCHORS.items()
-        if (anchor := fingerprints.anchor(build, name)) is not None
-    }
+_anchor_digests = gap_mod.anchor_digests
 
 
 def _cut_anchor_concepts(build):

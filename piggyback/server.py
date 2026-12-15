@@ -233,31 +233,36 @@ def _pin_views(pins, seen):
     return views
 
 
-def _ticked(prev, now, can, done):
-    """Ticks that still hold, plus pins whose concept closed just now.
-
-    A carried tick holds only while its element still compares and is still closed.
-    """
-    kept = [pin for pin in prev["ticked"] if pin["concept"] in can and pin["concept"] not in now]
-    return kept + [pin for pin in prev["pins"] if pin["concept"] in done]
+def _ticked(prev, closed, digests):
+    """Keep old ticks before new ones. Page-level concepts have no digest on either run."""
+    return [
+        pin
+        for pin in prev["ticked"] + prev["pins"]
+        if (concept := pin["concept"]) in closed
+        and prev["anchors"].get(concept) == digests.get(concept)
+    ]
 
 
 def _compare(fps, build_fp, seen, before):
     """`before` is the last compare payload of a re-run on the same references, else None."""
     pins = gap_mod.gap(fps[0], build_fp)
     views = _pin_views(pins, seen)
-    # A pin ticks when its concept was open and still compares now; a tick holds while it compares.
-    prev = before or {"pins": [], "ticked": []}
+    prev = before or {"pins": [], "ticked": [], "anchors": {}}
     now = gap_mod.differing(pins)
-    can = gap_mod.compared(fps[0], build_fp)
-    done = ({pin["concept"] for pin in prev["pins"]} - now) & can
+    closed = gap_mod.compared(fps[0], build_fp) - now
+    digests = gap_mod.anchor_digests(build_fp)
+    # A pin that stays open across reruns still belongs to its original build element.
+    previously_open = {pin["concept"] for pin in prev["pins"]}
+    for concept in previously_open & now & digests.keys():
+        digests[concept] = prev["anchors"][concept]
     hits = defaults_mod.find(build_fp)
     payload = {
         "state": "compare",
         "reference": _view(fps[0]),
         "build": _view(build_fp),
         "pins": views,
-        "ticked": _ticked(prev, now, can, done),
+        "anchors": digests,
+        "ticked": _ticked(prev, closed, digests),
         "not_found": [_plain(pin.detail) for pin in pins if pin.number is None],
         "defaults": _default_lines(hits, seen),
         "note": NOTE,
