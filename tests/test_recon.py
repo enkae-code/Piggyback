@@ -2165,6 +2165,53 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_css_style_writes_only_publish_strings(self):
+        object_writes = (
+            "el.style.transition={duration:2}",
+            "Object.assign(el.style,{transition:{duration:2}})",
+            "Object.assign(el.style,{}, {transition:{duration:2}})",
+            "Object.assign(el,{style:{transition:{duration:2}}})",
+            "el.style.setProperty('transition',{duration:2})",
+        )
+        for source in object_writes:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+        string_writes = (
+            "el.style.transition='opacity 1s ease-in'",
+            "el.style.transition=`opacity 1s ease-in`",
+            "Object.assign(el.style,{transition:'opacity 1s ease-in'})",
+            "Object.assign(el,{style:{transition:'opacity 1s ease-in'}})",
+            "el.style.setProperty('transition','opacity 1s ease-in')",
+            "el.style.setProperty('transition',`opacity 1s ease-in`)",
+        )
+        expected = (
+            [("unknown", "duration", 1.0), ("unknown", "ease", "ease-in")],
+            0,
+            0,
+        )
+        for source in string_writes:
+            with self.subTest(string=source):
+                self.assertEqual(self.worker_rows(source), expected)
+
+        for source in (
+            "el.style.color='red'",
+            "el.style.setProperty(name,'opacity 1s ease-in')",
+            "el.style.setProperty('color','red')",
+        ):
+            with self.subTest(ignored=source):
+                self.assertEqual(self.worker_rows(source), ([], 0, 0))
+
+        self.assertEqual(
+            self.worker_rows("m.div({transition:{duration:2}})"),
+            ([("unknown", "duration", 2.0)], 0, 0),
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_css_setters_read_only_string_values(self):
         object_rhs = (
             "const x={};const el=document.createElement('div');"
