@@ -172,31 +172,39 @@ class VersionPinTests(unittest.TestCase):
                             spec = f"piggyback-design[measure]=={__version__}"
                             targets = [arg for arg in args if names_piggyback(arg)]
                             # Match in order, allowing options between subcommands.
-                            words = iter(args)
                             runner = (
                                 token == "uvx"
-                                or (token == "uv" and "tool" in words and "run" in words)
-                                or (token == "pipx" and "run" in words)
+                                or (
+                                    token == "uv"
+                                    and "tool" in args
+                                    and any(word in args for word in ("run", "install"))
+                                )
+                                or (
+                                    token == "pipx"
+                                    and any(word in args for word in ("run", "install"))
+                                )
                             )
-                            if runner and "piggyback" in words:
-                                source_options = {"--from", "--spec"}
+                            if runner and "piggyback" in args:
+                                source_options = (
+                                    {"--from"} if token in {"uv", "uvx"} else {"--spec"}
+                                )
                                 source_values = []
                                 for offset, arg in enumerate(args):
                                     option, separator, value = arg.partition("=")
                                     if option in source_options:
                                         source_values.append(
-                                            value if separator else args[offset + 1]
+                                            value
+                                            if separator
+                                            else (
+                                                args[offset + 1] if offset + 1 < len(args) else ""
+                                            )
                                         )
                                 if not targets:
                                     targets.append("piggyback")
                                 if (
-                                    source_values
-                                    and any(value != spec for value in source_values)
-                                    and not any(target != spec for target in targets)
-                                ):
-                                    bad.append(
-                                        f"{token} runner source unpinned or wrong: {invocation}"
-                                    )
+                                    len(source_values) != 1 or source_values[0] != spec
+                                ) and not any(target != spec for target in targets):
+                                    bad.append(f"{token} install unpinned or wrong: {invocation}")
                             for target in targets:
                                 if target != spec:
                                     error = f"{token} install unpinned or wrong: {invocation}"
@@ -611,6 +619,39 @@ class VersionPinTests(unittest.TestCase):
         wrong_source = "uvx --from unrelated-package --with " + spec + " piggyback doctor"
         rejected_wrong_source = readme + f"\n```sh\n{wrong_source}\n```\n"
         self.assertEqual(len(drift(rejected_wrong_source)), 2)
+
+        pinned_runners = (
+            f"uvx --from {spec} piggyback doctor",
+            f"uv tool run --from {spec} piggyback doctor",
+            f"uv tool install --from {spec} piggyback",
+            f"pipx run --spec {spec} piggyback doctor",
+            f"pipx install --spec {spec} piggyback",
+        )
+        for accepted_command in pinned_runners:
+            with self.subTest(rejects_missing_source=accepted_command):
+                accepted = readme + f"\n```sh\n{accepted_command}\n```\n"
+                self.assertEqual(drift(accepted), [])
+                rejected_command = accepted_command.replace(f"--from {spec} ", "").replace(
+                    f"--spec {spec} ", ""
+                )
+                rejected = accepted.replace(accepted_command, rejected_command, 1)
+                self.assertEqual(len(drift(rejected)), 2)
+        for command in (
+            f"uvx --from {spec} piggyback doctor",
+            f"uvx --from={spec} piggyback doctor",
+        ):
+            with self.subTest(accepts_named_source=command):
+                self.assertEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
+        missing_sources = (
+            f"uvx --with {spec} piggyback doctor",
+            f"uvx --with={spec} piggyback doctor",
+            f"uvx -w {spec} piggyback doctor",
+            f"uv tool run --with {spec} piggyback doctor",
+            f"uv tool install --with {spec} piggyback",
+        )
+        for command in missing_sources:
+            with self.subTest(rejects_dependency_instead_of_source=command):
+                self.assertEqual(len(drift(readme + f"\n```sh\n{command}\n```\n")), 2)
         command = pinned.replace(f"--with {spec}", "--with Piggyback_Design")
         with self.subTest(rejects=command):
             self.assertEqual(
