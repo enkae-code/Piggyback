@@ -1912,6 +1912,73 @@ class KitCheckTests(unittest.TestCase):
         item = {"name": "Font report", "severity": "warning", "snippet": "Source Sans Pro"}
         self.assertEqual(kit._finding(item, self.root, reference).count("Borrow conflict:"), 0)
 
+        # A negative begins from the same accepted frozen family and changes only the name.
+        reference["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        positive = {"name": "Overused font: mona sans", "severity": "warning", "snippet": ""}
+        self.assertEqual(kit._finding(positive, self.root, reference).count("Borrow conflict:"), 1)
+        negative = {**positive, "name": "Overused font: mona sans #FFF"}
+        self.assertEqual(kit._finding(negative, self.root, reference).count("Borrow conflict:"), 0)
+
+        reference["type"]["families"] = [{"value": "Source Sans", "share": 1}]
+        self.assertEqual(
+            kit._finding(
+                {**positive, "name": "Overused font: Source Sans. Pro"},
+                self.root,
+                {"type": {"families": [{"value": "Source Sans", "share": 1}]}},
+            ).count("Borrow conflict:"),
+            0,
+        )
+        self.assertEqual(
+            kit._finding(
+                {**positive, "name": "Overused font: Source Sans: Pro"},
+                self.root,
+                {"type": {"families": [{"value": "Source Sans", "share": 1}]}},
+            ).count("Borrow conflict:"),
+            0,
+        )
+        reference["type"]["families"] = [{"value": "Mona Sans", "share": 1}]
+        quoted = "Overused font: " + "x" * 90 + ", 'Mona Sans'"
+        self.assertLess(len(quoted), kit.TEXT_MAX)
+        self.assertEqual(
+            kit._finding({**positive, "name": quoted}, self.root, reference).count(
+                "Borrow conflict:"
+            ),
+            1,
+        )
+        cut = "Overused font: " + "x" * 90 + ", 'Mona Sans'" + " " * 30
+        self.assertEqual(len(kit._page_text(cut, kit.TEXT_MAX, preserve_spaces=True)), 118)
+        self.assertEqual(
+            kit._finding({**positive, "name": cut}, self.root, reference).count("Borrow conflict:"),
+            0,
+        )
+
+    def test_font_marks_keep_each_existing_family_list_source(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        cases = (
+            ({"name": "inter display", "snippet": ""}, "Inter Display", 1),
+            ({"name": "Primary font: Inter", "snippet": ""}, "Inter", 1),
+            ({"name": "Font report", "snippet": "Primary font: Inter"}, "Inter", 1),
+            ({"name": "Font report", "snippet": "font-family: Inter, serif"}, "Inter", 1),
+        )
+        for item, family, expected in cases:
+            with self.subTest(item=item, expected=expected):
+                output = kit._finding(
+                    {"severity": "warning", "file": "index.html", **item},
+                    self.root,
+                    {"type": {"families": [{"value": family, "share": 1}]}},
+                )
+                self.assertEqual(output.count("Borrow conflict:"), expected)
+
+        inside_string = {
+            "name": "Font report",
+            "severity": "warning",
+            "file": "index.html",
+            "snippet": "it's here; font-family: Inter, serif",
+        }
+        self.assertEqual(
+            kit._finding(inside_string, self.root, reference).count("Borrow conflict:"), 0
+        )
+
     def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
         shared = (
             "Ship faster with one design kit for every page you build, "
@@ -2463,7 +2530,7 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertIn("Borrow conflict:", output)
 
-    def test_font_mark_treats_a_dot_followed_by_space_as_a_boundary(self):
+    def test_font_mark_does_not_split_at_a_dot_followed_by_space(self):
         reference = {"type": {"families": [{"value": "Arial", "share": 1}]}}
         output = kit._finding(
             {
@@ -2475,7 +2542,7 @@ class KitCheckTests(unittest.TestCase):
             self.root,
             reference,
         )
-        self.assertIn("Borrow conflict:", output)
+        self.assertNotIn("Borrow conflict:", output)
 
     def test_borrow_marks_use_redacted_finding_text(self):
         reference = {
@@ -2511,8 +2578,8 @@ class KitCheckTests(unittest.TestCase):
             ("a" * 113 + ": Inter Display", False),
             ("a" * 112 + ": Inter.Display", False),
             ("Primary font: Inter", True),
-            ("Primary font: Inter.", True),
-            ("Primary font: Inter. Body: Arial", True),
+            ("Primary font: Inter.", False),
+            ("Primary font: Inter. Body: Arial", False),
             ("Primary font: Inter Display", False),
             ("Primary font is Inter", False),
         )
