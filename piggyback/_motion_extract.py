@@ -612,6 +612,7 @@ class _Scan:
         self.optional = {}
         self.optional_skips = {}
         self.candidate = None
+        self.css_fields = set()
 
     def fields(self, group):
         first = i = group + 1
@@ -1085,15 +1086,55 @@ class _Scan:
         elif self.call_has_options(name, args):
             self.call_method(i, name, args)
 
+    def css_text(self, i):
+        word = self.w[i]
+        if word == "`" and i:
+            start = self.at[i - 1] + len(self.w[i - 1])
+            end = self.at[i]
+            raw = self.text[start + 1 : end] if self.text[start : start + 1] == "`" else None
+            pos = start + 1
+        else:
+            raw = word[1:-1] if word.startswith(('"', "'")) else None
+            pos = self.at[i] + 1
+        return (None, pos) if raw is not None and "${" in raw else (raw, pos)
+
     def css(self, i, key):
-        raw = _string(self.w[i])
-        parts = _css_parts(raw, key) if raw and len(raw) <= 512 else []
+        raw, pos = self.css_text(i)
+        parts = _css_parts(raw, key) if raw is not None and len(raw) <= 512 else []
         if not parts or not all(valid_value(p, v, u) for p, v, u, _, _ in parts):
             self.missed += 1
             return
-        pos = self.at[i] + 1
         for p, v, u, a, b in parts:
             self.emit("unknown", p, v, u, pos + a, pos + b)
+
+    def style_target(self, arg):
+        a, b = arg
+        return b - a >= 3 and self.w[b - 2 : b] == [".", "style"]
+
+    def object_assign_style(self, args):
+        if len(args) < 2 or not self.style_target(args[0]):
+            return
+        for a, b in args[1:]:
+            if not self.object(a, b):
+                continue
+            for key, value, _ in self.items(a):
+                if key in {"transition", "animation"}:
+                    self.css(value, key)
+                    self.css_fields.add(value - 2)
+
+    def set_property(self, args):
+        if len(args) < 2:
+            return
+        name = args[0]
+        key = (
+            _literal_key(
+                self.text[self.at[name[0]] : self.at[name[1] - 1] + len(self.w[name[1] - 1])]
+            )
+            if name[1] == name[0] + 1
+            else None
+        )
+        if key in {"transition", "animation"}:
+            self.css(args[1][0], key)
 
     def style_field(self, i):
         if self.w[i + 1] == "=":
@@ -1105,25 +1146,35 @@ class _Scan:
             and any(a == i + 2 for _, a, _ in self.items(owner))
         )
 
+    def style_value_object(self, owner):
+        parent = self.parents.get(owner)
+        if parent is None or self.w[parent] != "{":
+            return False
+        return any(key == "style" and a == owner for key, a, _ in self.items(parent))
+
+    def style_object_setting(self, i, key, value):
+        owner = self.owners.get(i)
+        if owner is not None and self.style_value_object(owner):
+            self.css(value, key)
+        elif key == "transition" and self.w[self.ends[value] + 1 : self.ends[value] + 2] in (
+            [","],
+            ["}"],
+            ["]"],
+        ):
+            self.motion_props(value, "unknown")
+
     def setting(self, i, key):
-        if not self.style_field(i):
+        if i in self.css_fields or not self.style_field(i):
             return
         value = i + 2
         css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]
-        if css_assignment and self.w[value + 1 : value + 2] in (
-            [],
-            [","],
-            ["}"],
-            [";"],
-            [")"],
-            ["]"],
-        ):
-            self.css(value, key)
-        elif css_assignment:
-            self.missed += 1
-        elif self.w[value] == "{" and key == "transition":
-            if self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"], ["]"]):
-                self.motion_props(value, "unknown")
+        if css_assignment:
+            if self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"], ["]"]):
+                self.css(value, key)
+            else:
+                self.missed += 1
+        elif self.w[value] == "{" and key in {"transition", "animation"}:
+            self.style_object_setting(i, key, value)
         elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"], ["]"]):
             self.css(value, key)
         else:
@@ -1325,11 +1376,22 @@ class _Scan:
             return i + 1
         return i + 3 if self.w[i + 1 : i + 4] == ["?", ".", "("] else None
 
+    def read_css_call(self, i, key, paren):
+        if paren is None:
+            return
+        args = list(self.fields(paren))
+        if key == "assign" and i >= 2 and self.w[i - 2 : i] == ["Object", "."]:
+            self.object_assign_style(args)
+        elif key == "setProperty" and i >= 2 and self.w[i - 2 : i] == ["style", "."]:
+            self.set_property(args)
+
     def read_candidate(self, i, word):
         key = _string(word) or word
         paren = self.call_paren(i)
+        self.read_css_call(i, key, paren)
         if paren is not None and self.is_call(i, word):
             self.call(i, word, paren)
+
         elif (paren := self.indirect_scroll(i, word)) is not None:
             self.call(i, word, paren)
         elif (
