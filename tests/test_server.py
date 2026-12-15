@@ -284,7 +284,8 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("nav_type", {pin["concept"] for pin in first["pins"]})
         # Run 2: the heading now matches and the nav has vanished from the build.
         build = copy.deepcopy(build)
-        build["anchors"]["heading"] = copy.deepcopy(ref["anchors"]["heading"])
+        for metric in ("font_size", "line_height", "letter_spacing"):
+            build["anchors"]["heading"][metric] = ref["anchors"]["heading"][metric]
         del build["anchors"]["nav"]
         self.use_build(build)
         status, second = self.post_measure({**body, "rerun": True})
@@ -353,7 +354,8 @@ class ScreenTests(unittest.TestCase):
         self.use_build(build)
         self.post_measure(body)  # run 1: the heading differs
         build = copy.deepcopy(build)
-        build["anchors"]["heading"] = copy.deepcopy(ref["anchors"]["heading"])
+        for metric in ("font_size", "line_height", "letter_spacing"):
+            build["anchors"]["heading"][metric] = ref["anchors"]["heading"][metric]
         self.use_build(build)
         _, second = self.post_measure({**body, "rerun": True})
         self.assertEqual([pin["concept"] for pin in second["ticked"]], ["heading_type"])
@@ -361,6 +363,80 @@ class ScreenTests(unittest.TestCase):
         self.use_build(build)
         _, third = self.post_measure({**body, "rerun": True})
         self.assertEqual(third["ticked"], [])
+
+    def _screen_ticks(self, build, open_concepts, *, rerun=True):
+        self.use_build(build)
+        body = {"references": ["https://example.com"], "build": "http://localhost:3000"}
+        status, data = self.post_measure({**body, "rerun": rerun})
+        self.assertEqual(status, 200)
+        self.assertEqual([pin["concept"] for pin in data["pins"]], open_concepts)
+        return [pin["concept"] for pin in data["ticked"]]
+
+    def test_same_heading_fixed_ticks_but_replacement_does_not(self):
+        build = fp.load(FIXTURES / "build.json")
+        fixed = copy.deepcopy(build)
+        heading = fp.load(FIXTURES / "ref.json")["anchors"]["heading"]
+        heading["text"] = build["anchors"]["heading"]["text"]
+        fixed["anchors"]["heading"] = heading
+        other = ["accent", "container", "motion_only_one_page", "motion_only_one_page"]
+        opened = ["heading_type", *other]
+        self.assertEqual(self._screen_ticks(build, opened, rerun=False), [])
+        self.assertEqual(self._screen_ticks(fixed, other), ["heading_type"])
+
+        for change in (
+            {"path": "body>main>section:nth-of-type(9)>h1", "text": "A different heading"},
+            {"path": "html:1>body:1>main:1>h1:1"},
+            {"text": "A different heading"},
+            {"tag": "h2"},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(self._screen_ticks(build, opened, rerun=False), [])
+                fixed["anchors"]["heading"] = {**heading, **change}
+                self.assertEqual(self._screen_ticks(fixed, other), [])
+
+    def test_carried_ticks_drop_only_for_replaced_build_anchors(self):
+        fixed = fp.load(FIXTURES / "ref.json")
+        for name, anchor in fixed["anchors"].items():
+            fixed["anchors"][name] = fp.page_fields(anchor, fp.ANCHOR_FIELDS)
+        build = copy.deepcopy(fixed)
+        for anchor in build["anchors"].values():
+            anchor["font_size"] = "30px"
+        build["container_width"] = 1280
+        concepts = ["heading_type", "body_type", "button_type", "nav_type", "card_type"]
+        opened = [*concepts, "container"]
+        replacement = fp.page_fields({"text": "Replacement"}, fp.ANCHOR_FIELDS)
+        for name, (_, concept) in gap_mod.ANCHORS.items():
+            with self.subTest(anchor=name):
+                self.assertEqual(self._screen_ticks(build, opened, rerun=False), [])
+                self.assertEqual(self._screen_ticks(fixed, []), opened)
+                self.assertEqual(self._screen_ticks(fixed, []), opened)
+                changed = copy.deepcopy(fixed)
+                changed["anchors"][name]["text_digest"] = replacement["text_digest"]
+                remaining = [c for c in opened if c != concept]
+                self.assertEqual(self._screen_ticks(changed, []), remaining)
+
+    def test_page_and_motion_ticks_survive_a_heading_replacement(self):
+        fixed = fp.load(FIXTURES / "ref.json")
+        build = copy.deepcopy(fixed)
+        build["palette"]["accent_share"] = 0.19
+        build["container_width"] = 1280
+        build["motion"] = []
+        opened = ["accent", "container", "motion_total", "motion_only_one_page"]
+        self.assertEqual(self._screen_ticks(build, opened, rerun=False), [])
+        self.assertEqual(self._screen_ticks(fixed, []), opened)
+        fixed["anchors"]["heading"]["text"] = "Replacement"
+        self.assertEqual(self._screen_ticks(fixed, []), opened)
+
+    def test_still_open_pin_keeps_the_opening_heading_identity(self):
+        build = fp.load(FIXTURES / "ref.json")
+        heading = build["anchors"]["heading"]
+        size = heading["font_size"]
+        heading["font_size"] = "36px"
+        self.assertEqual(self._screen_ticks(build, ["heading_type"], rerun=False), [])
+        heading["text"] = "Replacement"
+        self.assertEqual(self._screen_ticks(build, ["heading_type"]), [])
+        heading["font_size"] = size
+        self.assertEqual(self._screen_ticks(build, []), [])
 
     def test_a_measured_reference_drops_the_last_compare(self):
         self.screen.last_compare = {"state": "compare", "pins": [], "ticked": [{"concept": "x"}]}
