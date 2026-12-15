@@ -260,7 +260,6 @@ class CleanInstallParsingTests(unittest.TestCase):
         changes = [
             ("\u2028\u2028", "non-writer separator"),
             ("\u2029", "paragraph separator"),
-            ("\r", "lone carriage return"),
             ("\v", "vertical tab"),
             ("\f", "form feed"),
             ("\x1c", "file separator"),
@@ -282,6 +281,17 @@ class CleanInstallParsingTests(unittest.TestCase):
                     text.encode(), url, False, plugs=False
                 )
                 self.assertEqual(result, ["check-validation"])
+        lone_carriage_return = valid.replace(
+            "No differences above the thresholds.",
+            "\rNo differences above the thresholds.",
+            1,
+        )
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                lone_carriage_return.encode(), url, False, plugs=False
+            ),
+            ["check-validation"],
+        )
 
     def test_check_validation_requires_matched_in_build_in_writer_position(self):
         url = "https://example.test/"
@@ -1728,6 +1738,37 @@ Stop: no actionable gaps remain.
             pins=[gap_mod.Pin(1, "motion_reach", "Still open: nav_type", None, None)],
         )
         self.assertEqual(validate(page_text), [])
+
+    def test_no_differences_sentence_must_be_the_only_visible_difference_row(self):
+        url = "http://127.0.0.1:41827/"
+        accepted = _writer_check(
+            url,
+            [],
+            0,
+            "not run: impeccable not found",
+            pins=[
+                gap_mod.Pin(
+                    None, None, "Navigation: not found on the build — can't compare", None, None
+                )
+            ],
+        )
+        genuine_empty = _writer_check(url, [], 0, "not run: impeccable not found")
+
+        def validate(text):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), url, windows=False, plugs=False
+            )
+
+        self.assertEqual(validate(accepted), [])
+        self.assertEqual(validate(genuine_empty), [])
+        changed = accepted.replace(
+            gap_mod.DIFFERENCES_HEADING + "\n\n",
+            gap_mod.DIFFERENCES_HEADING
+            + "\n\nNo differences above the thresholds.\n"
+            + "- Navigation: not found on the build — can't compare\n",
+            1,
+        )
+        self.assertEqual(validate(changed), ["check-validation"])
 
     def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
         url = "http://127.0.0.1:41827/"
@@ -3251,7 +3292,6 @@ Stop: no actionable gaps remain.
         self.assertIn("64 of 65 listed.", capped)
         self.assertEqual(validate(windows_valid, windows=True), [])
 
-        section = "## Differences (build → reference)\n\nNo differences above the thresholds.\n"
         impeccable = valid.index("## Impeccable detect")
         page_data = valid.index("```page-data", impeccable)
         end_fence = valid.index("```", page_data + len("```page-data"))
@@ -3270,9 +3310,6 @@ Stop: no actionable gaps remain.
             ).replace(stop_line, stop_line + "\n" + finding_block, 1),
             "second terminal": lambda text: text.replace(stop_line, stop_line + "\nNext: done.", 1),
             "Linux terminal removed": lambda text: text.replace(stop_line + "\n", "", 1),
-            "empty Differences body": lambda text: text.replace(
-                section, "## Differences (build → reference)\n\n", 1
-            ),
             "impossible counts": lambda text: text.replace(
                 count_line, count_line.replace("All 1", "All 2"), 1
             ),
