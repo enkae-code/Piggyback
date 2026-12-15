@@ -856,17 +856,27 @@ def _displayed_offset(text):
     return fingerprints.page_text_leading_offset(text)
 
 
+def _colour_scan_text(candidate, offset):
+    return candidate[: min(len(candidate), offset + TEXT_MAX + 64)]
+
+
 def _colour_marks(colour_text, colours):
     """Mark complete reference colours that survive each field's display cut."""
     pattern = (
         r"#[0-9a-fA-F]{3,8}(?![0-9A-Za-z_\\\-]|[^\x00-\x7f])|"
         r"(?<![0-9A-Za-z_\-\x80-\U0010ffff])(?<!#)(?<!\\)(?<!\\.)rgba?\([^)]*\)"
     )
+    offsets = {
+        candidate: _displayed_offset(candidate) for candidate in {item[1] for item in colour_text}
+    }
+    bounded = {
+        candidate: _colour_scan_text(candidate, offset) for candidate, offset in offsets.items()
+    }
     marked = dict.fromkeys(
         colour
         for shown, candidate in colour_text
-        for match in re.finditer(pattern, candidate, re.I | re.A)
-        if match.end() - _displayed_offset(candidate) <= TEXT_MAX
+        for match in re.finditer(pattern, bounded[candidate], re.I | re.A)
+        if match.end() - offsets[candidate] <= TEXT_MAX
         if (colour := _colour(match.group())) in colours
     )
     return [

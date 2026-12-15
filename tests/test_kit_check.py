@@ -3175,3 +3175,25 @@ class TextRedactionTests(unittest.TestCase):
         self.assertNotIn(home, out)
         self.assertNotIn("/var/x", out)
         self.assertNotIn("notes", out)
+
+    def test_colour_scan_computes_one_offset_and_bounds_each_field(self):
+        field = "#fff " * 400
+        offset = kit._displayed_offset(field)
+        colour_text = [(field, field)] * 19
+        scanned = []
+        original_finditer = re.finditer
+
+        def record_scan(pattern, text, *args, **kwargs):
+            scanned.append(text)
+            return original_finditer(pattern, text, *args, **kwargs)
+
+        with (
+            mock.patch.object(kit, "_displayed_offset", wraps=kit._displayed_offset) as displayed,
+            mock.patch.object(kit.re, "finditer", side_effect=record_scan),
+        ):
+            kit._colour_marks(colour_text, {"#fff": "#fff"})
+        self.assertEqual(displayed.call_count, 1)
+        self.assertEqual(len(scanned), 19)
+        self.assertTrue(
+            all(len(text) <= min(len(field), offset + kit.TEXT_MAX + 64) for text in scanned)
+        )
