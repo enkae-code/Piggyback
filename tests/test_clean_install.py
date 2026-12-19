@@ -3292,6 +3292,7 @@ Stop: no actionable gaps remain.
         self.assertIn("64 of 65 listed.", capped)
         self.assertEqual(validate(windows_valid, windows=True), [])
 
+        section = "## Differences (build → reference)\n\nNo differences above the thresholds.\n"
         impeccable = valid.index("## Impeccable detect")
         page_data = valid.index("```page-data", impeccable)
         end_fence = valid.index("```", page_data + len("```page-data"))
@@ -3310,6 +3311,9 @@ Stop: no actionable gaps remain.
             ).replace(stop_line, stop_line + "\n" + finding_block, 1),
             "second terminal": lambda text: text.replace(stop_line, stop_line + "\nNext: done.", 1),
             "Linux terminal removed": lambda text: text.replace(stop_line + "\n", "", 1),
+            "empty Differences body": lambda text: text.replace(
+                section, "## Differences (build → reference)\n\n", 1
+            ),
             "impossible counts": lambda text: text.replace(
                 count_line, count_line.replace("All 1", "All 2"), 1
             ),
