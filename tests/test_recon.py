@@ -2092,6 +2092,9 @@ raise SystemExit(main())
             '"null?.a"' + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
         )
         source = "null?.a" + ".m(gsap.to('.box',opts))" * calls + ";gsap.to('.z',{duration:2})"
+        nested_calls = 1_500
+        nested_source = "f(gsap.to('.b',o)," * nested_calls + "0" + ")" * nested_calls
+        skipped_nested_source = "null?.(" + nested_source + ")"
         scan = _Scan(source)
         groups = sum(word in ("(", "[") for word in scan.w)
         original = _Scan.rejects_optional_bracket
@@ -2124,6 +2127,16 @@ raise SystemExit(main())
         self.assertEqual(missed, 6000)
         self.assertLessEqual(walked, 2 * groups)
         self.assertLessEqual(visits, 4 * len(scan.w))
+
+        for nested_input in (nested_source, skipped_nested_source):
+            nested_scan = _Scan(nested_input)
+            nested_groups = sum(word in ("(", "[") for word in nested_scan.w)
+            walked = 0
+            with patch.object(_motion_extract._Scan, "rejects_optional_bracket", counted):
+                nested_rows, nested_missed = nested_scan.run()
+            self.assertEqual(nested_rows, [])
+            self.assertEqual(nested_missed, nested_calls)
+            self.assertLessEqual(walked, 2 * nested_groups)
 
     @unittest.skipIf(
         sys.platform == "win32",
