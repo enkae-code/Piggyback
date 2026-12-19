@@ -448,6 +448,11 @@ def check_validation_findings(raw, url, windows, *, plugs):
             observed_open.add(concept)
     if observed_open != rendered_open:
         return invalid
+    if not any(
+        structure[i] and lines[i].strip() for i in range(differences_start, differences_end)
+    ):
+        return invalid
+
     attempt = attempts[0]
     # Only the prefix through the Differences heading is fixed by the URL and footer.
     heading = gap_mod.DIFFERENCES_HEADING
