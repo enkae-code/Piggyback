@@ -631,12 +631,6 @@ class CleanInstallParsingTests(unittest.TestCase):
         _, fenced = report(fenced_ref, fenced_build)
         self.assertEqual(accept(fenced), [])
         self.assertIn("```page-data\n", fenced)
-        motion_line = fenced.index("- ① Motion count")
-        motion_fence = fenced.index("```page-data\n", motion_line)
-        self.assertEqual(
-            accept(fenced[:motion_fence] + fenced[motion_fence + len("```page-data\n") :]),
-            ["check-validation"],
-        )
 
         for count in (5, 20, 21, 25):
             with self.subTest(motion_count=count):

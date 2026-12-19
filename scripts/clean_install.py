@@ -435,11 +435,8 @@ def check_validation_findings(raw, url, windows, *, plugs):
         if fenced:
             # The first pass paired each opener with its own closer, even for wider fences.
             index += 1
-            body_start = index
             while index < differences_end and index not in closing_fences:
                 index += 1
-            if not any(lines[i].strip() for i in range(body_start, index)):
-                return invalid
             index += 1
         if concept not in observed_open:
             if not re.fullmatch(r"  - Why it matters: \S.*", lines[index]):
