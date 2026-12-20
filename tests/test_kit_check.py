@@ -1947,10 +1947,21 @@ class KitCheckTests(unittest.TestCase):
         )
         cut = "Overused font: " + "x" * 90 + ", 'Mona Sans'" + " " * 30
         self.assertEqual(len(kit._page_text(cut, kit.TEXT_MAX, preserve_spaces=True)), 118)
+        # The rule says "padding is not a cut": this visible item is complete.
         self.assertEqual(
             kit._finding({**positive, "name": cut}, self.root, reference).count("Borrow conflict:"),
-            0,
+            1,
         )
+        for closing_column in (119, 120, 121):
+            name = "Overused font: " + "x" * 90 + ", 'Mona Sans'"
+            name = name[: closing_column - 1] + "'" + "x" * (kit.TEXT_MAX + 5)
+            with self.subTest(closing_column=closing_column):
+                self.assertEqual(
+                    kit._finding({**positive, "name": name}, self.root, reference).count(
+                        "Borrow conflict:"
+                    ),
+                    0,
+                )
 
     def test_font_marks_keep_each_existing_family_list_source(self):
         reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
@@ -1978,6 +1989,54 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(
             kit._finding(inside_string, self.root, reference).count("Borrow conflict:"), 0
         )
+
+    def test_font_lists_use_strict_quote_aware_item_grammar(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        accepted = "font-family: Inter, serif"
+        self.assertEqual(
+            kit._finding({"name": "Font report", "snippet": accepted}, self.root, reference).count(
+                "Borrow conflict:"
+            ),
+            1,
+        )
+        for snippet in (
+            'font-family: Inter, "Display',
+            'font-family: "Display; Text", Inter',
+            'font-family: Inter, foo"bar, serif',
+            "font-family: Inter, @serif",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(
+                    kit._finding(
+                        {"name": "Font report", "snippet": snippet}, self.root, reference
+                    ).count("Borrow conflict:"),
+                    0,
+                )
+
+        for label in (
+            "  font-family: Inter, serif",
+            "Primary font: Inter ",
+            " Overused font: Inter",
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    kit._finding(
+                        {"name": "Font report", "snippet": label}, self.root, reference
+                    ).count("Borrow conflict:"),
+                    1,
+                )
+
+    def test_font_parser_work_is_linear_per_field(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        text = ";font-family: Inter" * 64
+        with (
+            mock.patch("piggyback.kit._displayed_offset", wraps=kit._displayed_offset) as offset,
+            mock.patch("piggyback.kit._page_text", wraps=kit._page_text) as page_text,
+        ):
+            output = kit._finding({"name": "Font report", "snippet": text}, self.root, reference)
+        self.assertEqual(output.count("Borrow conflict:"), 1)
+        self.assertEqual(offset.call_count, 2)
+        self.assertEqual(page_text.call_count, 2)
 
     def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
         shared = (
