@@ -1,8 +1,199 @@
+import copy
+import hashlib
 import re
 import unittest
 
 from piggyback import fingerprint as fp
 from piggyback import gap as gap_mod
+
+# clerk.com (piggyback-evidence wo25-offset/new), boxes left out: one row whose duration is not a
+# number, so the projection cuts it, next to rows it could not be.
+CLERK_MOTION = (
+    {"kind": "animation", "duration": {}, "delay": 0, "easing": "linear", "props": [], "count": 1},
+    *(
+        {
+            "kind": "animation",
+            "duration": duration,
+            "delay": delay,
+            "easing": "linear",
+            "props": ["translate"],
+            "count": 1,
+        }
+        for duration, delay in ((100000, -40000), (57000, -10000), (44000, -30000))
+    ),
+    {
+        "kind": "waapi",
+        "duration": 300,
+        "delay": 0,
+        "easing": "ease-out",
+        "props": ["transform"],
+        "count": 1,
+    },
+)
+# www.framer.com (same capture): 100 stops, 2,682 characters, on six of its eight motion rows.
+FRAMER_SPRING = (
+    "linear(0 0%, 0.0041 1.0101010101010102%, 0.0154 2.0202020202020203%, "
+    "0.0326 3.0303030303030303%, 0.0545 4.040404040404041%, 0.0802 5.050505050505051%, "
+    "0.1088 6.060606060606061%, 0.1396 7.070707070707072%, 0.172 8.080808080808081%, "
+    "0.2054 9.090909090909092%, 0.2395 10.101010101010102%, 0.2738 11.111111111111112%, "
+    "0.308 12.121212121212123%, 0.3419 13.131313131313133%, 0.3752 14.141414141414144%, "
+    "0.4078 15.151515151515154%, 0.4396 16.161616161616163%, 0.4704 17.171717171717173%, "
+    "0.5001 18.181818181818183%, 0.5288 19.191919191919194%, 0.5563 20.202020202020204%, "
+    "0.5827 21.212121212121215%, 0.6079 22.222222222222225%, 0.6319 23.232323232323235%, "
+    "0.6547 24.242424242424246%, 0.6764 25.252525252525256%, 0.6969 26.262626262626267%, "
+    "0.7164 27.272727272727277%, 0.7348 28.282828282828287%, 0.7522 29.292929292929298%, "
+    "0.7686 30.303030303030308%, 0.784 31.31313131313132%, 0.7985 32.323232323232325%, "
+    "0.8122 33.333333333333336%, 0.825 34.343434343434346%, 0.837 35.35353535353536%, "
+    "0.8483 36.36363636363637%, 0.8588 37.37373737373738%, 0.8687 38.38383838383839%, "
+    "0.8779 39.3939393939394%, 0.8866 40.40404040404041%, 0.8946 41.41414141414142%, "
+    "0.9022 42.42424242424243%, 0.9092 43.43434343434344%, 0.9157 44.44444444444445%, "
+    "0.9218 45.45454545454546%, 0.9275 46.46464646464647%, 0.9328 47.47474747474748%, "
+    "0.9377 48.48484848484849%, 0.9423 49.4949494949495%, 0.9466 50.50505050505051%, "
+    "0.9505 51.51515151515152%, 0.9542 52.52525252525253%, 0.9576 53.53535353535354%, "
+    "0.9608 54.545454545454554%, 0.9637 55.555555555555564%, 0.9664 56.565656565656575%, "
+    "0.969 57.575757575757585%, 0.9713 58.585858585858595%, 0.9735 59.595959595959606%, "
+    "0.9755 60.606060606060616%, 0.9774 61.61616161616163%, 0.9791 62.62626262626264%, "
+    "0.9807 63.63636363636365%, 0.9822 64.64646464646465%, 0.9836 65.65656565656566%, "
+    "0.9848 66.66666666666667%, 0.986 67.67676767676768%, 0.9871 68.68686868686869%, "
+    "0.9881 69.6969696969697%, 0.989 70.70707070707071%, 0.9899 71.71717171717172%, "
+    "0.9906 72.72727272727273%, 0.9914 73.73737373737374%, 0.9921 74.74747474747475%, "
+    "0.9927 75.75757575757576%, 0.9932 76.76767676767678%, 0.9938 77.77777777777779%, "
+    "0.9943 78.7878787878788%, 0.9947 79.7979797979798%, 0.9951 80.80808080808082%, "
+    "0.9955 81.81818181818183%, 0.9959 82.82828282828284%, 0.9962 83.83838383838385%, "
+    "0.9965 84.84848484848486%, 0.9968 85.85858585858587%, 0.997 86.86868686868688%, "
+    "0.9973 87.87878787878789%, 0.9975 88.8888888888889%, 0.9977 89.89898989898991%, "
+    "0.9979 90.90909090909092%, 0.998 91.91919191919193%, 0.9982 92.92929292929294%, "
+    "0.9983 93.93939393939395%, 0.9985 94.94949494949496%, 0.9986 95.95959595959597%, "
+    "0.9987 96.96969696969698%, 0.9988 97.979797979798%, 0.9989 98.98989898989899%, "
+    "1 100%)"
+)
+FRAMER_MOTION = (
+    {
+        "kind": "waapi",
+        "duration": 400,
+        "delay": 0,
+        "easing": "linear",
+        "props": ["opacity"],
+        "count": 2,
+    },
+    {
+        "kind": "waapi",
+        "duration": 1000,
+        "delay": 0,
+        "easing": "linear",
+        "props": ["opacity"],
+        "count": 1,
+    },
+    *(
+        {
+            "kind": "waapi",
+            "duration": 1000,
+            "delay": delay,
+            "easing": FRAMER_SPRING,
+            "props": ["opacity"],
+            "count": 1,
+        }
+        for delay in (400, 500, 600, 700, 800, 900)
+    ),
+)
+
+
+def motion(rows):
+    return {"motion": fp.page_fields(copy.deepcopy(list(rows)), fp.CAPTURE_FIELDS["motion"])}
+
+
+def attempts(ref, first, second):
+    """Two checks against one frozen reference: what the second records as fixed."""
+    before = gap_mod.differing(gap_mod.gap(ref, first))
+    now = gap_mod.differing(gap_mod.gap(ref, second))
+    return before, gap_mod.fixed(before, now, ref, second)
+
+
+def bumped(rows, index, **changes):
+    return [{**row, **changes} if i == index else row for i, row in enumerate(rows)]
+
+
+class RecordedMotionFixTests(unittest.TestCase):
+    """A cut row withholds fix credit only from signatures it could match (round 45, B18)."""
+
+    def test_clerk_reach_fix_next_to_an_unrelated_cut_row_is_recorded(self):
+        ref = motion(CLERK_MOTION)
+        self.assertTrue(ref["motion"][0]["lossy"])
+        before, fixed = attempts(
+            ref, motion(bumped(CLERK_MOTION, 1, count=2)), motion(CLERK_MOTION)
+        )
+        self.assertEqual(before, {"motion_reach"})
+        self.assertEqual(fixed, {"motion_reach"})
+        restored = gap_mod.gap(ref, motion(CLERK_MOTION))
+        self.assertEqual(sum("it could match weren't compared" in p.detail for p in restored), 2)
+
+    def test_clerk_one_page_fix_next_to_an_unrelated_cut_row_is_recorded(self):
+        ref = motion(CLERK_MOTION)
+        before, fixed = attempts(ref, motion(CLERK_MOTION[:4]), motion(CLERK_MOTION))
+        self.assertEqual(before, {"motion_only_one_page", "motion_total"})
+        self.assertEqual(fixed, {"motion_only_one_page", "motion_total"})
+
+    def test_clerk_pin_a_build_cut_row_could_match_is_not_fixed(self):
+        ref = motion(CLERK_MOTION)
+        cut_reach = motion(bumped(CLERK_MOTION, 1, duration={}))
+        cut_absent = motion(bumped(CLERK_MOTION, 4, duration={}))
+        self.assertTrue(cut_reach["motion"][1]["lossy"])
+        for name, first, second, concept in (
+            ("reach", motion(bumped(CLERK_MOTION, 1, count=2)), cut_reach, "motion_reach"),
+            ("absent in build", motion(CLERK_MOTION[:4]), cut_absent, "motion_only_one_page"),
+        ):
+            with self.subTest(name=name):
+                before, fixed = attempts(ref, first, second)
+                self.assertIn(concept, before)
+                self.assertNotIn(concept, fixed)
+                self.assertNotIn(concept, gap_mod.compared(ref, second))
+
+    def test_clerk_build_only_signature_turned_into_a_cut_row_is_not_fixed(self):
+        ref = motion(CLERK_MOTION)
+        extra = {**CLERK_MOTION[4], "props": ["opacity"]}
+        before, fixed = attempts(
+            ref,
+            motion([*CLERK_MOTION, extra]),
+            motion([*CLERK_MOTION, {**extra, "duration": {}}]),
+        )
+        self.assertIn("motion_only_one_page", before)
+        self.assertNotIn("motion_only_one_page", fixed)
+
+    def test_cut_rows_alone_stay_uncomparable(self):
+        ref = motion(CLERK_MOTION[:1])
+        self.assertFalse(
+            {"motion_only_one_page", "motion_reach"}
+            & gap_mod.compared(ref, motion(CLERK_MOTION[:1]))
+        )
+
+
+class RecordedLongEasingRenderTests(unittest.TestCase):
+    """A shortened easing is a labelled preview with an id from the full value (round 45, B19)."""
+
+    def test_framer_springs_sharing_their_first_256_characters_render_distinct(self):
+        changed = FRAMER_SPRING.replace("0.9989 98.98989898989899%", "0.9990 98.98989898989899%")
+        self.assertEqual(changed[:256], FRAMER_SPRING[:256])
+        self.assertNotEqual(changed, FRAMER_SPRING)
+        ref = motion(FRAMER_MOTION)
+        build = motion(bumped(FRAMER_MOTION, 2, easing=changed))
+        self.assertEqual(build["motion"][2]["easing"], changed)
+        rendered = gap_mod.render(gap_mod.gap(ref, build))
+        lines = [line for line in rendered.splitlines() if line.startswith("easing")]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(set(lines)), 2)
+        for easing in (FRAMER_SPRING, changed):
+            digest = hashlib.sha256(easing.encode()).hexdigest()[:12]
+            self.assertEqual(
+                [line for line in lines if digest in line],
+                [f"easing preview, first 256 of 2682 characters, sha256 {digest}: {easing[:256]}…"],
+            )
+        fences = re.findall(r"(?m)^```page-data\n.*?^```$", rendered, re.DOTALL)
+        self.assertEqual(sum(fence.count("easing preview") for fence in fences), 2)
+        self.assertNotIn("easing preview", re.sub(r"(?ms)^```page-data\n.*?^```$", "", rendered))
+
+    def test_easing_at_the_preview_limit_renders_whole_and_unlabelled(self):
+        easing = FRAMER_SPRING[:255] + ")"
+        self.assertEqual(gap_mod._signature_easing((None, (), 0, 0, easing)), "easing: " + easing)
 
 
 def still(count):
@@ -201,8 +392,9 @@ class CappedMotionTests(unittest.TestCase):
                 self.assertFalse(any(pin.concept == "motion_only_one_page" for pin in pins))
                 notices = [pin for pin in pins if "it could match weren't compared" in pin.detail]
                 self.assertEqual(len(notices), 2)
-                self.assertFalse(
-                    {"motion_only_one_page", "motion_reach"} & gap_mod.compared(ref, build)
+                # The transition row still compares, so the concepts do (round 45, B18).
+                self.assertTrue(
+                    {"motion_only_one_page", "motion_reach"} <= gap_mod.compared(ref, build)
                 )
 
     def test_rows_differing_only_in_a_lost_field_never_compare_equal(self):
