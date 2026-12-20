@@ -2674,6 +2674,65 @@ raise SystemExit(main())
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
 
     @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_animate_options_follow_the_two_tier_rule(self):
+        # Round 46, B22: animate()'s own options take B6's tiers. An `animate` imported from
+        # Motion is tier S (seconds, no cutoff); any other animate() is tier W (< 10 only).
+        moofx = "moofx(nodes).animate('background-color', '#ffa', {duration: 500})"
+        published = (
+            (
+                "S framer-motion 500",
+                "import {animate} from 'framer-motion'; animate(el,{opacity:1},{duration:500})",
+                [("unknown", "duration", 500.0)],
+            ),
+            (
+                "S motion 0.5",
+                "import {animate} from 'motion'; animate(el,{opacity:1},{duration:0.5})",
+                [("unknown", "duration", 0.5)],
+            ),
+            (
+                "S motion/react minified 120",
+                'import{stagger,animate}from"motion/react";animate(el,{x:1},{duration:120})',
+                [("unknown", "duration", 120.0)],
+            ),
+            (
+                "S default and named, delay 200",
+                "import m,{animate} from 'motion';animate(el,{x:1},{duration:0.3,delay:200})",
+                [("unknown", "duration", 0.3), ("unknown", "delay", 200.0)],
+            ),
+            (
+                "W bare 0.4",
+                "animate(el,{opacity:1},{duration:0.4})",
+                [("unknown", "duration", 0.4)],
+            ),
+            ("W bare 9.5", "animate(el,{x:1},{duration:9.5})", [("unknown", "duration", 9.5)]),
+        )
+        for name, source, expected in published:
+            with self.subTest(published=name):
+                self.assertEqual(self.worker_rows(source), (expected, 0, 0))
+        abstained = (
+            ("MOOFX README", moofx),
+            ("W bare 10", "animate(el,{x:1},{duration:10})"),
+            ("W bare delay 200", "animate(el,{x:1},{duration:0.3,delay:200})"),
+            ("W bare repeatDelay 10", "animate(el,{x:1},{duration:0.3,repeatDelay:10})"),
+            ("W motion.animate 500", "motion.animate(el,{x:1},{duration:500})"),
+            ("other module", "import {animate} from 'moofx'; animate(el,{x:1},{duration:500})"),
+            ("renamed", "import {animate as a} from 'motion'; animate(el,{x:1},{duration:500})"),
+            ("re-export", "export {animate} from 'motion'; animate(el,{x:1},{duration:500})"),
+        )
+        for name, source in abstained:
+            with self.subTest(abstained=name):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        # The Motion import vouches for the bare call only, never a member `.animate(`.
+        self.assertEqual(
+            self.worker_rows(
+                "import {animate} from 'motion'; animate(el,{opacity:1},{duration:0.5});" + moofx
+            ),
+            ([("unknown", "duration", 0.5)], 1, 0),
+        )
+        # The webpack-qualified call keeps its current behaviour: not a call this reads.
+        self.assertEqual(self.worker_rows("(0,r.animate)(e,{opacity:1},{duration:.3})"), ([], 0, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
     def test_real_worker_nested_transition_needs_its_enclosing_props_to_survive(self):
         # Round 41, B8: a caller's `animate`/`style` replaces the whole object, so a spread,
         # computed or duplicate key in any enclosing object up to the props is one unread.

@@ -571,6 +571,12 @@ def compared(ref, build):
     return found | _motion_compared(ref, build)
 
 
+def partly_compared(ref, build):
+    """Signature concepts a cut row kept from being compared in full. They can still open or
+    earn fix credit (`compared`), but this check never cleared the signatures it skipped."""
+    return {"motion_only_one_page", "motion_reach"} if _skipped(ref, build) else set()
+
+
 def differing(pins):
     """Concepts with an open difference: what the next check compares against."""
     return {pin.concept for pin in pins if pin.concept is not None}

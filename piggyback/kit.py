@@ -1260,10 +1260,12 @@ def compare(ref, build, before, prior_anchors=None, prior_repeated=()):
         "the next check compares again.",
     )
     moved |= newly_unique
-    uncomparable = gap_mod.compared(ref, ref) - gap_mod.compared(ref, build) - now
+    in_full = gap_mod.compared(ref, build) - gap_mod.partly_compared(ref, build)
+    uncomparable = gap_mod.compared(ref, ref) - in_full - now
     uncomparable |= moved | cut
     fixed -= moved | cut
-    tracked = now | moved | cut | (set(before) & uncomparable)
+    # A partly compared concept can be fixed and uncomparable; once fixed it is not tracked again.
+    tracked = now | moved | cut | (set(before) & (uncomparable - fixed))
     carried = (repeated | (set(prior_repeated) & (uncomparable - newly_unique))) & tracked
     diffs = gap_mod.render(pins) + notes
     return {

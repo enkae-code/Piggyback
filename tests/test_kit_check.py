@@ -17,6 +17,7 @@ from piggyback import __version__, kit, tools
 from piggyback import fingerprint as fp
 from piggyback.cli import main
 from piggyback.measure import MeasureError
+from tests import test_gap
 from tests.test_tool_fakes import impeccable_engine, impeccable_engine_key, verify_fake
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fingerprints"
@@ -994,6 +995,55 @@ class KitCheckTests(unittest.TestCase):
         )
         self.assertNotIn("Fixed: motion_reach", attempt_two)
         self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt_two)
+
+    def clerk_attempts(self, *builds):
+        """CHECK.md's current attempt after each build, checked in turn against Clerk's motion."""
+        reference = load("ref.json")
+        reference["motion"] = test_gap.motion(test_gap.CLERK_MOTION)["motion"]
+        (self.kit / "fingerprint.json").write_text(json.dumps(reference), encoding="utf-8")
+        artifacts = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": artifacts}), encoding="utf-8"
+        )
+        attempts = []
+        for changes in builds:
+            build = json.loads(json.dumps(reference))
+            for index, change in changes.items():
+                build["motion"][index].update(change)
+            with mock.patch("piggyback.kit.write_measure", side_effect=write_data(build)):
+                kit.check(self.kit, BUILD, allow_loopback=True)
+            text = (self.kit / "CHECK.md").read_text(encoding="utf-8")
+            attempts.append(text.split(f"## Attempt {len(attempts) + 1}", 1)[1])
+        return attempts
+
+    def test_a_skipped_motion_signature_never_gives_the_all_clear(self):
+        # Round 46, B21: the reference's cut row skips the signature whose count changed.
+        (attempt,) = self.clerk_attempts({0: {"count": 2}})
+        self.assertIn("Still open: none", attempt)
+        self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt)
+        self.assertNotIn("Stop: no actionable gaps remain.", attempt)
+        self.assertIn(
+            "Stop: nothing open, but some items could not be compared. Check them by hand.",
+            attempt,
+        )
+
+    def test_a_motion_fix_next_to_a_skipped_signature_is_credited_once_without_all_clear(self):
+        first, second, third = self.clerk_attempts({1: {"count": 2}}, {}, {})
+        self.assertIn("Still open: motion_reach", first)
+        self.assertIn(
+            "Next: fix the open differences, then rerun this check against the same kit.", first
+        )
+        for attempt in (second, third):
+            self.assertIn("Still open: none", attempt)
+            self.assertIn("Uncomparable: motion_only_one_page, motion_reach", attempt)
+            self.assertNotIn("Stop: no actionable gaps remain.", attempt)
+            self.assertIn("by hand.", attempt)  # attempt 3 is the cap's by-hand stop line
+        self.assertIn("Fixed: motion_reach", second)
+        self.assertIn("could not be compared. Check them by hand.", second)
+        self.assertIn("Fixed: none", third)
 
     def test_identical_capped_motion_rows_through_check_require_manual_review(self):
         reference = load("ref.json")
