@@ -2324,3 +2324,30 @@ raise SystemExit(main())
             ],
             [("duration", 2.0)],
         )
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_style_owner_is_local_and_object_fields_are_scanned_once(self):
+        cases = (
+            ("h('div',{style:{transition:{duration:2}}})", [], 1),
+            ("h('div',{...props,style:{transition:{duration:2}}})", [], 1),
+            ("h('div',{id,style:{transition:{duration:2}}})", [], 1),
+            ("h('div',{a:f(),style:{transition:{duration:2}}})", [], 1),
+        )
+        for source, expected, unread in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), (expected, unread, 0))
+        wide = "h('div',{" + ",".join(f"k{i}:{{transition:{{}}}}" for i in range(6000))
+        wide += "});gsap.to('.box',{duration:2})"
+        original = _Scan.items
+        calls = 0
+
+        def counted(scan, group):
+            nonlocal calls
+            calls += 1
+            return original(scan, group)
+
+        with patch.object(_Scan, "items", counted):
+            rows, missed = _Scan(wide).run()
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(".box", "duration", 2.0)])
+        self.assertEqual(missed, 6000)
+        self.assertLessEqual(calls, 20)

@@ -627,6 +627,30 @@ class _Scan:
         self.optional_skips = {}
         self.candidate = None
         self.css_fields = set()
+        self.style_value_owners = self.mark_style_values()
+        self.motion_option_owners = set()
+
+    def mark_style_fields(self, group, owners):
+        keys = set()
+        valid = True
+        for start, end in self.fields(group):
+            key = self.field_key(start, end)
+            if key == "style" and start + 2 < end and self.w[start + 1] == ":":
+                if self.w[start + 2] == "{":
+                    owners.add(start + 2)
+            if key is None or key == "?" or key == "__proto__" or key in keys:
+                valid = False
+            else:
+                keys.add(key)
+        return valid
+
+    def mark_style_values(self):
+        owners = set()
+        self.valid_objects = set()
+        for group, word in enumerate(self.w):
+            if word == "{" and self.mark_style_fields(group, owners):
+                self.valid_objects.add(group)
+        return owners
 
     def fields(self, group):
         first = i = group + 1
@@ -1019,6 +1043,8 @@ class _Scan:
 
     def motion_animate(self, args):
         animated_keys = self.motion_keyframe_keys(args[1])
+        if args[2][0] in self.valid_objects:
+            self.motion_option_owners.add(args[2][0])
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
 
     def call_method(self, i, name, args):
@@ -1163,29 +1189,34 @@ class _Scan:
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
-        return (
-            owner is not None
-            and self.w[owner] == "{"
-            and any(a == i + 2 for _, a, _ in self.items(owner))
+        return owner is not None and (
+            self.w[owner] == "{"
+            and (owner in self.style_value_owners or owner in self.valid_objects)
         )
 
     def style_value_object(self, owner):
-        parent = self.parents.get(owner)
-        if parent is None or self.w[parent] != "{":
-            return False
-        return any(key == "style" and a == owner for key, a, _ in self.items(parent))
+        return owner in self.style_value_owners
+
+    def is_motion_option_owner(self, owner):
+        return owner in self.motion_option_owners or (
+            owner is not None
+            and owner in self.valid_objects
+            and owner >= 4
+            and self.w[owner - 1] == "("
+            and self.w[owner - 2].isidentifier()
+            and self.w[owner - 3] == "."
+            and self.w[owner - 4] == "m"
+        )
 
     def style_object_setting(self, i, key, value):
         owner = self.owners.get(i)
         if owner is not None and self.style_value_object(owner):
             end = next((b for a, b in self.fields(owner) if a == i), value + 1)
             self.css(value, end, key)
-        elif key == "transition" and self.w[self.ends[value] + 1 : self.ends[value] + 2] in (
-            [","],
-            ["}"],
-            ["]"],
-        ):
+        elif self.is_motion_option_owner(owner):
             self.motion_props(value, "unknown")
+        else:
+            self.missed += 1
 
     def setting(self, i, key):
         if i in self.css_fields or not self.style_field(i):
