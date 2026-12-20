@@ -3686,7 +3686,7 @@ Stop: no actionable gaps remain.
         # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
         self.assertEqual(validate(attempt2), ["check-validation"])
 
-    def test_check_validation_accepts_structure_like_page_data(self):
+    def test_check_validation_rejects_page_data_fence_beside_all_clear(self):
         url = "http://127.0.0.1:41827/"
         finding = kit_mod._finding(
             {
