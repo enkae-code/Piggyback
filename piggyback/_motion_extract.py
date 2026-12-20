@@ -1206,22 +1206,25 @@ class _Scan:
         if key in {"transition", "animation"}:
             self.css(args[1][0], args[1][1], key)
 
-    def style_field(self, i):
+    def style_field(self, i, key):
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
+        # A CSS transition is guarded from its own literal, wherever it sits (round 42, B11).
+        css = key == "transition" and self.w[i + 2] != "{"
         return (
             owner is not None
             and self.w[owner] == "{"
             and any(a == i + 2 for _, a, _ in self.items(owner))
-            and self.enclosing_objects_survive(owner)
+            and self.enclosing_objects_survive(owner, css)
         )
 
-    def enclosing_objects_survive(self, owner):
+    def enclosing_objects_survive(self, owner, css=False):
         """A caller's spread or a merge call can replace a whole `style`/`animate`/variants
-        value, so every literal around owner must keep it, and the outermost must be element
-        props (rounds 41-42, B8-B9). An abstention is one unread."""
-        if owner not in self.style_value_owners and self.state_props(owner) is None:
+        value, or the literal holding a CSS transition, so every literal around owner must keep
+        it, and the outermost must be element props (rounds 41-42, B8-B11). An abstention is
+        one unread."""
+        if not css and owner not in self.style_value_owners and self.state_props(owner) is None:
             return True
         if self.literal_survives(owner):
             return True
@@ -1449,7 +1452,7 @@ class _Scan:
             self.missed += 1
 
     def setting(self, i, key):
-        if i in self.css_fields or not self.style_field(i):
+        if i in self.css_fields or not self.style_field(i, key):
             return
         value = i + 2
         css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]

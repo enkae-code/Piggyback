@@ -2898,3 +2898,73 @@ raise SystemExit(main())
         for source in abstained:
             with self.subTest(abstained=source):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_transition_is_guarded_from_its_own_literal(self):
+        # Round 42, B11: the guard starts at the literal holding a read CSS transition, so a
+        # style value that is itself a merge call is judged too (round 35 B1, compiled).
+        css_rows = [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")]
+        published = (
+            # TypeScript 5.9.3 transpileModule, target ES5, classic JSX
+            'var b2 = React.createElement("div", { style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) });',  # noqa: E501
+            'var b4 = React.createElement("div", __assign({}, props, { style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) }));',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES2017, classic JSX
+            'const b2 = React.createElement("div", { style: Object.assign(Object.assign({}, base), { transition: "opacity 300ms ease-in" }) });',  # noqa: E501
+            'const b4 = React.createElement("div", Object.assign({}, props, { style: Object.assign(Object.assign({}, base), { transition: "opacity 300ms ease-in" }) }));',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES5, automatic JSX
+            'var b2 = _jsx("div", { style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) });',  # noqa: E501
+            'var b4 = _jsx("div", __assign({}, props, { style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) }));',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, classic JSX
+            'const b2 = /* @__PURE__ */ React.createElement("div", { style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) });',  # noqa: E501
+            'const b4 = /* @__PURE__ */ React.createElement("div", __spreadProps(__spreadValues({}, props), { style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) }));',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, automatic JSX
+            'const b2 = /* @__PURE__ */ jsx("div", { style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) });',  # noqa: E501
+            'const b4 = /* @__PURE__ */ jsx("div", __spreadProps(__spreadValues({}, props), { style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) }));',  # noqa: E501
+            # Mutant-10 row without the props spread
+            'jsx(C,{style:Object.assign({},{transition:"opacity 300ms ease-in"})})',
+        )
+        for source in published:
+            with self.subTest(published=source):
+                self.assertEqual(self.worker_rows(source), (css_rows, 0, 0))
+        abstained = (
+            # TypeScript 5.9.3 transpileModule, target ES5, classic JSX
+            'var b1 = React.createElement("div", { style: __assign({ transition: "opacity 300ms ease-in" }, base) });',  # noqa: E501
+            'var b3 = React.createElement("div", __assign({ style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) }, props));',  # noqa: E501
+            'var m1 = React.createElement(motion.div, { animate: __assign({ transition: { duration: 0.3, ease: "easeIn" } }, a) });',  # noqa: E501
+            'var m2 = React.createElement(motion.div, __assign({ animate: __assign(__assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }, props));',  # noqa: E501
+            'var m3 = React.createElement(motion.div, { transition: __assign({ duration: 0.3, ease: "easeIn" }, base) });',  # noqa: E501
+            'var m4 = React.createElement(motion.div, __assign({}, props, { animate: __assign(__assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }));',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES2017, classic JSX
+            'const b1 = React.createElement("div", { style: Object.assign({ transition: "opacity 300ms ease-in" }, base) });',  # noqa: E501
+            'const b3 = React.createElement("div", Object.assign({ style: Object.assign(Object.assign({}, base), { transition: "opacity 300ms ease-in" }) }, props));',  # noqa: E501
+            'const m1 = React.createElement(motion.div, { animate: Object.assign({ transition: { duration: 0.3, ease: "easeIn" } }, a) });',  # noqa: E501
+            'const m2 = React.createElement(motion.div, Object.assign({ animate: Object.assign(Object.assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }, props));',  # noqa: E501
+            'const m3 = React.createElement(motion.div, { transition: Object.assign({ duration: 0.3, ease: "easeIn" }, base) });',  # noqa: E501
+            'const m4 = React.createElement(motion.div, Object.assign({}, props, { animate: Object.assign(Object.assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }));',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES5, automatic JSX
+            'var b1 = _jsx("div", { style: __assign({ transition: "opacity 300ms ease-in" }, base) });',  # noqa: E501
+            'var b3 = _jsx("div", __assign({ style: __assign(__assign({}, base), { transition: "opacity 300ms ease-in" }) }, props));',  # noqa: E501
+            'var m1 = _jsx(motion.div, { animate: __assign({ transition: { duration: 0.3, ease: "easeIn" } }, a) });',  # noqa: E501
+            'var m2 = _jsx(motion.div, __assign({ animate: __assign(__assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }, props));',  # noqa: E501
+            'var m3 = _jsx(motion.div, { transition: __assign({ duration: 0.3, ease: "easeIn" }, base) });',  # noqa: E501
+            'var m4 = _jsx(motion.div, __assign({}, props, { animate: __assign(__assign({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }));',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, classic JSX
+            'const b1 = /* @__PURE__ */ React.createElement("div", { style: __spreadValues({ transition: "opacity 300ms ease-in" }, base) });',  # noqa: E501
+            'const b3 = /* @__PURE__ */ React.createElement("div", __spreadValues({ style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) }, props));',  # noqa: E501
+            'const m1 = /* @__PURE__ */ React.createElement(motion.div, { animate: __spreadValues({ transition: { duration: 0.3, ease: "easeIn" } }, a) });',  # noqa: E501
+            'const m2 = /* @__PURE__ */ React.createElement(motion.div, __spreadValues({ animate: __spreadProps(__spreadValues({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }, props));',  # noqa: E501
+            'const m3 = /* @__PURE__ */ React.createElement(motion.div, { transition: __spreadValues({ duration: 0.3, ease: "easeIn" }, base) });',  # noqa: E501
+            'const m4 = /* @__PURE__ */ React.createElement(motion.div, __spreadProps(__spreadValues({}, props), { animate: __spreadProps(__spreadValues({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }));',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, automatic JSX
+            'const b1 = /* @__PURE__ */ jsx("div", { style: __spreadValues({ transition: "opacity 300ms ease-in" }, base) });',  # noqa: E501
+            'const b3 = /* @__PURE__ */ jsx("div", __spreadValues({ style: __spreadProps(__spreadValues({}, base), { transition: "opacity 300ms ease-in" }) }, props));',  # noqa: E501
+            'const m1 = /* @__PURE__ */ jsx(motion.div, { animate: __spreadValues({ transition: { duration: 0.3, ease: "easeIn" } }, a) });',  # noqa: E501
+            'const m2 = /* @__PURE__ */ jsx(motion.div, __spreadValues({ animate: __spreadProps(__spreadValues({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }, props));',  # noqa: E501
+            'const m3 = /* @__PURE__ */ jsx(motion.div, { transition: __spreadValues({ duration: 0.3, ease: "easeIn" }, base) });',  # noqa: E501
+            'const m4 = /* @__PURE__ */ jsx(motion.div, __spreadProps(__spreadValues({}, props), { animate: __spreadProps(__spreadValues({}, a), { transition: { duration: 0.3, ease: "easeIn" } }) }));',  # noqa: E501
+            # Round 43 lane finding: the props spread can replace the merged style
+            'jsx(C,{style:Object.assign({},{transition:"opacity 300ms ease-in"}),...props})',
+        )
+        for source in abstained:
+            with self.subTest(abstained=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
