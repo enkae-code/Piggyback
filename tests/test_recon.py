@@ -2156,9 +2156,10 @@ raise SystemExit(main())
     )
     def test_real_worker_optional_chain_left_operand_spellings_keep_counts(self):
         tween = "gsap.to('.box',{duration:2})"
+        unread_options = "gsap.to('.box',options)"
         cases = (
-            ("null?.(" + tween + ")", 1),
-            ("undefined?.(" + tween + ")", 1),
+            ("null?.(" + unread_options + ")", 1),
+            ("undefined?.(" + unread_options + ")", 1),
             ("(x)?.null?.(" + tween + ")", 1),
             ("obj.null?.(" + tween + ")", 0),
             ("(null)?.(" + tween + ")", 1),
@@ -2262,3 +2263,64 @@ raise SystemExit(main())
                     [("duration", 2.0, "s")],
                 )
                 self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_css_writes_require_one_whole_literal(self):
+        forms = (
+            lambda value: f"el.style.transition={value}",
+            lambda value: f"Object.assign(el.style,{{transition:{value}}})",
+            lambda value: f"Object.assign(el,{{style:{{transition:{value}}}}})",
+            lambda value: f"el.style.setProperty('transition',{value})",
+        )
+        rejected = (
+            "'opacity 1s ease-in'+x",
+            "'opacity 1s ease-in'||x",
+            "'opacity 1s ease-in'&&''",
+            "'opacity 1s ease-in'.slice(1)",
+            "flag?'opacity 1s ease-in':'opacity 2s ease-out'",
+        )
+        for form in forms:
+            for literal in (
+                "'opacity 1s ease-in'",
+                "`opacity 1s ease-in`",
+                " /* gap */ `opacity 1s ease-in`",
+                "/* before */ 'opacity 1s ease-in'",
+            ):
+                accepted = recon.recover([form(literal)], CAPTURE)
+                self.assertEqual(
+                    [(r["property"], r["value"], r["unit"]) for r in accepted["values"]],
+                    [("duration", 1.0, "s"), ("ease", "ease-in", "name")],
+                )
+                self.assertEqual((accepted["unvalidated"], accepted["unmeasured_scripts"]), (0, 0))
+            for value in rejected:
+                source = form(value)
+                with self.subTest(source=source):
+                    result = recon.recover([source], CAPTURE)
+                    self.assertEqual(result["values"], [])
+                    self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (1, 0))
+        spaced = recon.recover(["el.style.transition = /* gap */ `opacity 1s ease-in`"], CAPTURE)
+        self.assertEqual(
+            [(r["property"], r["value"]) for r in spaced["values"]],
+            [("duration", 1.0), ("ease", "ease-in")],
+        )
+        self.assertEqual((spaced["unvalidated"], spaced["unmeasured_scripts"]), (0, 0))
+        named = recon.recover(["el.style.setProperty(`transition`, `opacity 1s ease-in`)"], CAPTURE)
+        self.assertEqual(
+            [(r["property"], r["value"]) for r in named["values"]],
+            [("duration", 1.0), ("ease", "ease-in")],
+        )
+        self.assertEqual((named["unvalidated"], named["unmeasured_scripts"]), (0, 0))
+        for source in (
+            "null?.style.setProperty('transition','opacity 1s ease-in')",
+            "null?.style.transition='opacity 1s ease-in'",
+        ):
+            skipped = recon.recover([source], CAPTURE)
+            self.assertEqual(skipped["values"], [])
+            self.assertEqual((skipped["unvalidated"], skipped["unmeasured_scripts"]), (2, 0))
+        self.assertEqual(
+            [
+                (row["property"], row["value"])
+                for row in recon.recover(["m.div({transition:{duration:2}})"], CAPTURE)["values"]
+            ],
+            [("duration", 2.0)],
+        )

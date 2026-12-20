@@ -233,6 +233,8 @@ class _Lexer:
         self.words, self.offsets, self.ends, self.openers, self.owners = [], [], {}, {}, {}
         self.parents = {}
         self.line_starts = set()
+        self.templates = {}
+        self.template_open = []
         self.stack = []
         self.closed_goal = None  # True: statement/regexp; False: expression/division
         self.closed_opener = 0
@@ -352,6 +354,9 @@ class _Lexer:
         if not (m := _QUASI.match(self.text, pos)):
             raise ValueError("unterminated template")
         self.quasi = False
+        if m[1] == "`" and self.template_open:
+            opening = self.template_open.pop()
+            self.templates[m.start(1)] = (opening, m.end(1))
         return m[1], m.start(1), m.end()
 
     def lex_token(self, pos):
@@ -368,6 +373,7 @@ class _Lexer:
             raise ValueError("unsupported JS lexical context")
         tok = match[0]
         if tok == "`":
+            self.template_open.append(start)
             return self.read_quasi(pos)
         if tok == "/":
             tok, pos = self.read_slash(start)
@@ -392,6 +398,7 @@ class _Lexer:
             self.owners,
             self.line_starts,
             self.parents,
+            self.templates,
         )
 
     def record(self, tok, start):
@@ -602,9 +609,16 @@ def _valid_receiver(receiver):
 class _Scan:
     def __init__(self, text):
         self.text = text
-        self.w, self.at, self.ends, self.openers, self.owners, self.line_starts, self.parents = (
-            _Lexer(text).lex()
-        )
+        (
+            self.w,
+            self.at,
+            self.ends,
+            self.openers,
+            self.owners,
+            self.line_starts,
+            self.parents,
+            self.templates,
+        ) = _Lexer(text).lex()
         self.rows = []
         self.missed = 0
         self.objects = {}
@@ -1086,26 +1100,32 @@ class _Scan:
         elif self.call_has_options(name, args):
             self.call_method(i, name, args)
 
-    def css_text(self, i):
-        word = self.w[i]
-        if word == "`" and i:
-            start = self.at[i - 1] + len(self.w[i - 1])
-            end = self.at[i]
-            raw = self.text[start + 1 : end] if self.text[start : start + 1] == "`" else None
-            pos = start + 1
-        else:
-            raw = word[1:-1] if word.startswith(('"', "'")) else None
-            pos = self.at[i] + 1
-        return (None, pos) if raw is not None and "${" in raw else (raw, pos)
+    def css_literal(self, i, end):
+        if end != i + 1:
+            return None, None
+        if self.w[i].startswith(("'", '"')):
+            return self.w[i][1:-1], self.at[i] + 1
+        if self.w[i] == "`" and self.at[i] in self.templates:
+            opening, closing = self.templates[self.at[i]]
+            return self.text[opening + 1 : closing - 1], opening + 1
+        return None, None
 
-    def css(self, i, key):
-        raw, pos = self.css_text(i)
+    def css(self, i, end, key):
+        raw, pos = self.css_literal(i, end)
         parts = _css_parts(raw, key) if raw is not None and len(raw) <= 512 else []
         if not parts or not all(valid_value(p, v, u) for p, v, u, _, _ in parts):
             self.missed += 1
             return
         for p, v, u, a, b in parts:
             self.emit("unknown", p, v, u, pos + a, pos + b)
+
+    def css_value_end(self, start):
+        i = start
+        while i < len(self.w):
+            if self.w[i] in (",", "}", "]", ")", ";"):
+                break
+            i = self.ends.get(i, i) + 1
+        return i
 
     def style_target(self, arg):
         a, b = arg
@@ -1117,24 +1137,27 @@ class _Scan:
         for a, b in args[1:]:
             if not self.object(a, b):
                 continue
-            for key, value, _ in self.items(a):
+            for key, value, end in self.items(a):
                 if key in {"transition", "animation"}:
-                    self.css(value, key)
+                    self.css(value, end, key)
                     self.css_fields.add(value - 2)
+
+    def literal_string(self, a, b):
+        if b == a + 1 and self.w[a].startswith(("'", '"')):
+            raw = self.w[a][1:-1]
+            return _decode_key(raw) if "\\u" in raw else raw
+        if b == a + 1 and self.w[a] == "`" and self.at[a] in self.templates:
+            opening, closing = self.templates[self.at[a]]
+            raw = self.text[opening + 1 : closing - 1]
+            return None if "${" in raw else (_decode_key(raw) if "\\u" in raw else raw)
+        return None
 
     def set_property(self, args):
         if len(args) < 2:
             return
-        name = args[0]
-        key = (
-            _literal_key(
-                self.text[self.at[name[0]] : self.at[name[1] - 1] + len(self.w[name[1] - 1])]
-            )
-            if name[1] == name[0] + 1
-            else None
-        )
+        key = self.literal_string(*args[0])
         if key in {"transition", "animation"}:
-            self.css(args[1][0], key)
+            self.css(args[1][0], args[1][1], key)
 
     def style_field(self, i):
         if self.w[i + 1] == "=":
@@ -1155,7 +1178,8 @@ class _Scan:
     def style_object_setting(self, i, key, value):
         owner = self.owners.get(i)
         if owner is not None and self.style_value_object(owner):
-            self.css(value, key)
+            end = next((b for a, b in self.fields(owner) if a == i), value + 1)
+            self.css(value, end, key)
         elif key == "transition" and self.w[self.ends[value] + 1 : self.ends[value] + 2] in (
             [","],
             ["}"],
@@ -1169,16 +1193,11 @@ class _Scan:
         value = i + 2
         css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]
         if css_assignment:
-            if self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"], ["]"]):
-                self.css(value, key)
-            else:
-                self.missed += 1
+            self.css(value, self.css_value_end(value), key)
         elif self.w[value] == "{" and key in {"transition", "animation"}:
             self.style_object_setting(i, key, value)
-        elif self.w[value + 1 : value + 2] in ([], [","], ["}"], [";"], [")"], ["]"]):
-            self.css(value, key)
         else:
-            self.missed += 1
+            self.css(value, self.css_value_end(value), key)
 
     def is_scrolltrigger_create(self, i):
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
@@ -1292,6 +1311,16 @@ class _Scan:
         is_step = self.optional_receiver_step(opening, receiver)
         optional = self.hop_is_optional(receiver) or self.chain_is_optional(receiver)
         return is_step and optional and not self.accepted_receiver_chain(receiver)
+
+    def css_receiver_skipped(self, i):
+        receiver = i - 2
+        return (
+            receiver >= 0
+            and self.w[i - 1] == "."
+            and self.w[receiver] == "style"
+            and self.chain_is_optional(receiver)
+            and not self.accepted_receiver_chain(receiver)
+        )
 
     def skipped_by_optional_chain(self, i):
         p = self.parents[i]
@@ -1408,7 +1437,7 @@ class _Scan:
             self.candidate = i
             self.read_candidate(i, word)
             if (len(self.rows) > before or self.missed > missed_before) and (
-                self.skipped_by_optional_chain(i)
+                self.skipped_by_optional_chain(i) or self.css_receiver_skipped(i)
             ):
                 withheld = len(self.rows) - before
                 del self.rows[before:]
