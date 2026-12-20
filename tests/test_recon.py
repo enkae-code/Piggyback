@@ -2504,6 +2504,76 @@ raise SystemExit(main())
                 'jsx(motion.div,{animate:{x:-100},transition:{duration:40,repeat:Infinity,ease:"linear"}})',
                 [("unknown", "duration", 40.0), ("unknown", "ease", "linear")],
             ),
+            # Round 39, B6: a Motion component's props are Motion seconds at any magnitude.
+            (
+                "LOOP 120s motion.div",
+                "jsx(motion.div,{animate:{rotate:360},"
+                "transition:{duration:120,repeat:Infinity,ease:'linear'}})",
+                [("unknown", "duration", 120.0), ("unknown", "ease", "linear")],
+            ),
+            (
+                "ms duration",
+                "jsx(motion.div,{animate:{x:1},transition:{duration:300}})",
+                [("unknown", "duration", 300.0)],
+            ),
+            (
+                "ms delay",
+                "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,delay:200}})",
+                [("unknown", "duration", 0.3), ("unknown", "delay", 200.0)],
+            ),
+            (
+                "ms repeatDelay",
+                "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,repeatDelay:500}})",
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "animate value in motion.div",
+                "jsx(motion.div,{animate:{x:1,transition:{duration:120}}})",
+                [("unknown", "duration", 120.0)],
+            ),
+            (
+                "variants entry in motion.div",
+                "jsx(motion.div,{variants:{show:{x:1,transition:{duration:120}}}})",
+                [("unknown", "duration", 120.0)],
+            ),
+            (
+                "MotionConfig 120s",
+                "jsx(MotionConfig,{transition:{duration:120},children:c})",
+                [("unknown", "duration", 120.0)],
+            ),
+            (
+                "TR cond layout",
+                'jsx(motion.tr,{layout:reduce?false:"position",layoutDependency:order,'
+                "transition:{duration:.3}})",
+                [("unknown", "duration", 0.3)],
+            ),
+            ("motion.stop", "jsx(motion.stop,{transition:{duration:2}})", two_seconds),
+            (
+                "motion.dialog",
+                "jsx(motion.dialog,{transition:{duration:0.3}})",
+                [("unknown", "duration", 0.3)],
+            ),
+            # Weak evidence reads only times below 10.
+            (
+                "LAYOUT x o.P.div",
+                '(0,i.jsx)(o.P.div,{layout:"x",transition:{duration:.3}})',
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "layout y",
+                '(0,i.jsx)(o.P.div,{layout:"y",transition:{duration:.3}})',
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "CTL o.P.div 0.3",
+                "(0,i.jsx)(o.P.div,{animate:{opacity:1},transition:{duration:.3}})",
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "weak 9.5",
+                "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:9.5}})",
+                [("unknown", "duration", 9.5)],
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2557,11 +2627,30 @@ raise SystemExit(main())
                 "jsx(MotiView,{from:{opacity:0},animate:{opacity:1},"
                 "transition:{type:'timing',duration:350}})",
             ),
-            ("ms duration", "jsx(motion.div,{animate:{x:1},transition:{duration:300}})"),
-            ("ms delay", "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,delay:200}})"),
+            # Round 39, B6: shared vocabulary only, with a time of 10 or more.
             (
-                "ms repeatDelay",
-                "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,repeatDelay:500}})",
+                "VUE initial 50ms",
+                "const m={initial:{opacity:0,x:10,transition:{duration:50}},enter:{opacity:1,x:0}}",
+            ),
+            ("PLOTLY named 50", "(0,r.animate)(gd,f,{transition:{duration:50}})"),
+            (
+                "MOTI 80",
+                "jsx(MotiView,{from:{opacity:0},animate:{opacity:1},"
+                "transition:{type:'timing',duration:80}})",
+            ),
+            (
+                "LOOP 120s o.P.div",
+                "(0,i.jsx)(o.P.div,{animate:{rotate:360},"
+                "transition:{duration:120,repeat:1/0,ease:'linear'}})",
+            ),
+            (
+                "CTL o.P.div 40",
+                "(0,i.jsx)(o.P.div,{animate:{x:-100},transition:{duration:40,repeat:1/0}})",
+            ),
+            ("weak 10", "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:10}})"),
+            (
+                "weak delay 10",
+                "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:0.3,delay:10}})",
             ),
         )
         for name, source in abstained:
