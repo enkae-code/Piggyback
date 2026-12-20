@@ -2459,9 +2459,10 @@ raise SystemExit(main())
                 [("unknown", "duration", 0.3)],
             ),
             (
+                # An unrecognized component, so `layout:true` is the only Motion evidence.
                 "layout true",
-                "jsx(motion.div,{layout:true,transition:{duration:0.4}})",
-                [("unknown", "duration", 0.4)],
+                "(0,i.jsx)(o.P.div,{layout:true,transition:{duration:.3}})",
+                [("unknown", "duration", 0.3)],
             ),
             (
                 "layout !0",
@@ -2671,3 +2672,84 @@ raise SystemExit(main())
         for name, source in abstained:
             with self.subTest(abstained=name):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_nested_transition_needs_its_enclosing_props_to_survive(self):
+        # Round 41, B8: a caller's `animate`/`style` replaces the whole object, so a spread,
+        # computed or duplicate key in any enclosing object up to the props is one unread.
+        css = '"opacity 300ms ease-in"'
+        abstained = (
+            (
+                "CSS trailing spread",
+                f'React.createElement("div",{{style:{{transition:{css}}},...props}})',
+            ),
+            (
+                "CSS leading spread",
+                f'React.createElement("div",{{...props,style:{{transition:{css}}}}})',
+            ),
+            (
+                "MOTION trailing spread",
+                "React.createElement(motion.div,{animate:{opacity:1,transition:{duration:.2}},...props})",
+            ),
+            (
+                "MOTION leading spread",
+                "React.createElement(motion.div,{...props,animate:{opacity:1,transition:{duration:.2}}})",
+            ),
+            (
+                "MOTION jsx trailing",
+                "(0,i.jsx)(o.P.div,{animate:{opacity:1},transition:{duration:.3},...e})",
+            ),
+            (
+                "MOTION top-level transition trailing",
+                "React.createElement(motion.div,{transition:{duration:.2},...props})",
+            ),
+            (
+                "variants entry, spread props",
+                "createElement(motion.div,{variants:{a:{transition:{duration:.2}}},...props})",
+            ),
+            (
+                "variants entry, spread variants",
+                "createElement(motion.div,{variants:{a:{transition:{duration:.2}},...more}})",
+            ),
+            (
+                "animate value, duplicate key",
+                "jsx(motion.div,{animate:{transition:{duration:.2}},animate:x})",
+            ),
+            (
+                "style object, computed key",
+                f'React.createElement("div",{{style:{{transition:{css}}},[k]:x}})',
+            ),
+            # Tier W compares the magnitude: a negative delay is not below 10 (Opus S1-R41-L02).
+            (
+                "weak negative delay",
+                "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:0.3,delay:-300}})",
+            ),
+        )
+        for name, source in abstained:
+            with self.subTest(abstained=name):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        published = (
+            (
+                "CSS style object",
+                f'React.createElement("div",{{className:"fade",style:{{transition:{css}}}}})',
+                [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")],
+            ),
+            (
+                "MOTION animate value",
+                "React.createElement(motion.div,{animate:{opacity:1,transition:{duration:.2}},id:i})",
+                [("unknown", "duration", 0.2)],
+            ),
+            (
+                "variants entry",
+                "createElement(motion.div,{variants:{a:{transition:{duration:.2}},b:{x:1}}})",
+                [("unknown", "duration", 0.2)],
+            ),
+            (
+                "weak small negative delay",
+                "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:0.3,delay:-0.1}})",
+                [("unknown", "duration", 0.3), ("unknown", "delay", -0.1)],
+            ),
+        )
+        for name, source, expected in published:
+            with self.subTest(published=name):
+                self.assertEqual(self.worker_rows(source), (expected, 0, 0))

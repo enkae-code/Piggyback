@@ -1209,7 +1209,19 @@ class _Scan:
             owner is not None
             and self.w[owner] == "{"
             and any(a == i + 2 for _, a, _ in self.items(owner))
+            and self.enclosing_objects_survive(owner)
         )
+
+    def enclosing_objects_survive(self, owner):
+        """A caller's spread can replace a whole `style`/`animate`/variants value, so each
+        object around owner, up to the props, must keep it as an item (round 41, B8)."""
+        props = self.parents[owner] if owner in self.style_value_owners else self.state_props(owner)
+        g = owner
+        while props is not None and g != props:
+            g, value = self.parents[g], g
+            if not any(a == value for _, a, _ in self.items(g)):
+                return False
+        return True
 
     def style_value_object(self, owner):
         return owner in self.style_value_owners
@@ -1298,7 +1310,7 @@ class _Scan:
         if tier != "W":
             return tier == "S"
         return all(
-            key not in _MOTION_TIMES or (self.numeric_value((a, b)) or 0) < 10
+            key not in _MOTION_TIMES or abs(self.numeric_value((a, b)) or 0) < 10
             for key, a, b in self.items(g)
         )
 
