@@ -877,9 +877,6 @@ def _main():
     cold_manifest_snapshot = None
     cold_check_snapshot = None
     for label, folder in (("cold", "kit-1"), ("warm", "kit-2")):
-        if label == "warm":
-            spans["cold"] = round(time.monotonic() - t, 3)
-            t = time.monotonic()
         kit = root / folder
         cmd = (
             [
@@ -967,6 +964,7 @@ def _main():
         if not check_valid:
             failures.append(f"check-{label}-validation")
         check_step_passed = f"check-{label}" not in failures
+        spans[label] = round(time.monotonic() - t, 3)
         if label == "cold":
             cold_manifest_snapshot = (
                 manifest_snapshot
@@ -1017,7 +1015,7 @@ def _main():
             browser_dirs = list(root.rglob("ms-playwright"))
             browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
             components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
-    spans["warm"] = round(time.monotonic() - t, 3)
+            t = time.monotonic()  # the warm pass starts after cold footprint collection
     server.shutdown()
     server.server_close()
 

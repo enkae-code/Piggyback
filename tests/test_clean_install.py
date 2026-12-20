@@ -2724,6 +2724,85 @@ Stop: no actionable gaps remain.
             "browser: starts with sandbox (bundled chromium)", True, "installed cold"
         )
 
+    def test_main_times_cold_and_warm_passes_without_footprint_collection(self):
+        import json
+        import sys
+        import tempfile
+
+        clock = [0.0]
+        kit_s, check_s, footprint_s = 3.0, 2.0, 1000.0
+
+        def run(argv, **kwargs):
+            output = "stubbed subprocess ran"
+            if argv[0].endswith("npx"):
+                installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                installed.parent.mkdir(parents=True)
+                installed.write_bytes(
+                    (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                )
+            elif argv[1:] in (["cache", "dir"], ["config", "get", "cache"]):
+                clock[0] += footprint_s  # cold-only footprint probes
+            elif "kit" in argv and "check" in argv:
+                clock[0] += check_s
+                kit = Path(argv[argv.index("--kit") + 1])
+                url = argv[argv.index("--build") + 1]
+                (kit / "CHECK.md").write_text(_valid_check(url, HOST_IMPECCABLE), encoding="utf-8")
+            elif argv[0].endswith("uvx") and "--out" in argv:
+                clock[0] += kit_s
+                kit = Path(argv[argv.index("--out") + 1])
+                kit.mkdir()
+                artifacts = _kit_images(kit)
+                (kit / "kit.json").write_text(
+                    json.dumps({"piggyback": __version__, "stages": {}, "artifacts": artifacts})
+                )
+            return SimpleNamespace(returncode=0, stdout=output)
+
+        original_footprints = clean_install.component_footprints
+
+        def footprints(*args):
+            clock[0] += footprint_s
+            return original_footprints(*args)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            with (
+                patch.object(
+                    clean_install.shutil, "which", side_effect=lambda name, **_kw: f"/stub/{name}"
+                ),
+                patch.object(clean_install.subprocess, "run", side_effect=run),
+                patch.object(clean_install.time, "monotonic", side_effect=lambda: clock[0]),
+                patch.object(clean_install, "component_footprints", side_effect=footprints),
+                patch.object(clean_install.platform, "platform", return_value="stub"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(SCRIPT),
+                        "--repo",
+                        str(SCRIPT.parents[1]),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+            ):
+                clean_install.main()
+            summary = json.loads((out / "clean-install.json").read_text())
+
+        steps = {record["name"]: record["seconds"] for record in summary["steps"]}
+        self.assertEqual(
+            clock[0] // footprint_s, 3
+        )  # both cache probes and component_footprints ran
+        for label in ("cold", "warm"):
+            self.assertEqual(steps[f"kit-{label}"] + steps[f"check-{label}"], kit_s + check_s)
+            self.assertEqual(summary["spans_seconds"][label], kit_s + check_s)
+        self.assertEqual(list(summary["spans_seconds"]), ["setup", "cold", "warm"])
+
     def test_main_does_not_record_cold_browser_after_doctor_exit_failure(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
             "browser: starts with sandbox (bundled chromium)",
