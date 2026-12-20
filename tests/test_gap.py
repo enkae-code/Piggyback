@@ -133,13 +133,16 @@ class CappedMotionTests(unittest.TestCase):
         expected = (
             "Motion: the reference capture has motion whose easing or properties were too long "
             "to record, or whose timing isn't a fixed number of milliseconds, so motion "
-            "signatures weren't compared."
+            "signatures it could match weren't compared."
         )
         self.assertIn(expected, [pin.detail for pin in gap_mod.gap(lossy, build)])
 
     def test_lossy_motion_is_uncomparable_but_same_capture_is_exact(self):
         lossy = {"motion": [{"kind": "animation", "props": ["opacity"], "count": 1, "lossy": True}]}
-        build = {"motion": [{"kind": "transition", "props": ["transform"], "count": 1}]}
+        # A row the cut row could be: it differs only in fields the cut row lost.
+        build = {
+            "motion": [{"kind": "animation", "props": ["opacity"], "duration": 300, "count": 2}]
+        }
 
         pins = gap_mod.gap(lossy, build)
         self.assertTrue(
@@ -153,6 +156,104 @@ class CappedMotionTests(unittest.TestCase):
         self.assertFalse(
             any(p.concept and p.concept.startswith("motion_") for p in gap_mod.gap(lossy, lossy))
         )
+
+    @staticmethod
+    def projected(rows):
+        return {"motion": fp.page_fields(rows, fp.CAPTURE_FIELDS["motion"])}
+
+    # C1-01's shape: a row whose duration is not a number, its kept twin, and an unrelated row.
+    CUT = {
+        "kind": "animation",
+        "duration": {},
+        "delay": 0,
+        "easing": "linear",
+        "props": ["transform"],
+        "count": 1,
+    }
+    ROWS = (
+        CUT,
+        {**CUT, "duration": 600},
+        {
+            "kind": "transition",
+            "duration": 300,
+            "delay": 0,
+            "easing": "ease",
+            "props": ["opacity"],
+            "count": 1,
+        },
+    )
+
+    def test_cut_row_skips_only_the_signatures_it_could_match(self):
+        ref = self.projected(list(self.ROWS))
+        for bumped, opens in ((2, True), (1, False), (0, False)):
+            with self.subTest(bumped=bumped):
+                build = self.projected(
+                    [
+                        {**row, "count": row["count"] + (i == bumped)}
+                        for i, row in enumerate(self.ROWS)
+                    ]
+                )
+                pins = gap_mod.gap(ref, build)
+                reach = [pin.detail for pin in pins if pin.concept == "motion_reach"]
+                self.assertEqual(len(reach), int(opens))
+                if opens:
+                    self.assertIn("transition, opacity, 300ms duration", reach[0])
+                self.assertFalse(any(pin.concept == "motion_only_one_page" for pin in pins))
+                notices = [pin for pin in pins if "it could match weren't compared" in pin.detail]
+                self.assertEqual(len(notices), 2)
+                self.assertFalse(
+                    {"motion_only_one_page", "motion_reach"} & gap_mod.compared(ref, build)
+                )
+
+    def test_rows_differing_only_in_a_lost_field_never_compare_equal(self):
+        def spring(shift):
+            return (
+                "linear("
+                + ", ".join(f"{i / 1000:g} {i / 10 + shift:g}%" for i in range(1001))
+                + ")"
+            )
+
+        row = {"kind": "animation", "duration": 100, "delay": 0, "props": ["opacity"], "count": 1}
+        cut_a = self.projected([{**row, "easing": spring(0)}])
+        cut_b = self.projected([{**row, "easing": spring(1)}])
+        kept = self.projected([{**row, "easing": "ease"}])
+        self.assertEqual(cut_a["motion"][0]["easing"], None)
+        self.assertTrue(cut_a["motion"][0]["lossy"])
+        for ref, build in ((cut_a, cut_b), (cut_a, kept), (kept, cut_a)):
+            with self.subTest(ref=ref is cut_a, build=build is cut_a):
+                pins = gap_mod.gap(ref, build)
+                self.assertFalse(
+                    any(pin.concept and pin.concept.startswith("motion_") for pin in pins)
+                )
+                self.assertTrue(
+                    any("it could match weren't compared" in pin.detail for pin in pins)
+                )
+                self.assertFalse(
+                    {"motion_only_one_page", "motion_reach"} & gap_mod.compared(ref, build)
+                )
+
+    def test_a_capture_compared_with_itself_skips_nothing(self):
+        page = self.projected(list(self.ROWS))
+        self.assertTrue(page["motion"][0]["lossy"])
+        self.assertFalse(any("weren't compared" in pin.detail for pin in gap_mod.gap(page, page)))
+        self.assertTrue({"motion_only_one_page", "motion_reach"} <= gap_mod.compared(page, page))
+
+    def test_distinct_kept_long_easings_are_compared_by_their_text(self):
+        def spring(shift):
+            return (
+                "linear("
+                + ", ".join(f"{i / 400:.7f} {i / 4 + shift:.7f}%" for i in range(401))
+                + ")"
+            )
+
+        row = {"kind": "waapi", "duration": 1000, "delay": 0, "props": ["opacity"], "count": 1}
+        ref = self.projected([{**row, "easing": spring(0)}])
+        build = self.projected([{**row, "easing": spring(0.5)}])
+        self.assertGreater(len(ref["motion"][0]["easing"]), 4096)
+        self.assertNotIn("lossy", ref["motion"][0])
+        concepts = [pin.concept for pin in gap_mod.gap(ref, build)]
+        self.assertEqual(concepts.count("motion_only_one_page"), 2)
+        self.assertIn("motion_only_one_page", gap_mod.compared(ref, build))
 
     def test_distinct_projected_motion_properties_are_uncomparable(self):
         reference = {

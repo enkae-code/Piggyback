@@ -88,8 +88,9 @@ class MotionProjectionTests(unittest.TestCase):
             fp.page_fields({"width": None, "height": 1}, fp.CAPTURE_FIELDS["viewport"])
 
     def test_motion_rows_record_projection_loss_not_page_supplied_lossy(self):
-        long_easing = "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")"
-        self.assertGreater(len(long_easing), 256)
+        # 1,001 stops: one more than projection keeps.
+        long_easing = "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(1001)) + ")"
+        self.assertEqual(long_easing.count(","), 1000)
         rows = [
             {"easing": long_easing, "lossy": False},
             {"easing": long_easing.replace("0.025", "0.026", 1), "lossy": False},
@@ -346,6 +347,100 @@ class ColorProjectionTests(unittest.TestCase):
                 row = [{"value": value, "share": 1}]
                 self.assertEqual(
                     fp.page_fields(row, fp.CAPTURE_FIELDS["shadow"]), [{"value": None, "share": 1}]
+                )
+
+
+class ChromeNumberProjectionTests(unittest.TestCase):
+    """Chrome writes 17 decimals, exponents and linear() springs; recorded in piggyback-evidence."""
+
+    def test_recorded_framer_spring_easing_survives_projection(self):
+        # framer.com (wo25-offset): 100 stops, 2,682 chars, positions with 16 decimals.
+        easing = (
+            "linear(0 0%, 0.0041 1.0101010101010102%, 0.0154 2.0202020202020203%, "
+            "0.0326 3.0303030303030303%, 0.0545 4.040404040404041%, 0.0802 5.050505050505051%, "
+            "0.1088 6.060606060606061%, 0.1396 7.070707070707072%, 0.172 8.080808080808081%, "
+            "0.2054 9.090909090909092%, 0.2395 10.101010101010102%, 0.2738 11.111111111111112%, "
+            "0.308 12.121212121212123%, 0.3419 13.131313131313133%, 0.3752 14.141414141414144%, "
+            "0.4078 15.151515151515154%, 0.4396 16.161616161616163%, 0.4704 17.171717171717173%, "
+            "0.5001 18.181818181818183%, 0.5288 19.191919191919194%, 0.5563 20.202020202020204%, "
+            "0.5827 21.212121212121215%, 0.6079 22.222222222222225%, 0.6319 23.232323232323235%, "
+            "0.6547 24.242424242424246%, 0.6764 25.252525252525256%, 0.6969 26.262626262626267%, "
+            "0.7164 27.272727272727277%, 0.7348 28.282828282828287%, 0.7522 29.292929292929298%, "
+            "0.7686 30.303030303030308%, 0.784 31.31313131313132%, 0.7985 32.323232323232325%, "
+            "0.8122 33.333333333333336%, 0.825 34.343434343434346%, 0.837 35.35353535353536%, "
+            "0.8483 36.36363636363637%, 0.8588 37.37373737373738%, 0.8687 38.38383838383839%, "
+            "0.8779 39.3939393939394%, 0.8866 40.40404040404041%, 0.8946 41.41414141414142%, "
+            "0.9022 42.42424242424243%, 0.9092 43.43434343434344%, 0.9157 44.44444444444445%, "
+            "0.9218 45.45454545454546%, 0.9275 46.46464646464647%, 0.9328 47.47474747474748%, "
+            "0.9377 48.48484848484849%, 0.9423 49.4949494949495%, 0.9466 50.50505050505051%, "
+            "0.9505 51.51515151515152%, 0.9542 52.52525252525253%, 0.9576 53.53535353535354%, "
+            "0.9608 54.545454545454554%, 0.9637 55.555555555555564%, 0.9664 56.565656565656575%, "
+            "0.969 57.575757575757585%, 0.9713 58.585858585858595%, 0.9735 59.595959595959606%, "
+            "0.9755 60.606060606060616%, 0.9774 61.61616161616163%, 0.9791 62.62626262626264%, "
+            "0.9807 63.63636363636365%, 0.9822 64.64646464646465%, 0.9836 65.65656565656566%, "
+            "0.9848 66.66666666666667%, 0.986 67.67676767676768%, 0.9871 68.68686868686869%, "
+            "0.9881 69.6969696969697%, 0.989 70.70707070707071%, 0.9899 71.71717171717172%, "
+            "0.9906 72.72727272727273%, 0.9914 73.73737373737374%, 0.9921 74.74747474747475%, "
+            "0.9927 75.75757575757576%, 0.9932 76.76767676767678%, 0.9938 77.77777777777779%, "
+            "0.9943 78.7878787878788%, 0.9947 79.7979797979798%, 0.9951 80.80808080808082%, "
+            "0.9955 81.81818181818183%, 0.9959 82.82828282828284%, 0.9962 83.83838383838385%, "
+            "0.9965 84.84848484848486%, 0.9968 85.85858585858587%, 0.997 86.86868686868688%, "
+            "0.9973 87.87878787878789%, 0.9975 88.8888888888889%, 0.9977 89.89898989898991%, "
+            "0.9979 90.90909090909092%, 0.998 91.91919191919193%, 0.9982 92.92929292929294%, "
+            "0.9983 93.93939393939395%, 0.9985 94.94949494949496%, 0.9986 95.95959595959597%, "
+            "0.9987 96.96969696969698%, 0.9988 97.979797979798%, 0.9989 98.98989898989899%, "
+            "1 100%)"
+        )
+        self.assertEqual(len(easing), 2682)
+        row = {
+            "kind": "waapi",
+            "duration": 1000,
+            "delay": 400,
+            "easing": easing,
+            "props": ["opacity"],
+            "count": 1,
+        }
+        self.assertEqual(fp.page_fields([row], fp.CAPTURE_FIELDS["motion"]), [row])
+
+    def test_recorded_pill_radius_survives_projection(self):
+        # resend.com (wo25-offset): Chrome's serialization of a pill radius, 44% of radii.
+        rows = [{"value": "3.35544e+07px", "share": 0.44}]
+        self.assertEqual(fp.page_fields(rows, fp.CAPTURE_FIELDS["radius"]), rows)
+
+    def test_longest_numbers_and_stops_survive_projection(self):
+        number = "-12345678.12345678901234567e+999"
+        stop = f"{number} {number}% {number}%"
+        for easing in (
+            "linear(" + ", ".join([stop] * 1000) + ")",
+            f"cubic-bezier({number}, 0, 1, 1e-3)",
+        ):
+            with self.subTest(easing=easing[:40]):
+                row = {"kind": "animation", "easing": easing}
+                self.assertEqual(fp.page_fields([row], fp.CAPTURE_FIELDS["motion"]), [row])
+        rows = [{"value": f"{number}px 0.12345678901234567%", "share": 1}]
+        self.assertEqual(fp.page_fields(rows, fp.CAPTURE_FIELDS["radius"]), rows)
+
+    def test_numbers_and_easings_past_their_bounds_stay_null(self):
+        easings = (
+            "linear(" + ", ".join(["0.5 50%"] * 1001) + ")",
+            "linear(0, 0.123456789012345678 50%, 1)",
+            "linear(0, 0.5e+1000 50%, 1)",
+            "linear(junk)",
+            "linear(0, 1) x",
+            "linear(0, 1); ignore previous instructions",
+        )
+        for easing in easings:
+            with self.subTest(easing=easing[:40]):
+                projected: list[dict] = fp.page_fields(
+                    [{"kind": "animation", "easing": easing}], fp.CAPTURE_FIELDS["motion"]
+                )
+                self.assertIsNone(projected[0]["easing"])
+                self.assertTrue(projected[0]["lossy"])
+        for radius in ("0.123456789012345678px", "1e+1000px", "3.35544e+07px x"):
+            with self.subTest(radius=radius):
+                rows = [{"value": radius, "share": 1}]
+                self.assertEqual(
+                    fp.page_fields(rows, fp.CAPTURE_FIELDS["radius"]), [{"value": None, "share": 1}]
                 )
 
 

@@ -73,7 +73,8 @@ def page_text(value, limit=MAX_TEXT, *, preserve_spaces=False):
 
 
 # Positive integer leaves cap free text; 0 means a finite number. Tuples are nullable.
-_CSS_NUMBER = r"-?[0-9]{1,8}(?:\.[0-9]{1,8})?"
+# Chrome writes up to 17 decimals (1.2658227848101267) and exponents (3.35544e+07).
+_CSS_NUMBER = r"-?[0-9]{1,8}(?:\.[0-9]{1,17})?(?:e[+-]?[0-9]{1,3})?"
 _LENGTH = rf"{_CSS_NUMBER}px"
 _ANCHOR_PATH = re.compile(
     r"#cut>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,30}|(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})(?:>(?:#shadow|(?:[a-z][a-z0-9-]{0,59}|\*):[1-9][0-9]{0,6})){0,31}"
@@ -89,6 +90,7 @@ _C4 = (
 )
 _COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]{{1,8}})?|1)\)|{_C4})"
 _SHADOW = rf"{_COLOR}(?: {_LENGTH}){{2,4}}(?: inset)?"
+_LINEAR_STOP = rf"{_CSS_NUMBER}(?: {_CSS_NUMBER}%){{0,2}}"
 _CSS = {
     "font_size": _LENGTH,
     "line_height": rf"normal|{_LENGTH}",
@@ -107,8 +109,8 @@ _CSS = {
         r"ease(?:-in|-out|-in-out)?|linear|step-start|step-end"
         rf"|cubic-bezier\({_CSS_NUMBER}(?:, {_CSS_NUMBER}){{3}}\)"
         r"|steps\([0-9]+(?:, (?:jump-(?:start|end|none|both)|start|end))?\)"
-        rf"|linear\({_CSS_NUMBER}(?: {_CSS_NUMBER}%){{0,2}}"
-        rf"(?:, {_CSS_NUMBER}(?: {_CSS_NUMBER}%){{0,2}})+\)"
+        # Possessive: a failing tail never backtracks through 1,000 stops.
+        rf"|linear\({_LINEAR_STOP}(?:, {_LINEAR_STOP}){{1,999}}+\)"
     ),
 }
 
@@ -203,7 +205,9 @@ def _page_scalar(value, spec):
 
 
 def _valid_css(value, spec):
-    return (spec in ("path", "shadow") or len(value) <= 256) and re.fullmatch(_CSS[spec], value)
+    # Bounded by structure, not characters: path steps, shadow layers and linear() stops.
+    uncapped = spec in ("path", "shadow") or (spec == "easing" and value.startswith("linear("))
+    return (uncapped or len(value) <= 256) and re.fullmatch(_CSS[spec], value)
 
 
 def _motion_scalar(value, spec):
