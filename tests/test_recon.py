@@ -2447,6 +2447,63 @@ raise SystemExit(main())
                 "jsx(MotionConfig,{transition:{duration:0.3},children:c})",
                 [("unknown", "duration", 0.3)],
             ),
+            # Round 38, B5: Motion callees, tags, layout values and seconds that stay read.
+            (
+                "bare animate",
+                "animate(el,{x:1},{transition:{duration:1}})",
+                [("unknown", "duration", 1.0)],
+            ),
+            (
+                "motion.animate",
+                "motion.animate(el,{x:1},{transition:{duration:1}})",
+                [("unknown", "duration", 1.0)],
+            ),
+            (
+                "webpack animate",
+                "(0,r.animate)(el,{x:1},{transition:{duration:1}})",
+                [("unknown", "duration", 1.0)],
+            ),
+            (
+                "namespaced MotionConfig",
+                "jsx(fm.MotionConfig,{transition:{duration:1},"
+                "children:jsx(fm.motion.div,{animate:{opacity:1}})})",
+                [("unknown", "duration", 1.0)],
+            ),
+            (
+                "minified MotionConfig",
+                "(0,i.jsx)(s.MotionConfig,{transition:{duration:0.3},children:c})",
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "layout true",
+                "jsx(motion.div,{layout:true,transition:{duration:0.4}})",
+                [("unknown", "duration", 0.4)],
+            ),
+            (
+                "layout !0",
+                "jsx(o,{layout:!0,transition:{duration:0.4}})",
+                [("unknown", "duration", 0.4)],
+            ),
+            (
+                "layout position",
+                'jsx(o,{layout:"position",transition:{duration:0.4}})',
+                [("unknown", "duration", 0.4)],
+            ),
+            (
+                "m.div with animate",
+                "m.div({animate:{x:1},transition:{duration:2}})",
+                two_seconds,
+            ),
+            (
+                "zero duration",
+                "jsx(motion.div,{transition:{duration:0}})",
+                [("unknown", "duration", 0.0)],
+            ),
+            (
+                "marquee",
+                'jsx(motion.div,{animate:{x:-100},transition:{duration:40,repeat:Infinity,ease:"linear"}})',
+                [("unknown", "duration", 40.0), ("unknown", "ease", "linear")],
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2469,6 +2526,43 @@ raise SystemExit(main())
             ),
             ("plain options", "const opts={transition:{duration:300}}"),
             ("X1 && expression", "m.div({transition:{duration:2} && {duration:3}})"),
+            # Round 38, B5: millisecond libraries and receivers that are not Motion.
+            (
+                "Plotly.animate",
+                "Plotly.animate('myDiv',{data:[{y:[1,2]}]},"
+                "{transition:{duration:500},frame:{duration:500,redraw:false}})",
+            ),
+            (
+                "minified o().animate",
+                "o().animate(e,t,{transition:{duration:750},frame:{duration:750}})",
+            ),
+            (
+                "Plotly slider, zero ms",
+                "Plotly.animate(gd,[l],{mode:'immediate',transition:{duration:0},frame:{duration:0}})",
+            ),
+            (
+                "MapLibre receiver m",
+                "function theme(m){m.setStyle({version:8,sources:{},layers:[],"
+                "transition:{duration:300,delay:0}})}",
+            ),
+            (
+                "MapLibre receiver m, zero ms",
+                "function theme(m){m.setStyle({version:8,transition:{duration:0,delay:0}})}",
+            ),
+            ("context m.Provider, zero ms", "jsx(m.Provider,{value:v,transition:{duration:0}})"),
+            ("Nuxt layout", "export default {layout:'blog',transition:{duration:300}}"),
+            ("Nuxt layout, zero ms", "export default {layout:'blog',transition:{duration:0}}"),
+            (
+                "Moti",
+                "jsx(MotiView,{from:{opacity:0},animate:{opacity:1},"
+                "transition:{type:'timing',duration:350}})",
+            ),
+            ("ms duration", "jsx(motion.div,{animate:{x:1},transition:{duration:300}})"),
+            ("ms delay", "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,delay:200}})"),
+            (
+                "ms repeatDelay",
+                "jsx(motion.div,{animate:{x:1},transition:{duration:0.3,repeatDelay:500}})",
+            ),
         )
         for name, source in abstained:
             with self.subTest(abstained=name):
