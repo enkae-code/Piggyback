@@ -2136,6 +2136,51 @@ class KitCheckTests(unittest.TestCase):
                 self.assertEqual(block.count(mark), expected)
         self.assertEqual(text.count("Borrow conflict:"), 7)
 
+    def test_check_reads_a_family_label_after_a_spaced_semicolon_or_brace(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Inter", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+        cases = (
+            # Round 35 B3: a space after `;` or `{` is ordinary CSS; 1eade27 read `[;{][ ]*`.
+            ("h1 { font-family: Inter, sans-serif; font-weight: 700; }", 1),
+            ("color: red; font-family: Inter, serif", 1),
+            ("body { font-family: Inter; }", 1),
+            ("a;  font: Inter", 1),
+            ("color: red;font-family: Inter", 1),
+            # Opus S2-R35-02: a `;` inside an open quote is not a separator, spaced or not.
+            ("it's here;font-family: Inter, serif", 0),
+            ("its here;font-family: Inter, serif", 1),
+            ("it's here; font-family: Inter, serif", 0),
+            ("its here; font-family: Inter, serif", 1),
+        )
+        items = [
+            {
+                "name": "Font report",
+                "severity": "warning",
+                "file": f"case-{n:02d}.html",
+                "snippet": s,
+            }
+            for n, (s, _) in enumerate(cases)
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        starts = [text.find(f" at case-{n:02d}.html:") for n in range(len(cases))]
+        for n, (snippet, expected) in enumerate(cases):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(text.count(f" at case-{n:02d}.html:"), 1)
+                block = text[starts[n] : starts[n + 1] if n + 1 < len(cases) else len(text)]
+                self.assertEqual(block.count("Borrow conflict:"), expected)
+        self.assertEqual(text.count("Borrow conflict:"), 7)
+
     def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
         shared = (
             "Ship faster with one design kit for every page you build, "

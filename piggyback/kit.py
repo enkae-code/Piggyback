@@ -821,6 +821,8 @@ def _name_family_lists(name):
 def _scan_family_snippet(snippet, leading):
     quote = None
     label_end = None
+    # A label may start the field or follow `;`/`{` and any spaces (1eade27's `[;{][ ]*`).
+    at_start = True
     lists = []
     for index in range(leading, len(snippet)):
         char = snippet[index]
@@ -829,20 +831,22 @@ def _scan_family_snippet(snippet, leading):
                 quote = char
             elif quote == char:
                 quote = None
+            at_start = False
         elif quote is None:
-            label_end = _family_snippet_boundary(snippet, index, leading, label_end, lists)
+            label_end = _family_snippet_boundary(snippet, index, at_start, label_end, lists)
+            at_start = char in ";{" or (at_start and char == " ")
     if label_end is not None:
         lists.append((snippet, snippet[label_end:], label_end))
     return lists
 
 
-def _family_snippet_boundary(snippet, index, leading, label_end, lists):
+def _family_snippet_boundary(snippet, index, at_start, label_end, lists):
     char = snippet[index]
     if char in ";}":
         if label_end is not None:
             lists.append((snippet, snippet[label_end:index], label_end))
         return None
-    if index == leading or snippet[index - 1] in ";{":
+    if at_start:
         # Match in place: slicing snippet[index:] per label copied the rest of the field (n**2).
         match = re.compile(r"(?:[A-Za-z]+[ ]+)*font(?:-family)?[ ]*:[ ]*", re.I).match(
             snippet, index
