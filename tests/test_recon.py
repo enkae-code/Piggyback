@@ -2349,5 +2349,54 @@ raise SystemExit(main())
         with patch.object(_Scan, "items", counted):
             rows, missed = _Scan(wide).run()
         self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(".box", "duration", 2.0)])
-        self.assertEqual(missed, 6000)
-        self.assertLessEqual(calls, 20)
+        # Each `k:{transition:{}}` is a Motion transition prop again (round 36, B2), as at 3994fc7.
+        self.assertEqual(missed, 0)
+        # Linear in the field count: style_field asks items() once per field (round 36, B1).
+        self.assertLessEqual(calls, 2 * 6000 + 20)
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_style_fields_keep_their_own_token_check(self):
+        css = "'opacity 1s ease-in'"
+        unreadable = (
+            # A later spread, duplicate or computed key can replace the transition.
+            'function F(e){return(0,r.jsx)("div",{style:{transition:"opacity 300ms ease-in",'
+            "...e.style},children:e.children})}",
+            'function Fade(props){return React.createElement("div",{className:"fade",'
+            'style:{opacity:props.in?1:0,transition:"opacity 300ms ease-in",...props.style}},'
+            "props.children)}",
+            f"h('div',{{style:{{transition:{css},transition:x}}}})",
+            f"h('div',{{style:{{transition:{css},...s}}}})",
+            f"h('div',{{style:{{transition:{css},[k]:x}}}})",
+            f"const el=document.body;Object.assign(el,{{style:{{transition:{css},...s}}}})",
+            "h('div',{...props,style:{transition:{duration:2}}})",
+            "h('div',{id,style:{transition:{duration:2}}})",
+            "h('div',{a:f(),style:{transition:{duration:2}}})",
+        )
+        for source in unreadable:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        self.assertEqual(
+            self.worker_rows(f"h('div',{{style:{{transition:{css}}}}})"),
+            ([("unknown", "duration", 1.0), ("unknown", "ease", "ease-in")], 0, 0),
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_reads_motion_transition_props_on_any_receiver(self):
+        eased = [("unknown", "ease", "easeOut"), ("unknown", "duration", 2.0)]
+        two_seconds = [("unknown", "duration", 2.0)]
+        cases = (
+            ("m.div({transition:{duration:2}})", two_seconds),
+            ("motion.div({transition:{duration:2}})", two_seconds),
+            ('jsx(motion.div,{animate:{x:100},transition:{ease:"easeOut",duration:2}})', eased),
+            ('(0,i.jsx)(o.P.div,{animate:{x:100},transition:{ease:"easeOut",duration:2}})', eased),
+            (
+                "React.createElement(motion.div,{animate:{x:100},transition:{duration:2}})",
+                two_seconds,
+            ),
+            ("jsx(m.div,{animate:{x:100},transition:{duration:2}})", two_seconds),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), (expected, 0, 0))
+        # A style field is CSS and never goes to Motion.
+        self.assertEqual(self.worker_rows("h('div',{style:{transition:{duration:2}}})"), ([], 1, 0))
