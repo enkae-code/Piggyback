@@ -233,13 +233,15 @@ def _pin_views(pins, seen):
     return views
 
 
-def _ticked(prev, closed, digests):
-    """Keep old ticks before new ones. Page-level concepts have no digest on either run."""
+def _ticked(prev, closed, digests, refused):
+    """Keep ticks only when the opening and current anchor identities remain eligible."""
+    opening_refused = set(prev.get("anchor_refused", ()))
     return [
         pin
         for pin in prev["ticked"] + prev["pins"]
         if (concept := pin["concept"]) in closed
         and prev["anchors"].get(concept) == digests.get(concept)
+        and (concept not in gap_mod.CONCEPT_ANCHORS or concept not in refused | opening_refused)
     ]
 
 
@@ -251,10 +253,14 @@ def _compare(fps, build_fp, seen, before):
     now = gap_mod.differing(pins)
     closed = gap_mod.compared(fps[0], build_fp) - now
     digests = gap_mod.anchor_digests(build_fp)
+    refused = gap_mod.anchor_refused(build_fp)
     # A pin that stays open across reruns still belongs to its original build element.
     previously_open = {pin["concept"] for pin in prev["pins"]}
+    previously_ticked = {pin["concept"] for pin in prev["ticked"]}
     for concept in previously_open & now & digests.keys():
         digests[concept] = prev["anchors"][concept]
+    opening_refused = set(prev.get("anchor_refused", ())) & (previously_open | previously_ticked)
+    opening_refused |= refused & (now - previously_open)
     hits = defaults_mod.find(build_fp)
     payload = {
         "state": "compare",
@@ -262,7 +268,8 @@ def _compare(fps, build_fp, seen, before):
         "build": _view(build_fp),
         "pins": views,
         "anchors": digests,
-        "ticked": _ticked(prev, closed, digests),
+        "anchor_refused": sorted(opening_refused),
+        "ticked": _ticked(prev, closed, digests, refused),
         "not_found": [_plain(pin.detail) for pin in pins if pin.number is None],
         "defaults": _default_lines(hits, seen),
         "note": NOTE,

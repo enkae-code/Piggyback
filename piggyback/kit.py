@@ -1140,35 +1140,9 @@ def _check_text(digest, earlier, current, note, host):
 _anchor_digests = gap_mod.anchor_digests
 
 
-def _cut_anchor_concepts(build):
-    return {
-        concept
-        for name, (_, concept) in gap_mod.ANCHORS.items()
-        if (anchor := fingerprints.anchor(build, name)) is not None
-        and (path := anchor.get("path")) is not None
-        and path.startswith("#cut>")
-    }
-
-
-def _unnamed_anchor_concepts(build):
-    return {
-        concept
-        for name, (_, concept) in gap_mod.ANCHORS.items()
-        if (anchor := fingerprints.anchor(build, name)) is not None
-        and (path := anchor.get("path")) is not None
-        and not path.startswith("#cut>")
-        and path.startswith("html:1>")
-        and any(step.startswith("*:") for step in path.split(">"))
-    }
-
-
-def _repeated_anchor_concepts(build):
-    return {
-        concept
-        for name, (_, concept) in gap_mod.ANCHORS.items()
-        if (anchor := fingerprints.anchor(build, name)) is not None
-        and anchor.get("repeated") is True
-    }
+_cut_anchor_concepts = gap_mod._cut_anchor_concepts
+_unnamed_anchor_concepts = gap_mod._unnamed_anchor_concepts
+_repeated_anchor_concepts = gap_mod._repeated_anchor_concepts
 
 
 def _anchor_notes(build, fixed, prior_anchors, digests):
