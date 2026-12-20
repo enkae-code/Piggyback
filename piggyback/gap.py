@@ -97,6 +97,44 @@ def anchor_digests(build):
     }
 
 
+def _cut_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in ANCHORS.items()
+        if (anchor := fp.anchor(build, name)) is not None
+        and (path := anchor.get("path")) is not None
+        and path.startswith("#cut>")
+    }
+
+
+def _unnamed_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in ANCHORS.items()
+        if (anchor := fp.anchor(build, name)) is not None
+        and (path := anchor.get("path")) is not None
+        and not path.startswith("#cut>")
+        and path.startswith("html:1>")
+        and any(step.startswith("*:") for step in path.split(">"))
+    }
+
+
+def _repeated_anchor_concepts(build):
+    return {
+        concept
+        for name, (_, concept) in ANCHORS.items()
+        if (anchor := fp.anchor(build, name)) is not None and anchor.get("repeated") is True
+    }
+
+
+def anchor_refused(build):
+    return (
+        _cut_anchor_concepts(build)
+        | _unnamed_anchor_concepts(build)
+        | _repeated_anchor_concepts(build)
+    )
+
+
 def _anchor_rows(ref, build):
     """Type gaps on anchors both pages have, and (None, text) not-found entries for the rest."""
     rows, absent = [], []

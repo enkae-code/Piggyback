@@ -438,6 +438,40 @@ class ScreenTests(unittest.TestCase):
         heading["font_size"] = size
         self.assertEqual(self._screen_ticks(build, []), [])
 
+    def test_ambiguous_heading_in_current_capture_does_not_tick(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        cases = (
+            {"repeated": True},
+            {"path": "#cut>…"},
+            {"path": "html:1>body:1>*:1>h1:1"},
+        )
+        for refusal in cases:
+            with self.subTest(refusal=refusal):
+                build = copy.deepcopy(ref)
+                build["anchors"]["heading"]["font_size"] = "36px"
+                build["anchors"]["heading"].update(refusal)
+                self.assertEqual(self._screen_ticks(build, ["heading_type"], rerun=False), [])
+                build["anchors"]["heading"]["font_size"] = ref["anchors"]["heading"]["font_size"]
+                self.assertEqual(self._screen_ticks(build, []), [])
+
+    def test_opening_capture_refusal_prevents_a_later_tick(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        repeated = copy.deepcopy(ref)
+        repeated["anchors"]["heading"].update(repeated=True, font_size="36px")
+        self.assertEqual(self._screen_ticks(repeated, ["heading_type"], rerun=False), [])
+        unique = copy.deepcopy(ref)
+        self.assertEqual(self._screen_ticks(unique, []), [])
+
+    def test_carried_tick_drops_when_heading_becomes_repeated(self):
+        ref = fp.load(FIXTURES / "ref.json")
+        build = copy.deepcopy(ref)
+        build["anchors"]["heading"]["font_size"] = "36px"
+        self.assertEqual(self._screen_ticks(build, ["heading_type"], rerun=False), [])
+        self.assertEqual(self._screen_ticks(ref, []), ["heading_type"])
+        repeated = copy.deepcopy(ref)
+        repeated["anchors"]["heading"]["repeated"] = True
+        self.assertEqual(self._screen_ticks(repeated, []), [])
+
     def test_a_measured_reference_drops_the_last_compare(self):
         self.screen.last_compare = {"state": "compare", "pins": [], "ticked": [{"concept": "x"}]}
         self.screen._measure_references(["https://example.com"])
