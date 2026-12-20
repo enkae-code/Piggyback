@@ -38,6 +38,20 @@ _MOTION_TAGS = set(
 )
 # Under shared vocabulary only, a time of 10 or more is another library's milliseconds
 # (one frame is 16 ms); a Motion component's times are seconds at any size (round 39, B6).
+# Callees whose second argument is always element props (round 43, B14), `_` dropped.
+_ELEMENT_FACTORIES = frozenset(
+    (
+        "createElement",
+        "jsx",
+        "jsxs",
+        "jsxDEV",
+        "h",
+        "createVNode",
+        "createElementVNode",
+        "createBlock",
+        "createElementBlock",
+    )
+)
 _MOTION_TIMES = {"duration", "delay", "repeatDelay"}
 _MOTION_TRANSITION_OPTIONS = set(
     "type duration delay ease times repeat repeatType repeatDelay stiffness damping mass bounce "
@@ -1215,22 +1229,22 @@ class _Scan:
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
-        # A CSS transition or animation is guarded from its own literal, wherever it sits
-        # (round 42, B11-B12).
-        css = key in ("transition", "animation") and self.w[i + 2] != "{"
+        # A transition or animation, CSS string or Motion object, is guarded from its own
+        # literal, wherever it sits (rounds 42-43, B11-B13).
+        timing = key in ("transition", "animation")
         return (
             owner is not None
             and self.w[owner] == "{"
             and any(a == i + 2 for _, a, _ in self.items(owner))
-            and self.enclosing_objects_survive(owner, css)
+            and self.enclosing_objects_survive(owner, timing)
         )
 
-    def enclosing_objects_survive(self, owner, css=False):
+    def enclosing_objects_survive(self, owner, timing=False):
         """A caller's spread or a merge call can replace a whole `style`/`animate`/variants
-        value, or the literal holding a CSS transition, so every literal around owner must keep
-        it, and the outermost must be element props (rounds 41-42, B8-B11). An abstention is
-        one unread."""
-        if not css and owner not in self.style_value_owners and self.state_props(owner) is None:
+        value, or the literal holding a transition or animation, so every literal around owner
+        must keep it, and the outermost must be element props (rounds 41-43, B8-B13). An
+        abstention is one unread."""
+        if not timing and owner not in self.style_value_owners and self.state_props(owner) is None:
             return True
         if self.literal_survives(owner):
             return True
@@ -1308,13 +1322,13 @@ class _Scan:
 
     def argument_step(self, c, p):
         """Judge c as an argument of the call (or grouping parentheses) at p (round 42, B10).
-        The only argument publishes. A merge (Object.assign, or a first argument that is an
-        object literal or a call) keeps c only as its last argument, and is then judged where
-        it sits. Element props (`jsx(C,{…})`, `createElement("div",{…},children)`) are the
-        second argument after a string, identifier or member first. Anything else abstains.
-        shortcut: an unknown merge helper with an identifier first and arguments after the
-        literal (`f(e,{…},more)`) reads as element props; add helpers here if one shows up."""
-        starts, ends, merge, element = self.call_arguments(p)
+        The only argument publishes. A merge (Object.assign, mergeProps, or a first argument
+        that is an object literal or a call) keeps c only as its last argument, and is then
+        judged where it sits. Element props (`jsx(C,{…})`, `createElement("div",{…},children)`)
+        are the second argument after a string, identifier or member first, when the callee is
+        a known element factory or nothing after c can set a field (round 43, B14): an unknown
+        `f(e,{…},more)` may be a merge, so it abstains. Anything else abstains."""
+        starts, ends, merge, element, factory = self.call_arguments(p)
         i = bisect.bisect_right(starts, c) - 1
         whole = starts[i] == c if self.w[c] != "(" else self.call_paren_of(starts[i], ends[i]) == c
         if not whole or ends[i] != self.ends[c] + 1:
@@ -1323,19 +1337,39 @@ class _Scan:
             return None, True
         if merge:
             return (p, None) if i == len(starts) - 1 else (None, False)
-        return None, element and i == 1
+        later = zip(starts[i + 1 :], ends[i + 1 :], strict=True)
+        return None, element and i == 1 and (factory or all(map(self.inert_argument, later)))
+
+    def inert_argument(self, arg):
+        """Whether arg is a string, number, null, undefined, `void 0` or boolean literal."""
+        a, b = arg
+        inert = self.w[a:b] in (["null"], ["undefined"], ["void", "0"], ["true"], ["false"])
+        return inert or self.string_literal(arg) or self.numeric_argument(arg)
 
     def call_arguments(self, p):
-        """Argument starts and ends of the call at p, and its merge and element shapes; cached."""
+        """Argument starts and ends of the call at p, and its merge, element and element-factory
+        shapes; cached."""
         if p not in self.arguments:
             args = list(self.fields(p))
             q = self.before_bracket(p)
             assign = self.w[max(0, q - 2) : q + 1] == ["Object", ".", "assign"]
+            name = self.callee_name(q)
             a, b = args[0]
-            merge = assign or self.object(a, b) or self.call_paren_of(a, b) is not None
+            merge = assign or name == "mergeProps" or self.object(a, b)
+            merge = merge or self.call_paren_of(a, b) is not None
             element = b == a + 1 and _string(self.w[a]) is not None or self.dotted(a, b)
-            self.arguments[p] = [a for a, _ in args], [b for _, b in args], merge, element
+            factory = name in _ELEMENT_FACTORIES
+            self.arguments[p] = [a for a, _ in args], [b for _, b in args], merge, element, factory
         return self.arguments[p]
+
+    def callee_name(self, q):
+        """The callee's final name, one leading `_` dropped, when token q (left of a call's `(`)
+        ends `name`, `x.name` or `(0,x.name)`; else None."""
+        if q >= 0 and self.w[q] == ")":
+            o = self.openers[q]
+            q = q - 1 if self.w[o + 1 : o + 3] == ["0", ","] and self.dotted(o + 3, q) else -1
+        name = self.w[q] if q >= 0 else ""
+        return name.removeprefix("_") if name.isidentifier() else None
 
     def call_paren_of(self, a, b):
         """The `(` of the call when tokens a..b-1 are exactly `callee(…)`, with a dotted or
