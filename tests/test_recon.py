@@ -2990,3 +2990,50 @@ raise SystemExit(main())
         for source in published:
             with self.subTest(published=source):
                 self.assertEqual(self.worker_rows(source), (css_rows, 0, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_merge_or_call_keeps_style_literal_only_if_nothing_later_replaces_it(self):
+        # Round 43, B13-B14 (round-43/emit/hv43.py): a Motion transition object is guarded from
+        # its own literal, and a call's second argument is element props only when nothing after
+        # it can replace it. Vue rows are @vue/babel-plugin-jsx 3.0.0 output (round-43/emit/vue).
+        T = 'style:{transition:"opacity 300ms ease-in"}'
+        vue = '_createVNode("div", _mergeProps(props, {\n  "style": {\n    transition: \'opacity 300ms ease-in\'\n  }\n}%s), null);'  # noqa: E501
+        abstained = (
+            "React.createElement(motion.div, Object.assign({ animate: { x: 1 }, transition: { duration: 0.2 } }, props));",  # noqa: E501
+            "React.createElement(motion.div, __assign({ animate: { x: 1 }, transition: { duration: 0.2 } }, props));",  # noqa: E501
+            "jsx(motion.div, __spreadValues({ animate: { x: 1 }, transition: { duration: 0.2 } }, props));",  # noqa: E501
+            "React.createElement(motion.div, _extends({ animate: { x: 1 }, transition: { duration: 0.2 } }, props));",  # noqa: E501
+            "(0,i.jsx)(o.P.div,Object.assign({animate:{x:1},transition:{duration:.2}},e))",
+            "React.createElement(motion.div, __assign({}, props, {animate:{x:1}, transition:{duration:0.2}}, more))",  # noqa: E501
+            "jsx(o, Object.assign({ layout: true, transition: { duration: 0.2 } }, props))",
+            "React.createElement(motion.div,Object.assign({},defaults,{animate:{x:1},transition:{duration:.3}},props))",  # noqa: E501
+            "const A = (props, more) => " + vue % ", more",
+            "f(e,{%s},more)" % T,
+            "_mergeProps(_mergeProps(props,{%s}),more)" % T,
+        )
+        for source in abstained:
+            with self.subTest(abstained=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        motion = [("unknown", "duration", 0.2)]
+        css_rows = [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")]
+        published = (
+            (
+                "React.createElement(motion.div,__assign({}, props, {animate:{x:1},transition:{duration:0.2}}))",  # noqa: E501
+                motion,
+            ),
+            ("React.createElement(motion.div,{animate:{x:1},transition:{duration:0.2}})", motion),
+            ("const B = props => " + vue % "", css_rows),
+            ('React.createElement("div",{%s},child)' % T, css_rows),
+            ('h("div",{%s},slots)' % T, css_rows),
+            ('i(C,{%s},"k")' % T, css_rows),
+            ('_createVNode("div",{%s},null)' % T, css_rows),
+            ("React.createElement(Card,{%s},child)" % T, css_rows),
+            (
+                "_jsxDEV(Card,{%s},void 0,false," % T
+                + '{fileName:"a.jsx",lineNumber:1,columnNumber:1},this)',
+                css_rows,
+            ),  # noqa: E501
+        )
+        for source, rows in published:
+            with self.subTest(published=source):
+                self.assertEqual(self.worker_rows(source), (rows, 0, 0))

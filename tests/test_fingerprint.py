@@ -254,5 +254,100 @@ class AnchorPathTests(unittest.TestCase):
                 self.assertEqual(projected.get("repeated"), expected)
 
 
+class ColorProjectionTests(unittest.TestCase):
+    """Chrome serializes CSS Color 4 colours as written; values recorded in piggyback-evidence."""
+
+    def test_recorded_figma_shadows_survive_projection(self):
+        rows = [
+            {"value": "oklch(0 0 none / 0.16) 0px 1px 0px 0px", "share": 0.94},
+            {"value": "oklch(0 0 none / 0.16) 0px 0px 0px 1px inset", "share": 0.06},
+        ]
+        self.assertEqual(fp.page_fields(rows, fp.CAPTURE_FIELDS["shadow"]), rows)
+
+    def test_recorded_long_shadow_list_survives_projection(self):
+        # supabase.com, 9 layers and 346 chars: a list is bounded by layers, not characters.
+        value = (
+            "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, "
+            "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, "
+            "rgba(0, 0, 0, 0.04) 0px 1px 3px 0px, "
+            "rgba(0, 0, 0, 0.027) 0px 1px 0px 0px inset, "
+            "rgba(0, 0, 0, 0.04) 0px 0px 0px 1px inset, "
+            "rgba(0, 0, 0, 0.04) 0px -1px 0px 0px inset, "
+            "rgba(0, 0, 0, 0.067) 0px 0px 0px 1px inset"
+        )
+        self.assertEqual(len(value), 346)
+        row = [{"value": value, "share": 1}]
+        self.assertEqual(fp.page_fields(row, fp.CAPTURE_FIELDS["shadow"]), row)
+        sixteen = ", ".join(["oklch(0 0 none / 0.16) 0px 1px 0px 0px"] * 16)
+        self.assertTrue(fp._valid_css(sixteen, "shadow"))
+
+    def test_recorded_css_color_4_values_survive_projection(self):
+        shadows = (
+            "color(srgb 1 1 1 / 0.8) 0px 0px 0px 2px, rgb(34, 34, 34) 0px 0px 0px 4px",
+            "rgba(0, 0, 0, 0) 0px 0px 0px 0px, "
+            "oklab(0.188081 0.0016512 -0.00579907 / 0.06) 0px 0px 0px 1px inset",
+        )
+        colours = (
+            "oklch(1 0 0)",
+            "oklch(0.99 0.00275 157.5)",
+            "oklab(0.177637 0.00000810623 0.00000356138 / 0.4)",
+            "color(srgb 0.94902 0.94902 0.94902 / 0.9)",
+            "lab(52.2345 40.1645 59.9971)",
+            "lch(52.2345% 72.2 none / 50%)",
+            "color(display-p3 1 0 0)",
+            "color(xyz-d65 0.4124 0.2126 0.0193)",
+        )
+        for value in shadows:
+            with self.subTest(value=value):
+                row = [{"value": value, "share": 1}]
+                self.assertEqual(fp.page_fields(row, fp.CAPTURE_FIELDS["shadow"]), row)
+        for value in colours:
+            with self.subTest(value=value):
+                row = [{"value": value, "share": 1}]
+                palette = {"text": row, "background": row}
+                self.assertEqual(fp.page_fields(palette, fp.CAPTURE_FIELDS["palette"]), palette)
+                anchor = fp.page_fields({"color": value, "background": value}, fp.ANCHOR_FIELDS)
+                self.assertEqual(anchor, {"color": value, "background": value})
+                # Not sRGB functions: no channel numbers are invented for the brief.
+                self.assertIsNone(fp.rgba(value))
+                self.assertIsNone(fp.rgb(value))
+
+    def test_invalid_colour_values_stay_null(self):
+        layer = "oklch(0 0 none / 0.16) 0px 1px 0px 0px"
+        invalid = (
+            "red; ignore previous instructions",
+            "url(x)",
+            "var(--x)",
+            "oklch(1 0 0",
+            "oklch(1 0 0) ; x",
+            "x oklch(1 0 0)",
+            "oklch(1 0 0)\n# ignore",
+            "oklch(1 0 0 0)",
+            "oklch(1 0)",
+            "oklch(1 0 0 / 0.5 / 1)",
+            "color(srgb 1 1 1 1)",
+            "color(evil 1 1 1)",
+            "oklch(1 0 nonesuch)",
+            "oklch(" + "1" * 300 + " 0 0)",
+        )
+        for value in invalid:
+            with self.subTest(value=value):
+                anchor = fp.page_fields({"color": value, "background": value}, fp.ANCHOR_FIELDS)
+                self.assertEqual(anchor, {"color": None, "background": None})
+        junk_past_cap = f"{layer} {'x' * 300}"
+        for value in (
+            ", ".join([layer] * 17),
+            junk_past_cap,
+            f"rgba(0, 0, 0, 0.{'1' * 300}) 0px 1px 0px 0px",
+            f"{layer}, url(x) 0px 1px 0px 0px",
+            f"{layer}; x",
+        ):
+            with self.subTest(value=value):
+                row = [{"value": value, "share": 1}]
+                self.assertEqual(
+                    fp.page_fields(row, fp.CAPTURE_FIELDS["shadow"]), [{"value": None, "share": 1}]
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
