@@ -15,6 +15,12 @@ def names_piggyback(target):
     return re.sub(r"[-_.]+", "-", target.lower()).startswith("piggyback-design")
 
 
+def mentions_piggyback(token):
+    """Whether an argv token names Piggyback once a version or extras suffix is removed."""
+    name = re.split(r"[@=\[<>!~;]", token, maxsplit=1)[0]
+    return re.sub(r"[-_.]+", "-", name.lower()) in {"piggyback", "piggyback-design"}
+
+
 def shell_invocations(text):
     """Split shell snippets at command separators while respecting quotes."""
     parts, start, quote, escaped = [], 0, None, False
@@ -153,6 +159,7 @@ class VersionPinTests(unittest.TestCase):
                         ]
                     except ValueError:
                         continue
+                    errors_before, shape_error = len(bad), None
                     for index, token in enumerate(tokens):
                         args = tokens[index + 1 :]
                         # Treat --option=value exactly like two argv tokens.
@@ -210,6 +217,18 @@ class VersionPinTests(unittest.TestCase):
                                     error = f"{token} install unpinned or wrong: {invocation}"
                                     # Preserve the two diagnostics per scan for standalone pip.
                                     bad.extend([error] * (2 if token == "pip" else 1))
+                            # uv, uvx and pipx run Piggyback one way only: `uvx`, then
+                            # `--from <spec>` (or `--from=<spec>`), then exactly `piggyback`.
+                            if (
+                                token in {"uv", "uvx", "pipx"}
+                                and any(mentions_piggyback(arg) for arg in args)
+                                and not (
+                                    token == "uvx" and args[:3] == ["--from", spec, "piggyback"]
+                                )
+                            ):
+                                shape_error = (
+                                    shape_error or f"{token} runner shape rejected: {invocation}"
+                                )
                         if token == "npm" and args:
                             subcommand_index = next(
                                 (
@@ -240,6 +259,9 @@ class VersionPinTests(unittest.TestCase):
                                     for target in args[subcommand_index + 1 :]
                                 ):
                                     bad.append(f"npm install unpinned or wrong: {invocation}")
+                    # The shape message only joins an invocation with no other error (a7).
+                    if shape_error and len(bad) == errors_before and shape_error not in bad:
+                        bad.append(shape_error)
             for block in re.findall(r"```json\s*(.*?)```", text, re.DOTALL):
                 try:
                     config = json.loads(block)
@@ -534,6 +556,11 @@ class VersionPinTests(unittest.TestCase):
         )
 
         spec = f"piggyback-design[measure]=={__version__}"
+
+        def shape_rejected(command):
+            """The one message for a pinned runner outside `uvx --from <spec> piggyback`."""
+            return [f"{command.split()[0]} runner shape rejected: {command}"]
+
         unpinned = (
             "pip3 install --index-url https://pypi.example/simple piggyback-design",
             "pipx install --python python3.12 piggyback-design",
@@ -564,9 +591,11 @@ class VersionPinTests(unittest.TestCase):
         for command in unpinned:
             with self.subTest(rejects=command):
                 pinned = command.replace("piggyback-design", spec)
+                # pip keeps its install shape; uv, uvx and pipx run only as uvx --from.
+                runs_pinned = command.split()[0] in {"pip3", "pip3.12", "python3", "uvx"}
                 self.assertEqual(
                     drift(readme + f"\n```sh\n{pinned}\n```\n"),
-                    [],
+                    [] if runs_pinned else shape_rejected(pinned),
                 )
                 embedded = readme + f"\n```sh\n{command}\n```\n"
                 rule_name = (
@@ -592,14 +621,17 @@ class VersionPinTests(unittest.TestCase):
             pinned = f"{runner} {option} {spec} piggyback doctor"
             command = pinned.replace(f" {option} {spec}", "", 1)
             with self.subTest(rejects=command):
-                self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), [])
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{pinned}\n```\n"),
+                    [] if runner == "uvx" else shape_rejected(pinned),
+                )
                 self.assertEqual(
                     drift(readme + f"\n```sh\n{command}\n```\n"),
                     [f"{runner.split()[0]} install unpinned or wrong: {command}"] * 2,
                 )
 
         pinned = f"uvx --from {spec} --with {spec} piggyback doctor"
-        self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), [])
+        self.assertEqual(drift(readme + f"\n```sh\n{pinned}\n```\n"), shape_rejected(pinned))
         runner_commands = (
             f"uv tool install --from={spec} piggyback",
             f"uv run --with={spec} piggyback doctor",
@@ -609,11 +641,12 @@ class VersionPinTests(unittest.TestCase):
         for command in runner_commands:
             with self.subTest(rejects_unpinned_equals_value=command):
                 accepted = readme + f"\n```sh\n{command}\n```\n"
-                self.assertEqual(drift(accepted), [])
+                expected = [] if command.startswith("uvx ") else shape_rejected(command)
+                self.assertEqual(drift(accepted), expected)
                 changed = accepted.replace(spec, spec.split("==")[0], 1)
                 self.assertEqual(
                     len(drift(changed)),
-                    3,
+                    3 + len(expected),
                     f"changed source/with value must be rejected: {command}",
                 )
         wrong_source = "uvx --from unrelated-package --with " + spec + " piggyback doctor"
@@ -630,7 +663,10 @@ class VersionPinTests(unittest.TestCase):
         for accepted_command in pinned_runners:
             with self.subTest(rejects_missing_source=accepted_command):
                 accepted = readme + f"\n```sh\n{accepted_command}\n```\n"
-                self.assertEqual(drift(accepted), [])
+                self.assertEqual(
+                    drift(accepted),
+                    [] if accepted_command.startswith("uvx ") else shape_rejected(accepted_command),
+                )
                 rejected_command = accepted_command.replace(f"--from {spec} ", "").replace(
                     f"--spec {spec} ", ""
                 )
@@ -642,6 +678,27 @@ class VersionPinTests(unittest.TestCase):
         ):
             with self.subTest(accepts_named_source=command):
                 self.assertEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
+        # S4-R34-01: each is `uvx --from <spec> piggyback doctor` with one thing changed.
+        for command in (
+            f"uvx piggyback doctor --from {spec}",
+            f"uv tool run piggyback doctor --from {spec}",
+            f"uv tool install piggyback --from {spec}",
+            f"pipx run piggyback doctor --spec {spec}",
+            "uvx piggyback@latest doctor",
+            f"uvx --from {spec} piggyback@latest doctor",
+            f"uvx --from {spec} piggyback=={__version__} doctor",
+            f"uvx --with {spec} piggyback==1.0 doctor",
+            f"pipx install {spec}",
+        ):
+            with self.subTest(rejects_runner_shape=command):
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{command}\n```\n"), shape_rejected(command)
+                )
+        second_source = f"uvx --from {spec} --from {spec} piggyback doctor"
+        self.assertEqual(
+            drift(readme + f"\n```sh\n{second_source}\n```\n"),
+            [f"uvx install unpinned or wrong: {second_source}"] * 2,
+        )
         missing_sources = (
             f"uvx --with {spec} piggyback doctor",
             f"uvx --with={spec} piggyback doctor",
@@ -661,13 +718,8 @@ class VersionPinTests(unittest.TestCase):
 
         controls = (
             f"pip3 install --index-url URL {spec}",
-            f"pipx install --python python3.12 {spec}",
-            f"uv tool install --python 3.12 {spec}",
-            f"uv add --index URL {spec}",
             f"pip3 --quiet install --target ./vendor {spec}",
             f"pip3 --quiet install packaging {spec}",
-            f"uv --quiet tool install {spec}",
-            f"uv pip install --index URL {spec}",
             f"python3 -m pip --quiet install --target x {spec}",
             f"pip3.12 install -i URL {spec}",
             "pip3 install packaging",
@@ -676,6 +728,17 @@ class VersionPinTests(unittest.TestCase):
         for command in controls:
             with self.subTest(accepts=command):
                 self.assertEqual(drift(readme + f"\n```sh\n{command}\n```\n"), [])
+        for command in (
+            f"pipx install --python python3.12 {spec}",
+            f"uv tool install --python 3.12 {spec}",
+            f"uv add --index URL {spec}",
+            f"uv --quiet tool install {spec}",
+            f"uv pip install --index URL {spec}",
+        ):
+            with self.subTest(rejects_runner_shape=command):
+                self.assertEqual(
+                    drift(readme + f"\n```sh\n{command}\n```\n"), shape_rejected(command)
+                )
 
     def test_measure_extra_and_skill_name_the_tested_playwright_version(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
