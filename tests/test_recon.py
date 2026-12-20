@@ -2793,6 +2793,18 @@ raise SystemExit(main())
                 f"jsx(Slider,{{slotProps:{{thumb:{{style:{{transition:{css}}}}}}}}})",
                 css_rows,
             ),
+            # Round 42, B10: a merge's last argument publishes, judged up to the props.
+            (
+                "S2c Object.assign nothing after",
+                "React.createElement(motion.div,"
+                "Object.assign({},{animate:{opacity:1,transition:{duration:.2}}}))",
+                motion_rows,
+            ),
+            (
+                "_objectSpread third argument",
+                f"_objectSpread(_objectSpread({{}},props),{{}},{{style:{{transition:{css}}}}})",
+                css_rows,
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2815,23 +2827,74 @@ raise SystemExit(main())
                 "S2x _extends style",
                 f'React.createElement("div",_extends({{style:{{transition:{css}}}}},props))',
             ),
-            (
-                "S2c Object.assign nothing after",
-                "React.createElement(motion.div,"
-                "Object.assign({},{animate:{opacity:1,transition:{duration:.2}}}))",
-            ),
             ("getter", f"jsx(C,{{style:{{transition:{css}}},get style(){{return {{}}}}}})"),
             # Round 42 amendment: Object.assign publishes only its last argument.
             (
                 "Object.assign literal not last",
                 "Object.assign(el,{style:{transition:'opacity 1s ease-in'}},more)",
             ),
-            # Safe but conservative: a literal in third position is a merge shape.
-            (
-                "_objectSpread third argument",
-                f"_objectSpread(_objectSpread({{}},props),{{}},{{style:{{transition:{css}}}}})",
-            ),
         )
         for name, source in abstained:
             with self.subTest(abstained=name):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_merge_helpers_publish_only_their_last_argument_up_to_the_props(self):
+        # Round 42, B10: compiler merge helpers. A literal publishes only as a merge's last
+        # argument, and the merge is judged again where it sits, up to the element props.
+        css_rows = [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")]
+        published = (
+            # TypeScript 5.9.3 transpileModule, target ES5, classic JSX
+            'var a3 = React.createElement("div", __assign({}, props, { style: { transition: "opacity 300ms ease-in" } }));',  # noqa: E501
+            'var o2 = __assign(__assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } });',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES2017, classic JSX
+            'const a3 = React.createElement("div", Object.assign({}, props, { style: { transition: "opacity 300ms ease-in" } }));',  # noqa: E501
+            'const o2 = Object.assign(Object.assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } });',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES5, automatic JSX
+            'var a3 = _jsx("div", __assign({}, props, { style: { transition: "opacity 300ms ease-in" } }));',  # noqa: E501
+            'var o2 = __assign(__assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } });',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, classic JSX
+            'const a3 = /* @__PURE__ */ React.createElement("div", __spreadProps(__spreadValues({}, props), { style: { transition: "opacity 300ms ease-in" } }));',  # noqa: E501
+            'const o2 = __spreadProps(__spreadValues({}, defaults), { style: { transition: "opacity 300ms ease-in" } });',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, automatic JSX
+            'const a3 = /* @__PURE__ */ jsx("div", __spreadProps(__spreadValues({}, props), { style: { transition: "opacity 300ms ease-in" } }));',  # noqa: E501
+            'const o2 = __spreadProps(__spreadValues({}, defaults), { style: { transition: "opacity 300ms ease-in" } });',  # noqa: E501
+            # Babel 7 classic JSX, hand-written from its documented _extends output
+            'React.createElement("div", _extends({}, props, {style:{transition:"opacity 300ms ease-in"}}))',  # noqa: E501
+            # A merge that is a field value is judged with that object, up to the props.
+            'jsx(C,{slotProps:Object.assign({},{style:{transition:"opacity 300ms ease-in"}})})',
+        )
+        for source in published:
+            with self.subTest(published=source):
+                self.assertEqual(self.worker_rows(source), (css_rows, 0, 0))
+        abstained = (
+            # TypeScript 5.9.3 transpileModule, target ES5, classic JSX
+            'var a1 = React.createElement("div", __assign({}, props, { style: { transition: "opacity 300ms ease-in" } }, more));',  # noqa: E501
+            'var a2 = React.createElement("div", __assign({ style: { transition: "opacity 300ms ease-in" } }, props));',  # noqa: E501
+            'var o1 = __assign(__assign(__assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } }), overrides);',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES2017, classic JSX
+            'const a1 = React.createElement("div", Object.assign({}, props, { style: { transition: "opacity 300ms ease-in" } }, more));',  # noqa: E501
+            'const a2 = React.createElement("div", Object.assign({ style: { transition: "opacity 300ms ease-in" } }, props));',  # noqa: E501
+            'const o1 = Object.assign(Object.assign(Object.assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } }), overrides);',  # noqa: E501
+            # TypeScript 5.9.3 transpileModule, target ES5, automatic JSX
+            'var a1 = _jsx("div", __assign({}, props, { style: { transition: "opacity 300ms ease-in" } }, more));',  # noqa: E501
+            'var a2 = _jsx("div", __assign({ style: { transition: "opacity 300ms ease-in" } }, props));',  # noqa: E501
+            'var o1 = __assign(__assign(__assign({}, defaults), { style: { transition: "opacity 300ms ease-in" } }), overrides);',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, classic JSX
+            'const a1 = /* @__PURE__ */ React.createElement("div", __spreadValues(__spreadProps(__spreadValues({}, props), { style: { transition: "opacity 300ms ease-in" } }), more));',  # noqa: E501
+            'const a2 = /* @__PURE__ */ React.createElement("div", __spreadValues({ style: { transition: "opacity 300ms ease-in" } }, props));',  # noqa: E501
+            'const o1 = __spreadValues(__spreadProps(__spreadValues({}, defaults), { style: { transition: "opacity 300ms ease-in" } }), overrides);',  # noqa: E501
+            # esbuild 0.28.1 transform, --target=es2017, automatic JSX
+            'const a1 = /* @__PURE__ */ jsx("div", __spreadValues(__spreadProps(__spreadValues({}, props), { style: { transition: "opacity 300ms ease-in" } }), more));',  # noqa: E501
+            'const a2 = /* @__PURE__ */ jsx("div", __spreadValues({ style: { transition: "opacity 300ms ease-in" } }, props));',  # noqa: E501
+            'const o1 = __spreadValues(__spreadProps(__spreadValues({}, defaults), { style: { transition: "opacity 300ms ease-in" } }), overrides);',  # noqa: E501
+            # Babel 7 classic JSX, hand-written from its documented _extends output
+            'React.createElement("div", _extends({}, props, {style:{transition:"opacity 300ms ease-in"}}, more))',  # noqa: E501
+            # The merge's object is replaceable by the props spread (mutant 10).
+            'jsx(C,{slotProps:Object.assign({},{style:{transition:"opacity 300ms ease-in"}}),...props})',  # noqa: E501
+            # B9 row S2t (round-42/hv42.py)
+            "React.createElement(motion.div,Object.assign({transition:{duration:.2}},props))",
+        )
+        for source in abstained:
+            with self.subTest(abstained=source):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))

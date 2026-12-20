@@ -1243,7 +1243,8 @@ class _Scan:
         return verdict
 
     def enclosing_step(self, c):
-        """(the literal enclosing c, None), or (None, verdict) when c is the outermost."""
+        """(the literal or merge call enclosing c, None), or (None, verdict) at the top. c is a
+        literal's opener, or the `(` of a merge call whose last argument held the value."""
         p = self.parents[c]
         if p is not None and self.w[p] == "[":
             return p, None
@@ -1251,7 +1252,9 @@ class _Scan:
             held = self.held_safely(p, c)
             if held is not None:
                 return (p, None) if held else (None, False)
-        return None, self.top_survives(c, p)
+        if p is None or self.w[p] != "(":
+            return None, True
+        return self.argument_step(c, p)
 
     def held_safely(self, g, c):
         """Whether object g keeps the literal c it holds; None when c is not a field value (g is
@@ -1292,27 +1295,53 @@ class _Scan:
                 key = word
         return (None if key in ("?", "__proto__") else key), colon
 
-    def top_survives(self, t, p):
-        """The outermost literal publishes when it is not a call argument, the only argument,
-        or, after a non-literal first argument, element props (the second argument of a call
-        other than Object.assign: `jsx(C,{…})`, `createElement(C,{…},children)`) or the last
-        argument of Object.assign. Grouping parentheses are judged as a call, which is never
-        less strict."""
-        if p is None or self.w[p] != "(":
-            return True
+    def argument_step(self, c, p):
+        """Judge c as an argument of the call (or grouping parentheses) at p (round 42, B10).
+        The only argument publishes. A merge (Object.assign, or a first argument that is an
+        object literal or a call) keeps c only as its last argument, and is then judged where
+        it sits. Element props (`jsx(C,{…})`, `createElement("div",{…},children)`) are the
+        second argument after a string, identifier or member first. Anything else abstains.
+        shortcut: an unknown merge helper with an identifier first and arguments after the
+        literal (`f(e,{…},more)`) reads as element props; add helpers here if one shows up."""
+        starts, ends, merge, element = self.call_arguments(p)
+        i = bisect.bisect_right(starts, c) - 1
+        whole = starts[i] == c if self.w[c] != "(" else self.call_paren_of(starts[i], ends[i]) == c
+        if not whole or ends[i] != self.ends[c] + 1:
+            return None, False
+        if len(starts) == 1:
+            return None, True
+        if merge:
+            return (p, None) if i == len(starts) - 1 else (None, False)
+        return None, element and i == 1
+
+    def call_arguments(self, p):
+        """Argument starts and ends of the call at p, and its merge and element shapes; cached."""
         if p not in self.arguments:
             args = list(self.fields(p))
             q = self.before_bracket(p)
             assign = self.w[max(0, q - 2) : q + 1] == ["Object", ".", "assign"]
-            where = {a: (n, b) for n, (a, b) in enumerate(args)}
-            self.arguments[p] = where, len(args), self.object(*args[0]), assign
-        where, count, first_literal, assign = self.arguments[p]
-        n, end = where.get(t, (None, None))
-        if n is None or self.ends[t] != end - 1:
-            return False
-        if count == 1:
-            return True
-        return not first_literal and n == (count - 1 if assign else 1)
+            a, b = args[0]
+            merge = assign or self.object(a, b) or self.call_paren_of(a, b) is not None
+            element = b == a + 1 and _string(self.w[a]) is not None or self.dotted(a, b)
+            self.arguments[p] = [a for a, _ in args], [b for _, b in args], merge, element
+        return self.arguments[p]
+
+    def call_paren_of(self, a, b):
+        """The `(` of the call when tokens a..b-1 are exactly `callee(…)`, with a dotted or
+        parenthesised callee (`__assign(`, `Object.assign(`, `(0,n.A)(`); else None."""
+        if b - a < 3 or self.w[b - 1] != ")":
+            return None
+        p = self.openers[b - 1]
+        q = self.before_bracket(p)
+        if q >= a and (self.dotted(a, q + 1) or self.w[a] == "(" and self.ends[a] == q):
+            return p
+        return None
+
+    def dotted(self, a, b):
+        """Whether tokens a..b-1 are an identifier or a member chain `a.b.c`."""
+        return (b - a) % 2 == 1 and all(
+            self.w[k].isidentifier() if (k - a) % 2 == 0 else self.w[k] == "." for k in range(a, b)
+        )
 
     def style_value_object(self, owner):
         return owner in self.style_value_owners
