@@ -80,7 +80,14 @@ _ANCHOR_PATH = re.compile(
 )
 _BYTE = r"(?:[0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
 _CHANNELS = rf"{_BYTE}, {_BYTE}, {_BYTE}"
-_COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]+)?|1)\))"
+# CSS Color 4 as Chrome serializes it: up to 6 significant digits, so 0.00000810623 has 11 decimals.
+_C4_PART = r"(?:-?[0-9]{1,8}(?:\.[0-9]{1,12})?%?|none)"
+_C4_SPACE = r"srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65"
+_C4 = (
+    rf"(?:(?:oklch|oklab|lab|lch)\(|color\((?:{_C4_SPACE}) )"
+    rf"{_C4_PART}(?: {_C4_PART}){{2}}(?: / {_C4_PART})?\)"
+)
+_COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]+)?|1)\)|{_C4})"
 _SHADOW = rf"{_COLOR}(?: {_LENGTH}){{2,4}}(?: inset)?"
 _CSS = {
     "font_size": _LENGTH,
