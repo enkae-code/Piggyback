@@ -2753,3 +2753,85 @@ raise SystemExit(main())
         for name, source, expected in published:
             with self.subTest(published=name):
                 self.assertEqual(self.worker_rows(source), (expected, 0, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_nested_value_publishes_only_from_known_safe_props(self):
+        # Round 42, B9: quoted and shorthand props are safe; every enclosing literal is judged,
+        # and only element props (or a lone argument) publish. A merge call is one unread.
+        css = '"opacity 300ms ease-in"'
+        css_rows = [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")]
+        motion_rows = [("unknown", "duration", 0.2)]
+        published = (
+            (
+                "O1 aria-hidden style",
+                f'(0,r.jsx)("div",{{"aria-hidden":!0,className:"x",style:{{transition:{css}}}}})',
+                css_rows,
+            ),
+            (
+                "O2 data-state style",
+                f'jsx("div",{{"data-state":s,style:{{transition:{css}}}}})',
+                css_rows,
+            ),
+            (
+                "O3 aria-label animate",
+                'jsx(motion.div,{"aria-label":"x",animate:{opacity:1,transition:{duration:.2}}})',
+                motion_rows,
+            ),
+            (
+                "O4 data-id variants",
+                'jsx(motion.div,{"data-id":1,variants:{a:{transition:{duration:.2}}}})',
+                motion_rows,
+            ),
+            ("O5 shorthand id style", f'h("div",{{id,style:{{transition:{css}}}}})', css_rows),
+            (
+                "O0 control no hyphen",
+                f'(0,r.jsx)("div",{{className:"x",style:{{transition:{css}}}}})',
+                css_rows,
+            ),
+            (
+                "S1c slotProps no spread",
+                f"jsx(Slider,{{slotProps:{{thumb:{{style:{{transition:{css}}}}}}}}})",
+                css_rows,
+            ),
+        )
+        for name, source, expected in published:
+            with self.subTest(published=name):
+                self.assertEqual(self.worker_rows(source), (expected, 0, 0))
+        abstained = (
+            (
+                "S1 slotProps spread",
+                f"jsx(Slider,{{slotProps:{{thumb:{{style:{{transition:{css}}}}}}},...props}})",
+            ),
+            (
+                "S2 Object.assign animate",
+                "React.createElement(motion.div,"
+                "Object.assign({animate:{opacity:1,transition:{duration:.2}}},props))",
+            ),
+            (
+                "S2s Object.assign style",
+                f'React.createElement("div",Object.assign({{style:{{transition:{css}}}}},props))',
+            ),
+            (
+                "S2x _extends style",
+                f'React.createElement("div",_extends({{style:{{transition:{css}}}}},props))',
+            ),
+            (
+                "S2c Object.assign nothing after",
+                "React.createElement(motion.div,"
+                "Object.assign({},{animate:{opacity:1,transition:{duration:.2}}}))",
+            ),
+            ("getter", f"jsx(C,{{style:{{transition:{css}}},get style(){{return {{}}}}}})"),
+            # Round 42 amendment: Object.assign publishes only its last argument.
+            (
+                "Object.assign literal not last",
+                "Object.assign(el,{style:{transition:'opacity 1s ease-in'}},more)",
+            ),
+            # Safe but conservative: a literal in third position is a merge shape.
+            (
+                "_objectSpread third argument",
+                f"_objectSpread(_objectSpread({{}},props),{{}},{{style:{{transition:{css}}}}})",
+            ),
+        )
+        for name, source in abstained:
+            with self.subTest(abstained=name):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))

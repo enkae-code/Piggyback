@@ -1,5 +1,6 @@
 """Inert literal matcher, not a JS interpreter. Ambiguous lexical goals abstain."""
 
+import bisect
 import json
 import math
 import re
@@ -441,6 +442,7 @@ class _Lexer:
         self.offsets.append(start)
 
 
+_PLAIN_INDEX = re.compile(r"0|[1-9][0-9]*")
 _UNICODE_ESCAPE = re.compile(r"\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})")
 
 
@@ -642,6 +644,9 @@ class _Scan:
         self.missed = 0
         self.objects = {}
         self.chains = {}
+        self.held = {}
+        self.survives = {}
+        self.arguments = {}
         self.optional = {}
         self.optional_skips = {}
         self.candidate = None
@@ -1213,15 +1218,101 @@ class _Scan:
         )
 
     def enclosing_objects_survive(self, owner):
-        """A caller's spread can replace a whole `style`/`animate`/variants value, so each
-        object around owner, up to the props, must keep it as an item (round 41, B8)."""
-        props = self.parents[owner] if owner in self.style_value_owners else self.state_props(owner)
-        g = owner
-        while props is not None and g != props:
-            g, value = self.parents[g], g
-            if not any(a == value for _, a, _ in self.items(g)):
-                return False
-        return True
+        """A caller's spread or a merge call can replace a whole `style`/`animate`/variants
+        value, so every literal around owner must keep it, and the outermost must be element
+        props (rounds 41-42, B8-B9). An abstention is one unread."""
+        if owner not in self.style_value_owners and self.state_props(owner) is None:
+            return True
+        if self.literal_survives(owner):
+            return True
+        self.missed += 1
+        return False
+
+    def literal_survives(self, g):
+        """Walk out through every enclosing object or array literal; memoised per literal."""
+        walked = []
+        while True:
+            if g in self.survives:
+                verdict = self.survives[g]
+                break
+            walked.append(g)
+            g, verdict = self.enclosing_step(g)
+            if verdict is not None:
+                break
+        self.survives.update(dict.fromkeys(walked, verdict))
+        return verdict
+
+    def enclosing_step(self, c):
+        """(the literal enclosing c, None), or (None, verdict) when c is the outermost."""
+        p = self.parents[c]
+        if p is not None and self.w[p] == "[":
+            return p, None
+        if p is not None and self.w[p] == "{":
+            held = self.held_safely(p, c)
+            if held is not None:
+                return (p, None) if held else (None, False)
+        return None, self.top_survives(c, p)
+
+    def held_safely(self, g, c):
+        """Whether object g keeps the literal c it holds; None when c is not a field value (g is
+        a block or class body, so c is the outermost literal)."""
+        starts, keys, colons, counts = self.held_fields(g)
+        i = bisect.bisect_right(starts, c) - 1
+        if colons[i] is None:
+            return False if self.w[starts[i]] == "..." else None
+        return c > colons[i] and None not in counts and counts[keys[i]] == 1
+
+    def held_fields(self, g):
+        """Field starts, keys, key colons and key counts of object g; cached."""
+        if g not in self.held:
+            starts, keys, colons, counts = [], [], [], {}
+            for a, b in self.fields(g):
+                key, colon = self.held_key(a, b)
+                starts.append(a)
+                keys.append(key)
+                colons.append(colon)
+                counts[key] = counts.get(key, 0) + 1
+            self.held[g] = starts, keys, colons, counts
+        return self.held[g]
+
+    def held_key(self, start, end):
+        """(the key a field sets, its `:` index or None). The key is None when the field may
+        set any key: a spread, unknown computed key, `__proto__`, method, getter or setter."""
+        key = self.field_key(start, end)
+        word = self.w[start]
+        colon = self.ends.get(start, end) + 1 if word == "[" else start + 1
+        if colon >= end or self.w[colon] != ":":
+            colon = None
+        if key is None and colon is not None:
+            # A quoted key may be any string; a plain integer key equals its string form.
+            raw = _string(word)
+            if raw is not None:
+                key = None if "\\" in raw else raw
+            elif _PLAIN_INDEX.fullmatch(word):
+                key = word
+        return (None if key in ("?", "__proto__") else key), colon
+
+    def top_survives(self, t, p):
+        """The outermost literal publishes when it is not a call argument, the only argument,
+        or, after a non-literal first argument, element props (the second argument of a call
+        other than Object.assign: `jsx(C,{…})`, `createElement(C,{…},children)`) or the last
+        argument of Object.assign. Grouping parentheses are judged as a call, which is never
+        less strict."""
+        if p is None or self.w[p] != "(":
+            return True
+        if p not in self.arguments:
+            args = list(self.fields(p))
+            q = self.before_bracket(p)
+            assign = self.w[max(0, q - 2) : q + 1] == ["Object", ".", "assign"]
+            where = {a: (n, b) for n, (a, b) in enumerate(args)}
+            self.arguments[p] = where, len(args), self.object(*args[0]), assign
+        where, count, first_literal, assign = self.arguments[p]
+        n, end = where.get(t, (None, None))
+        if n is None or self.ends[t] != end - 1:
+            return False
+        if count == 1:
+            return True
+        return not first_literal and n == (count - 1 if assign else 1)
 
     def style_value_object(self, owner):
         return owner in self.style_value_owners
