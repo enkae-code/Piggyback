@@ -21,7 +21,18 @@ _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
 # Keys only Motion components take; a `transition` object is Motion only beside or under one.
 _MOTION_STATE = re.compile(r"animate|initial|exit|while[A-Z]\w*")
-_MOTION_PROP = re.compile(_MOTION_STATE.pattern + r"|variants|layout|layoutId|drag")
+_MOTION_PROP = re.compile(_MOTION_STATE.pattern + r"|variants|layoutId|drag")
+# Motion's `layout` values; Nuxt's page option `layout:'blog'` is not one.
+_MOTION_LAYOUT = {"position", "size", "preserve-aspect"}
+# ponytail: common tags only (the worker runs standalone, so measure.TAGS can't be imported);
+# an unlisted motion.<tag> is counted, not read. Add tags when a real site needs one.
+_MOTION_TAGS = set(
+    "div span p a img picture video canvas svg path circle rect g line polyline polygon "
+    "ellipse text main header footer nav section article aside h1 h2 h3 h4 h5 h6 ul ol li "
+    "button form input label textarea select figure figcaption blockquote".split()
+)
+# Motion times are seconds; 100 or more is another library's milliseconds (round 38, B5).
+_MOTION_TIMES = {"duration", "delay", "repeatDelay"}
 _MOTION_TRANSITION_OPTIONS = set(
     "type duration delay ease times repeat repeatType repeatDelay stiffness damping mass bounce "
     "visualDuration velocity restSpeed restDelta power timeConstant modifyTarget min max "
@@ -1210,7 +1221,7 @@ class _Scan:
     def motion_owner(self, owner):
         """Motion evidence for the object holding a `transition:{...}` (round 37, B4)."""
         # 1: a sibling prop only Motion components take.
-        if any(_MOTION_PROP.fullmatch(key) for key, _, _ in self.items(owner)):
+        if any(self.motion_prop(key, a, b) for key, a, b in self.items(owner)):
             return True
         # 2: the value of animate/initial/exit/while…, or of a variants entry.
         key = self.value_key(owner)
@@ -1220,22 +1231,55 @@ class _Scan:
             return True
         return self.motion_call_props(owner)
 
+    def motion_prop(self, key, a, b):
+        if key == "layout":
+            return self.w[a:b] in (["true"], ["!", "0"]) or (
+                b == a + 1 and _string(self.w[a]) in _MOTION_LAYOUT
+            )
+        return bool(_MOTION_PROP.fullmatch(key))
+
+    def motion_animate_callee(self, p):
+        """Bare `animate(`, `motion.animate(` or the bundler's `(0,<id>.animate)(`."""
+        before = self.w[max(0, p - 3) : p - 1]
+        if self.w[p - 1] == "animate":
+            return before[-1:] not in (["."], ["#"]) or before == ["motion", "."]
+        q = self.openers.get(p - 1, p)
+        return (
+            q == p - 7
+            and self.w[q + 1 : p - 1] == ["0", ",", self.w[q + 3], ".", "animate"]
+            and _valid_receiver(self.w[q + 3])
+        )
+
     def motion_call_props(self, owner):
         """3: motion.animate options, or the props of motion.<tag>, m.<tag> or MotionConfig."""
         p = self.parents.get(owner)
         if not p or self.w[p] != "(":
             return False
         if owner == p + 1:
-            return self.w[max(0, p - 3) : p - 1] in (["motion", "."], ["m", "."])
-        if self.w[p - 1] == "animate":
+            receiver = self.w[max(0, p - 3) : p - 1]
+            return receiver in (["motion", "."], ["m", "."]) and self.w[p - 1] in _MOTION_TAGS
+        if self.motion_animate_callee(p):
             # Only the last argument can be the options, so wide calls scan their args once.
             last = self.w[self.ends[owner] + 1 : self.ends[p]] in ([], [","])
             args = list(self.fields(p)) if last else []
             return len(args) == 3 and args[2][0] == owner
+        return self.motion_component(p, owner)
+
+    def motion_component(self, p, owner):
         # The component is the first argument; the slice stays O(1) on wide calls.
         component = self.w[p + 1 : owner] if owner - p in (3, 5) else []
-        return component == ["MotionConfig", ","] or (
-            component[:2] in (["motion", "."], ["m", "."]) and component[3:] == [","]
+        if component[-2:] == ["MotionConfig", ","]:
+            return component[:-2] == [] or component[1] == "." and _valid_receiver(component[0])
+        return (
+            component[:2] in (["motion", "."], ["m", "."])
+            and component[3:] == [","]
+            and component[2] in _MOTION_TAGS
+        )
+
+    def millisecond_times(self, g):
+        return any(
+            key in _MOTION_TIMES and (self.numeric_value((a, b)) or 0) >= 100
+            for key, a, b in self.items(g)
         )
 
     def style_object_setting(self, i, key, value):
@@ -1247,6 +1291,7 @@ class _Scan:
             key == "transition"
             and self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"], ["]"])
             and self.motion_owner(owner)
+            and not self.millisecond_times(value)
         ):
             self.motion_props(value, "unknown")
         else:
