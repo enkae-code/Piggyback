@@ -3033,7 +3033,75 @@ raise SystemExit(main())
                 + '{fileName:"a.jsx",lineNumber:1,columnNumber:1},this)',
                 css_rows,
             ),  # noqa: E501
+            # Round 44, S1-R44-L01: webpack's `(0,i.jsx)(…)` factory with a key argument
+            ("(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:.2}},e.id)", motion),
+            ('(0,i.jsx)("div",{%s},e.id)' % T, css_rows),
         )
         for source, rows in published:
             with self.subTest(published=source):
                 self.assertEqual(self.worker_rows(source), (rows, 0, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_later_timing_longhand_withholds_the_shorthand_value_it_overrides(self):
+        # Round 44, B16: in one literal a later timing longhand sets that component, so the
+        # earlier shorthand's value is withheld (the literal counts 1 unread); the rest publish.
+        T = '"opacity 300ms ease-in 50ms"'
+        duration, ease, delay = (
+            ("unknown", "duration", 0.3),
+            ("unknown", "ease", "ease-in"),
+            ("unknown", "delay", 0.05),
+        )
+        # @mantine/notifications 9.6.0 esm/NotificationContainer.mjs (mantinedev/mantine#9168),
+        # stacked layout, abridged: the shorthand is computed, so it is counted, not read.
+        mantine = (
+            "const notificationStyle = {\n\t\t...baseStyle,\n"
+            "\t\ttransform: getStackedTransform(),\n"
+            '\t\ttransitionDuration: isDragging ? "0ms, 0ms, 0ms" : resolvedTransitionDuration,\n'
+            '\t\t...isStackedLayout ? {\n\t\t\tgridArea: "1 / 1",\n'
+            '\t\t\ttransition: isDragging ? "none" : `transform ${transitionDuration}ms '
+            "cubic-bezier(.51,.3,0,1.21), opacity ${transitionDuration}ms ease`,\n"
+            '\t\t\ttransitionDelay: isDragging || isExiting ? "0ms" : `${staggerDelay}ms`\n'
+            "\t\t} : {}\n\t};"
+        )
+        S = 'jsx("div",{style:{transition:%s,%%s}})' % T
+        A = "Object.assign(el.style,{transition:%s,%%s})" % T
+        R = 'React.createElement("div",{style:{transition:%s,%%s}})' % T
+        rows = (
+            (A % 'transitionDelay:"150ms"', [duration, ease], 1),
+            (R % 'transitionDelay:"150ms"', [duration, ease], 1),
+            (
+                'jsx("div",{style:{transition:"opacity 300ms ease-in",transitionDuration:"1s"}})',
+                [ease],
+                1,
+            ),
+            (
+                'jsx("div",{style:{animation:"spin 2s linear infinite",animationDuration:"5s"}})',
+                [("unknown", "ease", "linear")],
+                1,
+            ),
+            (S % 'transitionTimingFunction:"linear"', [duration, delay], 1),
+            (S % 'transitionDelay:"0s",transitionDuration:"1s"', [ease], 1),
+            (S % '"transition-delay":"150ms"', [duration, ease], 1),
+            (A % '"transition-delay":"150ms"', [duration, ease], 1),
+            (mantine, [], 1),
+            # The stacked branch's keys written as literals: only the later longhand overrides.
+            (
+                'jsx(Notification,{style:{transitionDuration:"0ms",gridArea:"1 / 1",'
+                'transition:"transform 200ms ease 0ms",transitionDelay:"60ms"}})',
+                [("unknown", "duration", 0.2), ("unknown", "ease", "ease")],
+                1,
+            ),
+            # Controls: an earlier longhand, another longhand, or another shorthand's longhand.
+            (
+                'jsx("div",{style:{transitionDelay:"150ms",transition:%s}})' % T,
+                [duration, ease, delay],
+                0,
+            ),
+            (S % 'transitionProperty:"opacity"', [duration, ease, delay], 0),
+            (S % 'animationDelay:"1s"', [duration, ease, delay], 0),
+            ('jsx("div",{style:{transition:%s}})' % T, [duration, ease, delay], 0),
+            ("Object.assign(el.style,{transition:%s})" % T, [duration, ease, delay], 0),
+        )
+        for source, expected, unread in rows:
+            with self.subTest(source=source):
+                self.assertEqual(self.worker_rows(source), (expected, unread, 0))

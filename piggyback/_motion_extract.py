@@ -36,8 +36,6 @@ _MOTION_TAGS = set(
     "time mark abbr cite q sub sup stop mask use tspan defs linearGradient radialGradient "
     "clipPath foreignObject pattern symbol image marker filter".split()
 )
-# Under shared vocabulary only, a time of 10 or more is another library's milliseconds
-# (one frame is 16 ms); a Motion component's times are seconds at any size (round 39, B6).
 # Callees whose second argument is always element props (round 43, B14), `_` dropped.
 _ELEMENT_FACTORIES = frozenset(
     (
@@ -52,7 +50,23 @@ _ELEMENT_FACTORIES = frozenset(
         "createElementBlock",
     )
 )
+# Under shared vocabulary only, a time of 10 or more is another library's milliseconds
+# (one frame is 16 ms); a Motion component's times are seconds at any size (round 39, B6).
 _MOTION_TIMES = {"duration", "delay", "repeatDelay"}
+# The shorthand component each timing longhand sets, camelCase or kebab (round 44, B16).
+_TIMING_LONGHANDS = {
+    shorthand: {
+        shorthand + suffix: part
+        for part, camel, kebab in (
+            ("duration", "Duration", "-duration"),
+            ("delay", "Delay", "-delay"),
+            ("ease", "TimingFunction", "-timing-function"),
+        )
+        for suffix in (camel, kebab)
+    }
+    for shorthand in ("transition", "animation")
+}
+_KEBAB_LONGHANDS = {name for names in _TIMING_LONGHANDS.values() for name in names if "-" in name}
 _MOTION_TRANSITION_OPTIONS = set(
     "type duration delay ease times repeat repeatType repeatDelay stiffness damping mass bounce "
     "visualDuration velocity restSpeed restDelta power timeConstant modifyTarget min max "
@@ -716,7 +730,7 @@ class _Scan:
             if not (
                 a + 2 < b
                 and self.w[a + 1] == ":"
-                and key.isidentifier()
+                and (key.isidentifier() or key in _KEBAB_LONGHANDS)
                 and key not in items
                 and key != "__proto__"
             ):
@@ -1171,14 +1185,23 @@ class _Scan:
             return self.text[opening + 1 : closing - 1], opening + 1
         return None, None
 
-    def css(self, i, end, key):
+    def css(self, i, end, key, overridden=()):
         raw, pos = self.css_literal(i, end)
         parts = _css_parts(raw, key) if raw is not None and len(raw) <= 512 else []
         if not parts or not all(valid_value(p, v, u) for p, v, u, _, _ in parts):
             self.missed += 1
             return
-        for p, v, u, a, b in parts:
+        kept = [part for part in parts if part[0] not in overridden]
+        self.missed += len(kept) < len(parts)
+        for p, v, u, a, b in kept:
             self.emit("unknown", p, v, u, pos + a, pos + b)
+
+    def overridden(self, g, value, key):
+        """The components a timing longhand after `value` in literal g sets over its `key`
+        shorthand; a longhand before it is reset by the shorthand (round 44, B16)."""
+        starts, keys, _, _ = self.held_fields(g)
+        longhands = _TIMING_LONGHANDS[key]
+        return {longhands[k] for k in keys[bisect.bisect_right(starts, value) :] if k in longhands}
 
     def css_value_end(self, start):
         i = start
@@ -1203,7 +1226,7 @@ class _Scan:
                 if key in {"transition", "animation"}:
                     # A later argument can replace it (round 42, B12): one unread.
                     if n == last:
-                        self.css(value, end, key)
+                        self.css(value, end, key, self.overridden(a, value, key))
                     else:
                         self.missed += 1
                     self.css_fields.add(value - 2)
@@ -1225,27 +1248,24 @@ class _Scan:
         if key in {"transition", "animation"}:
             self.css(args[1][0], args[1][1], key)
 
-    def style_field(self, i, key):
+    def style_field(self, i):
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
         # A transition or animation, CSS string or Motion object, is guarded from its own
         # literal, wherever it sits (rounds 42-43, B11-B13).
-        timing = key in ("transition", "animation")
         return (
             owner is not None
             and self.w[owner] == "{"
             and any(a == i + 2 for _, a, _ in self.items(owner))
-            and self.enclosing_objects_survive(owner, timing)
+            and self.enclosing_objects_survive(owner)
         )
 
-    def enclosing_objects_survive(self, owner, timing=False):
+    def enclosing_objects_survive(self, owner):
         """A caller's spread or a merge call can replace a whole `style`/`animate`/variants
         value, or the literal holding a transition or animation, so every literal around owner
         must keep it, and the outermost must be element props (rounds 41-43, B8-B13). An
         abstention is one unread."""
-        if not timing and owner not in self.style_value_owners and self.state_props(owner) is None:
-            return True
         if self.literal_survives(owner):
             return True
         self.missed += 1
@@ -1494,7 +1514,7 @@ class _Scan:
             self.missed += 1
 
     def setting(self, i, key):
-        if i in self.css_fields or not self.style_field(i, key):
+        if i in self.css_fields or not self.style_field(i):
             return
         value = i + 2
         css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]
@@ -1503,7 +1523,8 @@ class _Scan:
         elif self.w[value] == "{" and key in {"transition", "animation"}:
             self.style_object_setting(i, key, value)
         else:
-            self.css(value, self.css_value_end(value), key)
+            owner = self.owners[i]
+            self.css(value, self.css_value_end(value), key, self.overridden(owner, value, key))
 
     def is_scrolltrigger_create(self, i):
         trigger = i - 3 if self.w[i - 2] == "?" else i - 2
