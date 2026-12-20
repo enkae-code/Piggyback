@@ -1952,15 +1952,17 @@ class KitCheckTests(unittest.TestCase):
             kit._finding({**positive, "name": cut}, self.root, reference).count("Borrow conflict:"),
             1,
         )
-        for closing_column in (119, 120, 121):
-            name = "Overused font: " + "x" * 90 + ", 'Mona Sans'"
-            name = name[: closing_column - 1] + "'" + "x" * (kit.TEXT_MAX + 5)
+        # The whole item, closing quote included, must end inside the displayed text.
+        for closing_column, expected in ((119, 1), (120, 1), (121, 0)):
+            name = "Overused font: " + "x" * (closing_column - 28) + ", 'Mona Sans', "
+            name += "x" * (kit.TEXT_MAX + 5)
             with self.subTest(closing_column=closing_column):
+                self.assertTrue(name[:closing_column].endswith("'Mona Sans'"))
                 self.assertEqual(
                     kit._finding({**positive, "name": name}, self.root, reference).count(
                         "Borrow conflict:"
                     ),
-                    0,
+                    expected,
                 )
 
     def test_font_marks_keep_each_existing_family_list_source(self):
