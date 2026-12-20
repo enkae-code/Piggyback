@@ -2252,17 +2252,16 @@ raise SystemExit(main())
                 )
                 self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
 
-        for source in (
-            "animate(el,{x:1},{duration:2})",
-            "animate(el,{x:1},{transition:{duration:2}})",
-        ):
-            with self.subTest(motion=source):
-                result = recon.recover([source], CAPTURE)
-                self.assertEqual(
-                    [(row["property"], row["value"], row["unit"]) for row in result["values"]],
-                    [("duration", 2.0, "s")],
-                )
-                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
+        result = recon.recover(["animate(el,{x:1},{duration:2})"], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"], row["unit"]) for row in result["values"]],
+            [("duration", 2.0, "s")],
+        )
+        self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
+        # Round 40, B7: animate() takes no `transition` option, so that object is counted.
+        self.assertEqual(
+            self.worker_rows("animate(el,{x:1},{transition:{duration:2}})"), ([], 1, 0)
+        )
 
     @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
     def test_real_worker_css_writes_require_one_whole_literal(self):
@@ -2449,21 +2448,6 @@ raise SystemExit(main())
             ),
             # Round 38, B5: Motion callees, tags, layout values and seconds that stay read.
             (
-                "bare animate",
-                "animate(el,{x:1},{transition:{duration:1}})",
-                [("unknown", "duration", 1.0)],
-            ),
-            (
-                "motion.animate",
-                "motion.animate(el,{x:1},{transition:{duration:1}})",
-                [("unknown", "duration", 1.0)],
-            ),
-            (
-                "webpack animate",
-                "(0,r.animate)(el,{x:1},{transition:{duration:1}})",
-                [("unknown", "duration", 1.0)],
-            ),
-            (
                 "namespaced MotionConfig",
                 "jsx(fm.MotionConfig,{transition:{duration:1},"
                 "children:jsx(fm.motion.div,{animate:{opacity:1}})})",
@@ -2574,6 +2558,12 @@ raise SystemExit(main())
                 "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:9.5}})",
                 [("unknown", "duration", 9.5)],
             ),
+            # Round 40, B7: animate()'s own options stay read; the call form is weak evidence.
+            (
+                "CTL animate opts",
+                "animate(el,{x:1},{duration:0.4})",
+                [("unknown", "duration", 0.4)],
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2651,6 +2641,31 @@ raise SystemExit(main())
             (
                 "weak delay 10",
                 "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:0.3,delay:10}})",
+            ),
+            (
+                "WEAK repeatDelay 10",
+                "(0,i.jsx)(o.P.div,{animate:{x:1},transition:{duration:.3,repeatDelay:10}})",
+            ),
+            # Round 40, B7: Motion's animate() has no `transition` option (motion-dom 12.43.0
+            # AnimationOptions); one there is Plotly's, in milliseconds. Reverses round 38.
+            ("bare animate", "animate(el,{x:1},{transition:{duration:1}})"),
+            ("motion.animate", "motion.animate(el,{x:1},{transition:{duration:1}})"),
+            ("webpack animate", "(0,r.animate)(el,{x:1},{transition:{duration:1}})"),
+            (
+                "PLOTLY require 5ms",
+                "const {animate}=require('plotly.js');"
+                "animate(gd,f,{transition:{duration:5},frame:{duration:30}})",
+            ),
+            ("PLOTLY webpack no frame", "(0,r.animate)(gd,f,{transition:{duration:5}})"),
+            (
+                "PLOTLY webpack 5ms",
+                "(0,r.animate)(gd,f,{transition:{duration:5,easing:'linear'},"
+                "frame:{duration:30,redraw:!1}})",
+            ),
+            # Motion has no m.div({...}) call form; react-pose's posed.div(config) is milliseconds.
+            (
+                "POSE m.div call 200",
+                "const B=m.div({enter:{opacity:1},exit:{opacity:0,transition:{duration:200}}})",
             ),
         )
         for name, source in abstained:

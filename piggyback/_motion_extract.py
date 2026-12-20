@@ -1224,21 +1224,20 @@ class _Scan:
         return _string(self.w[g - 2]) or self.w[g - 2]
 
     def motion_owner(self, owner):
-        """Motion evidence for the object holding a `transition:{...}` (rounds 37-39): "S" when
+        """Motion evidence for the object holding a `transition:{...}` (rounds 37-40): "S" when
         it is, or sits in, a Motion component's props; "W" for shared vocabulary only; else None.
+        animate() is no evidence: Motion's animate options have no `transition` (round 40, B7).
         """
         # 2: the value of animate/initial/exit/while…, or of a variants entry; the props
         # around it decide the tier.
         props = self.state_props(owner)
         if props is not None:
-            return "S" if self.motion_component_props(props) else "W"
+            return self.motion_component_props(props) or "W"
         # 3: the props of a Motion component.
-        if self.motion_component_props(owner):
-            return "S"
-        # 1: a sibling prop only Motion components take; 3: motion.animate options.
-        if any(self.motion_prop(k, a, b) for k, a, b in self.items(owner)):
-            return "W"
-        return "W" if self.motion_animate_options(owner) else None
+        if tier := self.motion_component_props(owner):
+            return tier
+        # 1: a sibling prop only Motion components take.
+        return "W" if any(self.motion_prop(k, a, b) for k, a, b in self.items(owner)) else None
 
     def state_props(self, owner):
         """The props holding owner when it is a Motion state value or variants entry, else None."""
@@ -1269,24 +1268,18 @@ class _Scan:
         )
 
     def motion_component_props(self, owner):
-        """The props of motion.<tag>, m.<tag> or MotionConfig."""
+        """Tier "S" for the props of motion.<tag>, m.<tag> or MotionConfig; "W" for the call form
+        m.<tag>({...}), which Motion lacks and react-pose's posed.<tag>(config) shares; else None.
+        """
         p = self.parents.get(owner)
         if not p or self.w[p] != "(":
-            return False
+            return None
         if owner == p + 1:
             receiver = self.w[max(0, p - 3) : p - 1]
-            return receiver in (["motion", "."], ["m", "."]) and self.w[p - 1] in _MOTION_TAGS
-        return not self.motion_animate_callee(p) and self.motion_component(p, owner)
-
-    def motion_animate_options(self, owner):
-        """The options argument of motion.animate."""
-        p = self.parents.get(owner)
-        if not p or self.w[p] != "(" or owner == p + 1 or not self.motion_animate_callee(p):
-            return False
-        # Only the last argument can be the options, so wide calls scan their args once.
-        last = self.w[self.ends[owner] + 1 : self.ends[p]] in ([], [","])
-        args = list(self.fields(p)) if last else []
-        return len(args) == 3 and args[2][0] == owner
+            call_form = receiver in (["motion", "."], ["m", "."]) and self.w[p - 1] in _MOTION_TAGS
+            return "W" if call_form else None
+        component = not self.motion_animate_callee(p) and self.motion_component(p, owner)
+        return "S" if component else None
 
     def motion_component(self, p, owner):
         # The component is the first argument; the slice stays O(1) on wide calls.
