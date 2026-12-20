@@ -260,9 +260,23 @@ def _signature_base(identity):
     )
 
 
+EASING_PREVIEW_LIMIT = 256
+
+
 def _signature_easing(identity):
+    """A longer easing shows its start as a labelled preview, with an id from the whole value so
+    two curves that differ later still read differently."""
     easing = identity[4]
-    return f"easing: {fp.page_text(easing, 256)}" if easing is not None else "easing not measured"
+    if easing is None:
+        return "easing not measured"
+    preview = fp.page_text(easing, EASING_PREVIEW_LIMIT)
+    if len(easing) <= EASING_PREVIEW_LIMIT:
+        return f"easing: {preview}"
+    digest = hashlib.sha256(easing.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    return (
+        f"easing preview, first {EASING_PREVIEW_LIMIT} of {len(easing)} characters, "
+        f"sha256 {digest}: {preview}…"
+    )
 
 
 def _signature_text(identity, count):
@@ -465,6 +479,14 @@ def _agrees(cut, identity):
     return all(kept is None or kept == field for kept, field in zip(cut, identity, strict=True))
 
 
+def _cut(page):
+    return [_identity(row) for row in _valid_motion(page) if row.get("lossy") is True]
+
+
+def _matched(cut, keys):
+    return {key for key in keys if any(_agrees(lost, key) for lost in cut)}
+
+
 def _skipped(ref, build):
     """Signatures on either page that a cut row on either page could be: never compared, so two
     rows that differ only in a lost field never compare equal. A capture compared with itself is
@@ -472,13 +494,17 @@ def _skipped(ref, build):
     if ref is build:
         return set()
     rows = _valid_motion(ref) + _valid_motion(build)
-    cut = [_identity(row) for row in rows if row.get("lossy") is True]
-    return {key for key in map(_identity, rows) if any(_agrees(lost, key) for lost in cut)}
+    return _matched(_cut(ref) + _cut(build), map(_identity, rows))
 
 
-def _exact(ref, build):
-    """Every motion signature compares: no cut row could match one."""
-    return not _skipped(ref, build)
+def _signatures_compared(ref, build):
+    """Motion signatures compare unless all of them were skipped, or a build cut row skipped one
+    no reference cut row could match. The reference is frozen across checks, so what its own cut
+    rows skip was skipped at every check and never pinned; a signature only a build cut row
+    skips may hide a pin an earlier check opened, which must never count as fixed."""
+    skipped = _skipped(ref, build)
+    keys = set(map(_identity, _valid_motion(ref) + _valid_motion(build)))
+    return not skipped or (bool(keys - skipped) and skipped <= _matched(_cut(ref), skipped))
 
 
 def _capped_motion_missing(ref_counts, build_counts, ref, build):
@@ -499,10 +525,9 @@ def _motion_compared(ref, build):
 
 def _motion_concepts_compared(ref, build):
     total = {"motion_total"} if _totals_known(ref, build) or _both_uncapped(ref, build) else set()
-    signatures = (
-        {"motion_only_one_page"} if _exact(ref, build) and _same_or_uncapped(ref, build) else set()
-    )
-    reach = {"motion_reach"} if _counts_known(ref, build) and _exact(ref, build) else set()
+    exact = _signatures_compared(ref, build)
+    signatures = {"motion_only_one_page"} if exact and _same_or_uncapped(ref, build) else set()
+    reach = {"motion_reach"} if _counts_known(ref, build) and exact else set()
     return total | signatures | reach
 
 
