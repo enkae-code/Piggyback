@@ -53,6 +53,8 @@ _ELEMENT_FACTORIES = frozenset(
 # Under shared vocabulary only, a time of 10 or more is another library's milliseconds
 # (one frame is 16 ms); a Motion component's times are seconds at any size (round 39, B6).
 _MOTION_TIMES = {"duration", "delay", "repeatDelay"}
+# The modules whose imported `animate` is Motion's: options in seconds (round 46, B22).
+_MOTION_MODULES = {"motion", "framer-motion", "motion/react"}
 # The shorthand component each timing longhand sets, camelCase or kebab (round 44, B16).
 _TIMING_LONGHANDS = {
     shorthand: {
@@ -670,6 +672,7 @@ class _Scan:
         ) = _Lexer(text).lex()
         self.rows = []
         self.missed = 0
+        self.motion_import = None
         self.objects = {}
         self.chains = {}
         self.held = {}
@@ -1092,9 +1095,38 @@ class _Scan:
             return set()
         return {self.field_key(start, end) for start, end in self.fields(a)} - {None}
 
-    def motion_animate(self, args):
+    def motion_animate(self, i, args):
+        # B6's tiers for the options too (round 46, B22): only a bare `animate` imported from
+        # Motion is tier S; moofx's `.animate(prop, value, {duration:500})` is milliseconds.
+        bare = i == 0 or self.w[i - 1] not in (".", "#")
+        tier = "S" if bare and self.imports_motion_animate() else "W"
+        if not self.seconds(tier, args[2][0]):
+            self.missed += 1
+            return
         animated_keys = self.motion_keyframe_keys(args[1])
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
+
+    def imports_motion_animate(self):
+        """Whether `import {…, animate, …} from` motion, framer-motion or motion/react binds
+        `animate` unrenamed. ponytail: a local `animate` shadowing that import still counts."""
+        if self.motion_import is None:
+            self.motion_import = any(
+                self.motion_import_clause(k)
+                for k, word in enumerate(self.w[:-1])
+                if word == "from" and _string(self.w[k + 1]) in _MOTION_MODULES
+            )
+        return self.motion_import
+
+    def motion_import_clause(self, k):
+        o = self.openers.get(k - 1)
+        if o is None or self.w[k - 1] != "}":
+            return False
+        names = [",", *self.w[o + 1 : k - 1], ","]
+        bound = any(names[j - 1 : j + 2] == [",", "animate", ","] for j in range(1, len(names)))
+        default = (
+            o >= 3 and self.w[o - 2].isidentifier() and self.w[o - 3 : o : 2] == ["import", ","]
+        )
+        return bound and (self.w[o - 1 : o] == ["import"] or default)
 
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
@@ -1105,7 +1137,7 @@ class _Scan:
         elif name == "create":
             self.scroll(args[0][0])
         elif name == "animate" and len(args) == 3:
-            self.motion_animate(args)
+            self.motion_animate(i, args)
         elif i > 0 and self.w[i - 1] == "new" and len(args) == 1:
             self.lenis_call(args, name)
 
@@ -1490,8 +1522,10 @@ class _Scan:
         )
 
     def motion_seconds(self, owner, g):
+        return self.seconds(self.motion_owner(owner), g)
+
+    def seconds(self, tier, g):
         """Tier S reads any time; tier W only when every time is below 10 (round 39, B6)."""
-        tier = self.motion_owner(owner)
         if tier != "W":
             return tier == "S"
         return all(
