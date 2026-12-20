@@ -1086,9 +1086,10 @@ class KitCheckTests(unittest.TestCase):
 
     def test_distinct_long_easings_are_uncomparable_through_kit_check(self):
         reference = load("ref.json")
+        # 1,001 stops each: still too long to record, so both project to None.
         long_easings = [
-            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(41)) + ")",
-            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5 + 1:g}%" for i in range(41)) + ")",
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5:g}%" for i in range(1001)) + ")",
+            "linear(" + ", ".join(f"{i / 40:g} {i * 2.5 + 1:g}%" for i in range(1001)) + ")",
         ]
         reference["motion"] = fp.page_fields(
             [

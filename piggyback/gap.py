@@ -185,8 +185,13 @@ def _page_rows(ref, build):
     return rows, absent
 
 
+# Above the longest easing the projection keeps (1,000 linear() stops, about 102,000 characters),
+# so two distinct kept easings never both read as None and compare equal.
+_IDENTITY_TEXT_MAX = 131_072
+
+
 def _bounded(value, default):
-    return value if isinstance(value, str) and len(value) <= 4096 else default
+    return value if isinstance(value, str) and len(value) <= _IDENTITY_TEXT_MAX else default
 
 
 def _identity(row):
@@ -337,27 +342,24 @@ def _still_group_text(group):
 def _motion_rows(ref, build):
     """Evidence-shaped motion differences; signatures are compared by kind and properties."""
     ref_rows, build_rows = _valid_motion(ref), _valid_motion(build)
-    ref_counts, build_counts = _counts(ref_rows), _counts(build_rows)
+    skipped = _skipped(ref, build)
+    ref_counts, build_counts = (
+        {key: n for key, n in _counts(page_rows).items() if key not in skipped}
+        for page_rows in (ref_rows, build_rows)
+    )
     rows = _motion_total_rows(ref, build, ref_rows, build_rows)
-    if _exact(ref, build):
-        rows += _motion_absence_rows(ref, build, ref_counts, build_counts)
-        rows += _count_rows(build_counts, ref_counts)
-    else:
-        rows.extend(
-            cap_note
-            for page, side in ((ref, "reference"), (build, "build"))
-            if (cap_note := _motion_cap_note(page, side))
+    rows += _motion_absence_rows(ref, build, ref_counts, build_counts)
+    rows += _count_rows(build_counts, ref_counts)
+    rows.extend(
+        (
+            None,
+            f"Motion: the {side} capture has motion whose easing or properties were too long "
+            "to record, or whose timing isn't a fixed number of milliseconds, so motion "
+            "signatures it could match weren't compared.",
         )
-        rows.extend(
-            (
-                None,
-                f"Motion: the {side} capture has motion whose easing or properties were too long "
-                "to record, or whose timing isn't a fixed number of milliseconds, so motion "
-                "signatures weren't compared.",
-            )
-            for page, side in ((ref, "reference"), (build, "build"))
-            if _lossy(page)
-        )
+        for page, side in ((ref, "reference"), (build, "build"))
+        if skipped and _lossy(page)
+    )
     return rows + _still_rows(ref, build)
 
 
@@ -458,9 +460,25 @@ def _lossy(page):
     return any(row.get("lossy") is True for row in _valid_motion(page))
 
 
+def _agrees(cut, identity):
+    """A cut row agrees with a signature on every field it kept; a lost (None) field matches all."""
+    return all(kept is None or kept == field for kept, field in zip(cut, identity, strict=True))
+
+
+def _skipped(ref, build):
+    """Signatures on either page that a cut row on either page could be: never compared, so two
+    rows that differ only in a lost field never compare equal. A capture compared with itself is
+    exact."""
+    if ref is build:
+        return set()
+    rows = _valid_motion(ref) + _valid_motion(build)
+    cut = [_identity(row) for row in rows if row.get("lossy") is True]
+    return {key for key in map(_identity, rows) if any(_agrees(lost, key) for lost in cut)}
+
+
 def _exact(ref, build):
-    """Motion signatures compare exactly unless cut. A capture compared with itself is exact."""
-    return ref is build or not (_lossy(ref) or _lossy(build))
+    """Every motion signature compares: no cut row could match one."""
+    return not _skipped(ref, build)
 
 
 def _capped_motion_missing(ref_counts, build_counts, ref, build):
