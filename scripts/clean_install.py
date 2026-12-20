@@ -392,12 +392,9 @@ def check_validation_findings(raw, url, windows, *, plugs):
         if line == no_differences_line:
             if rendered_open:
                 return invalid
-            visible_rows = [
-                lines[i]
-                for i in range(differences_start, differences_end)
-                if structure[i] and lines[i].strip()
-            ]
-            if visible_rows != [no_differences_line]:
+            # Every raw line, fences included: the writer puts nothing beside the all-clear.
+            rows = [lines[i] for i in range(differences_start, differences_end) if lines[i].strip()]
+            if rows != [no_differences_line]:
                 return invalid
             continue
         if any(line.startswith(f"- {label}: ") for label in unnumbered_labels):

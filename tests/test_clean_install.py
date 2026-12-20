@@ -119,6 +119,55 @@ def _writer_check(url, warnings, total, status="ran", open_=None, *, pins=()):
     )
 
 
+# CHECK.md from CI run 50556480828 (clean-install-ubuntu-latest), byte for byte.
+_CI_CHECK_URL = "http://127.0.0.1:41165/"
+_CI_CHECK_SHA256 = "c0967cd8523eebbad49cebc103049116fb2c785664b86faef2be1634b9096b14"
+_CI_CHECK = (
+    "# Check\n"
+    "\n"
+    "Build:\n"
+    "```page-data\n"
+    "127.0.0.1\n"
+    "```\n"
+    "\n"
+    "Frozen reference: fingerprint.json (checks never refresh it).\n"
+    "\n"
+    "## Attempt 1\n"
+    "\n"
+    "Fixed: none\n"
+    "Still open: none\n"
+    "Uncomparable: none\n"
+    "\n"
+    "## Differences (build → reference)\n"
+    "\n"
+    "- Heading: not found on the reference and the build — can't compare\n"
+    "- Body text: not found on the reference and the build — can't compare\n"
+    "- Primary button: not found on the reference and the build — can't compare\n"
+    "- Repeated card: not found on the reference and the build — can't compare\n"
+    "- Container width: not found on the reference and the build — can't compare\n"
+    "\n"
+    "## Impeccable detect\n"
+    "\n"
+    "Impeccable's own findings, a separate tool from Piggyback's reference check. "
+    "All 1 listed.\n"
+    "```page-data\n"
+    "Color outside DESIGN.md (advisory) at index.html: background rgb(238, 238, 238) "
+    'on aside "Entry panel" is outside DESIGN.md colors\n'
+    "```\n"
+    "Possible borrow conflict: the reference's frozen fingerprint.json uses this colour:\n"
+    "```page-data\n"
+    "#eeeeee\n"
+    "```\n"
+    "\n"
+    "Stop: no actionable gaps remain.\n"
+    '<!-- piggyback-check {"build": '
+    '"435f927e22794ec0c3976ccd85dda0c6ae6df5eaaeafde6911ad6fff5cb40356", '
+    '"attempts": [{"n": 1, "open": [], "fixed": [], "uncomparable": [], "warnings": 1, '
+    '"anchors": {"nav_type": "7759189e2fac9151"}, "anchor_uncomparable": [], '
+    '"anchor_repeated": [], "tracked": []}]} -->\n'
+)
+
+
 class CleanInstallParsingTests(unittest.TestCase):
     def check_folder(self, text):
         import tempfile
@@ -1763,6 +1812,60 @@ Stop: no actionable gaps remain.
             1,
         )
         self.assertEqual(validate(changed), ["check-validation"])
+
+    def test_no_differences_sentence_stands_alone_in_real_ci_report(self):
+        def validate(text):
+            return clean_install.check_validation_findings(
+                self.check_folder(text), _CI_CHECK_URL, windows=False, plugs=True
+            )
+
+        self.assertEqual(hashlib.sha256(_CI_CHECK.encode()).hexdigest(), _CI_CHECK_SHA256)
+        self.assertEqual(validate(_CI_CHECK), [])
+        start = _CI_CHECK.index(gap_mod.DIFFERENCES_HEADING)
+        end = _CI_CHECK.index("## Impeccable detect")
+        # The writer's own empty section, in place of the CI report's can't-compare rows.
+        empty = _CI_CHECK[:start] + gap_mod.render([]) + "\n" + _CI_CHECK[end:]
+        self.assertEqual(validate(empty), [])
+        sentence = "No differences above the thresholds.\n"
+        additions = {
+            "one diagnostic": (
+                "- Motion: the build capture lists only the 20 motion types used by the most "
+                "elements, so types beyond those weren't compared.\n"
+            ),
+            "standalone page-data fence": "\n```page-data\nx\n```\n",
+            "can't compare row": (
+                "- Heading: not found on the reference and the build — can't compare\n"
+            ),
+        }
+        for label, addition in additions.items():
+            with self.subTest(label=label):
+                changed = empty.replace(sentence, sentence + addition, 1)
+                self.assertEqual(len(changed) - len(empty), len(addition))
+                self.assertEqual(validate(changed), ["check-validation"])
+
+    def test_check_validation_rejects_lone_carriage_return_inside_fenced_detail(self):
+        url = "https://example.test/"
+        motion = _writer_check(
+            url, [], 0, pins=[gap_mod.Pin(1, "motion_reach", "separator-control", None, None)]
+        )
+        reports = {
+            "motion fence": (url, motion, "separator-control", "separator\rcontrol"),
+            "real CI fence": (_CI_CHECK_URL, _CI_CHECK, "#eeeeee\n", "#eee\reee\n"),
+        }
+
+        def validate(text, report_url):
+            return clean_install.check_validation_findings(
+                text.encode(), report_url, False, plugs=False
+            )
+
+        for label, (report_url, report, inside, broken) in reports.items():
+            with self.subTest(label=label):
+                self.assertEqual(validate(report, report_url), [])
+                self.assertEqual(validate(report.replace("\n", "\r\n"), report_url), [])
+                self.assertEqual(report.count(inside), 1)
+                self.assertEqual(
+                    validate(report.replace(inside, broken), report_url), ["check-validation"]
+                )
 
     def test_check_validation_rejects_unterminated_footer_in_kit_folder(self):
         url = "http://127.0.0.1:41827/"
@@ -3583,7 +3686,7 @@ Stop: no actionable gaps remain.
         # Warm-pass acceptance uses the same validator on the subsequent check snapshot.
         self.assertEqual(validate(attempt2), ["check-validation"])
 
-    def test_check_validation_accepts_structure_like_page_data(self):
+    def test_check_validation_rejects_page_data_fence_beside_all_clear(self):
         url = "http://127.0.0.1:41827/"
         finding = kit_mod._finding(
             {
@@ -3599,13 +3702,33 @@ Stop: no actionable gaps remain.
         impeccable = text.index("## Impeccable detect")
         data = kit_mod.fingerprints.page_data("## Difference detail")
         text = text[:impeccable] + data + "\n\n" + text[impeccable:]
+        # r35c-p2: a standalone fence beside the all-clear is rejected; the accepted
+        # form, inside a numbered pin's fence, is the test after this one.
+        self.assertEqual(
+            clean_install.check_validation_findings(
+                self.check_folder(text), url, False, plugs=True
+            ),
+            ["check-validation"],
+        )
+        self.assertGreater(text.index("## ", differences + 1), differences)
+
+    def test_check_validation_accepts_structure_like_page_data_in_numbered_pin(self):
+        url = "http://127.0.0.1:41827/"
+        pin = gap_mod.Pin(
+            1, "motion_reach", "## Difference detail\n## Impeccable detect", None, None
+        )
+        text = _writer_check(url, [], 0, pins=[pin])
+        differences = text.index(gap_mod.DIFFERENCES_HEADING)
+        self.assertEqual(text.count("## Impeccable detect"), 2)
+        self.assertNotIn("No differences above the thresholds.", text)
         self.assertEqual(
             clean_install.check_validation_findings(
                 self.check_folder(text), url, False, plugs=True
             ),
             [],
         )
-        self.assertGreater(text.index("## ", differences + 1), differences)
+        self.assertLess(text.index("## Difference detail"), text.index("## Impeccable detect\n\n"))
+        self.assertGreater(text.index("## Difference detail"), differences)
 
     def test_check_validation_counts_unreadable_finding_record(self):
         url = "http://127.0.0.1:41827/"
