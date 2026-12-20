@@ -19,6 +19,9 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
+# Keys only Motion components take; a `transition` object is Motion only beside or under one.
+_MOTION_STATE = re.compile(r"animate|initial|exit|while[A-Z]\w*")
+_MOTION_PROP = re.compile(_MOTION_STATE.pattern + r"|variants|layout|layoutId|drag")
 _MOTION_TRANSITION_OPTIONS = set(
     "type duration delay ease times repeat repeatType repeatDelay stiffness damping mass bounce "
     "visualDuration velocity restSpeed restDelta power timeConstant modifyTarget min max "
@@ -1195,15 +1198,55 @@ class _Scan:
     def style_value_object(self, owner):
         return owner in self.style_value_owners
 
+    def value_key(self, g):
+        """The key whose value is the object at g, when g is a whole `key:{...}` field value."""
+        p = self.parents.get(g)
+        if p is None or self.w[p] != "{" or self.w[g - 1] != ":":
+            return None
+        if g - 3 != p and self.w[g - 3] != ",":
+            return None
+        return _string(self.w[g - 2]) or self.w[g - 2]
+
+    def motion_owner(self, owner):
+        """Motion evidence for the object holding a `transition:{...}` (round 37, B4)."""
+        # 1: a sibling prop only Motion components take.
+        if any(_MOTION_PROP.fullmatch(key) for key, _, _ in self.items(owner)):
+            return True
+        # 2: the value of animate/initial/exit/while…, or of a variants entry.
+        key = self.value_key(owner)
+        if key and (
+            _MOTION_STATE.fullmatch(key) or self.value_key(self.parents[owner]) == "variants"
+        ):
+            return True
+        return self.motion_call_props(owner)
+
+    def motion_call_props(self, owner):
+        """3: motion.animate options, or the props of motion.<tag>, m.<tag> or MotionConfig."""
+        p = self.parents.get(owner)
+        if not p or self.w[p] != "(":
+            return False
+        if owner == p + 1:
+            return self.w[max(0, p - 3) : p - 1] in (["motion", "."], ["m", "."])
+        if self.w[p - 1] == "animate":
+            # Only the last argument can be the options, so wide calls scan their args once.
+            last = self.w[self.ends[owner] + 1 : self.ends[p]] in ([], [","])
+            args = list(self.fields(p)) if last else []
+            return len(args) == 3 and args[2][0] == owner
+        # The component is the first argument; the slice stays O(1) on wide calls.
+        component = self.w[p + 1 : owner] if owner - p in (3, 5) else []
+        return component == ["MotionConfig", ","] or (
+            component[:2] in (["motion", "."], ["m", "."]) and component[3:] == [","]
+        )
+
     def style_object_setting(self, i, key, value):
         owner = self.owners.get(i)
         if owner is not None and self.style_value_object(owner):
             end = next((b for a, b in self.fields(owner) if a == i), value + 1)
             self.css(value, end, key)
-        elif key == "transition" and self.w[self.ends[value] + 1 : self.ends[value] + 2] in (
-            [","],
-            ["}"],
-            ["]"],
+        elif (
+            key == "transition"
+            and self.w[self.ends[value] + 1 : self.ends[value] + 2] in ([","], ["}"], ["]"])
+            and self.motion_owner(owner)
         ):
             self.motion_props(value, "unknown")
         else:

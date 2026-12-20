@@ -2349,8 +2349,8 @@ raise SystemExit(main())
         with patch.object(_Scan, "items", counted):
             rows, missed = _Scan(wide).run()
         self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(".box", "duration", 2.0)])
-        # Each `k:{transition:{}}` is a Motion transition prop again (round 36, B2), as at 3994fc7.
-        self.assertEqual(missed, 0)
+        # No `k:{transition:{}}` owner has Motion evidence, so each is counted (round 37, B4).
+        self.assertEqual(missed, 6000)
         # Linear in the field count: style_field asks items() once per field (round 36, B1).
         self.assertLessEqual(calls, 2 * 6000 + 20)
 
@@ -2400,3 +2400,76 @@ raise SystemExit(main())
                 self.assertEqual(self.worker_rows(source), (expected, 0, 0))
         # A style field is CSS and never goes to Motion.
         self.assertEqual(self.worker_rows("h('div',{style:{transition:{duration:2}}})"), ([], 1, 0))
+        # A transition expression that is not one whole object is counted, not read.
+        self.assertEqual(
+            self.worker_rows("m.div({transition:{duration:2} && {duration:3}})"), ([], 1, 0)
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_reads_transition_object_only_with_motion_evidence(self):
+        eased = [("unknown", "ease", "easeOut"), ("unknown", "duration", 2.0)]
+        two_seconds = [("unknown", "duration", 2.0)]
+        published = (
+            ("M0 m.div call", "m.div({transition:{duration:2}})", two_seconds),
+            ("M1 motion.div call", "motion.div({transition:{duration:2}})", two_seconds),
+            (
+                "M2 jsx(motion.div)",
+                'jsx(motion.div,{animate:{x:100},transition:{ease:"easeOut",duration:2}})',
+                eased,
+            ),
+            (
+                "M3 minified o.P.div",
+                '(0,i.jsx)(o.P.div,{animate:{x:100},transition:{ease:"easeOut",duration:2}})',
+                eased,
+            ),
+            (
+                "M4 createElement(motion.div)",
+                "React.createElement(motion.div,{animate:{x:100},transition:{duration:2}})",
+                two_seconds,
+            ),
+            (
+                "M5 jsx(m.div)",
+                "jsx(m.div,{animate:{x:100},transition:{duration:2}})",
+                two_seconds,
+            ),
+            (
+                "variants entry",
+                "jsx(motion.div,{variants:{show:{opacity:1,transition:{duration:0.3}}}})",
+                [("unknown", "duration", 0.3)],
+            ),
+            (
+                "animate value",
+                "jsx(motion.div,{animate:{x:100,transition:{duration:1}}})",
+                [("unknown", "duration", 1.0)],
+            ),
+            (
+                "MotionConfig",
+                "jsx(MotionConfig,{transition:{duration:0.3},children:c})",
+                [("unknown", "duration", 0.3)],
+            ),
+        )
+        for name, source, expected in published:
+            with self.subTest(published=name):
+                self.assertEqual(self.worker_rows(source), (expected, 0, 0))
+        w1 = "h('div',{style:{" + ",".join("transition:{}" for _ in range(6000)) + "}})"
+        self.assertEqual(
+            self.worker_rows(w1 + ";gsap.to('.b',{duration:2})"),
+            ([(".b", "duration", 2.0)], 1, 0),
+        )
+        # MapLibre/Mapbox style transitions are milliseconds, not Motion seconds.
+        abstained = (
+            (
+                "MapLibre setStyle",
+                "map.setStyle({version:8,sources:{},layers:[],transition:{duration:300,delay:0}})",
+            ),
+            (
+                "MapLibre const style",
+                "const s={version:8,transition:{duration:300,delay:0},sources:{},layers:[]};"
+                "map.setStyle(s)",
+            ),
+            ("plain options", "const opts={transition:{duration:300}}"),
+            ("X1 && expression", "m.div({transition:{duration:2} && {duration:3}})"),
+        )
+        for name, source in abstained:
+            with self.subTest(abstained=name):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
