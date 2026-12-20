@@ -1181,12 +1181,17 @@ class _Scan:
     def object_assign_style(self, args):
         if len(args) < 2 or not self.style_target(args[0]):
             return
-        for a, b in args[1:]:
+        last = len(args) - 1
+        for n, (a, b) in enumerate(args[1:], 1):
             if not self.object(a, b):
                 continue
             for key, value, end in self.items(a):
                 if key in {"transition", "animation"}:
-                    self.css(value, end, key)
+                    # A later argument can replace it (round 42, B12): one unread.
+                    if n == last:
+                        self.css(value, end, key)
+                    else:
+                        self.missed += 1
                     self.css_fields.add(value - 2)
 
     def literal_string(self, a, b):
@@ -1206,22 +1211,26 @@ class _Scan:
         if key in {"transition", "animation"}:
             self.css(args[1][0], args[1][1], key)
 
-    def style_field(self, i):
+    def style_field(self, i, key):
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
+        # A CSS transition or animation is guarded from its own literal, wherever it sits
+        # (round 42, B11-B12).
+        css = key in ("transition", "animation") and self.w[i + 2] != "{"
         return (
             owner is not None
             and self.w[owner] == "{"
             and any(a == i + 2 for _, a, _ in self.items(owner))
-            and self.enclosing_objects_survive(owner)
+            and self.enclosing_objects_survive(owner, css)
         )
 
-    def enclosing_objects_survive(self, owner):
+    def enclosing_objects_survive(self, owner, css=False):
         """A caller's spread or a merge call can replace a whole `style`/`animate`/variants
-        value, so every literal around owner must keep it, and the outermost must be element
-        props (rounds 41-42, B8-B9). An abstention is one unread."""
-        if owner not in self.style_value_owners and self.state_props(owner) is None:
+        value, or the literal holding a CSS transition, so every literal around owner must keep
+        it, and the outermost must be element props (rounds 41-42, B8-B11). An abstention is
+        one unread."""
+        if not css and owner not in self.style_value_owners and self.state_props(owner) is None:
             return True
         if self.literal_survives(owner):
             return True
@@ -1243,15 +1252,20 @@ class _Scan:
         return verdict
 
     def enclosing_step(self, c):
-        """(the literal enclosing c, None), or (None, verdict) when c is the outermost."""
+        """(the literal or merge call enclosing c, None), or (None, verdict) at the top. c is a
+        literal's opener, or the `(` of a merge call whose last argument held the value."""
         p = self.parents[c]
         if p is not None and self.w[p] == "[":
-            return p, None
+            # A later element can replace it (style arrays: later entries win; round 42, B12).
+            end = self.ends[p] - (self.w[self.ends[p] - 1] == ",")
+            return (p, None) if self.ends[c] + 1 == end else (None, False)
         if p is not None and self.w[p] == "{":
             held = self.held_safely(p, c)
             if held is not None:
                 return (p, None) if held else (None, False)
-        return None, self.top_survives(c, p)
+        if p is None or self.w[p] != "(":
+            return None, True
+        return self.argument_step(c, p)
 
     def held_safely(self, g, c):
         """Whether object g keeps the literal c it holds; None when c is not a field value (g is
@@ -1292,27 +1306,53 @@ class _Scan:
                 key = word
         return (None if key in ("?", "__proto__") else key), colon
 
-    def top_survives(self, t, p):
-        """The outermost literal publishes when it is not a call argument, the only argument,
-        or, after a non-literal first argument, element props (the second argument of a call
-        other than Object.assign: `jsx(C,{…})`, `createElement(C,{…},children)`) or the last
-        argument of Object.assign. Grouping parentheses are judged as a call, which is never
-        less strict."""
-        if p is None or self.w[p] != "(":
-            return True
+    def argument_step(self, c, p):
+        """Judge c as an argument of the call (or grouping parentheses) at p (round 42, B10).
+        The only argument publishes. A merge (Object.assign, or a first argument that is an
+        object literal or a call) keeps c only as its last argument, and is then judged where
+        it sits. Element props (`jsx(C,{…})`, `createElement("div",{…},children)`) are the
+        second argument after a string, identifier or member first. Anything else abstains.
+        shortcut: an unknown merge helper with an identifier first and arguments after the
+        literal (`f(e,{…},more)`) reads as element props; add helpers here if one shows up."""
+        starts, ends, merge, element = self.call_arguments(p)
+        i = bisect.bisect_right(starts, c) - 1
+        whole = starts[i] == c if self.w[c] != "(" else self.call_paren_of(starts[i], ends[i]) == c
+        if not whole or ends[i] != self.ends[c] + 1:
+            return None, False
+        if len(starts) == 1:
+            return None, True
+        if merge:
+            return (p, None) if i == len(starts) - 1 else (None, False)
+        return None, element and i == 1
+
+    def call_arguments(self, p):
+        """Argument starts and ends of the call at p, and its merge and element shapes; cached."""
         if p not in self.arguments:
             args = list(self.fields(p))
             q = self.before_bracket(p)
             assign = self.w[max(0, q - 2) : q + 1] == ["Object", ".", "assign"]
-            where = {a: (n, b) for n, (a, b) in enumerate(args)}
-            self.arguments[p] = where, len(args), self.object(*args[0]), assign
-        where, count, first_literal, assign = self.arguments[p]
-        n, end = where.get(t, (None, None))
-        if n is None or self.ends[t] != end - 1:
-            return False
-        if count == 1:
-            return True
-        return not first_literal and n == (count - 1 if assign else 1)
+            a, b = args[0]
+            merge = assign or self.object(a, b) or self.call_paren_of(a, b) is not None
+            element = b == a + 1 and _string(self.w[a]) is not None or self.dotted(a, b)
+            self.arguments[p] = [a for a, _ in args], [b for _, b in args], merge, element
+        return self.arguments[p]
+
+    def call_paren_of(self, a, b):
+        """The `(` of the call when tokens a..b-1 are exactly `callee(…)`, with a dotted or
+        parenthesised callee (`__assign(`, `Object.assign(`, `(0,n.A)(`); else None."""
+        if b - a < 3 or self.w[b - 1] != ")":
+            return None
+        p = self.openers[b - 1]
+        q = self.before_bracket(p)
+        if q >= a and (self.dotted(a, q + 1) or self.w[a] == "(" and self.ends[a] == q):
+            return p
+        return None
+
+    def dotted(self, a, b):
+        """Whether tokens a..b-1 are an identifier or a member chain `a.b.c`."""
+        return (b - a) % 2 == 1 and all(
+            self.w[k].isidentifier() if (k - a) % 2 == 0 else self.w[k] == "." for k in range(a, b)
+        )
 
     def style_value_object(self, owner):
         return owner in self.style_value_owners
@@ -1420,7 +1460,7 @@ class _Scan:
             self.missed += 1
 
     def setting(self, i, key):
-        if i in self.css_fields or not self.style_field(i):
+        if i in self.css_fields or not self.style_field(i, key):
             return
         value = i + 2
         css_assignment = self.w[max(0, i - 2) : i] == ["style", "."]
