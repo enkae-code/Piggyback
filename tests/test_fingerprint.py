@@ -264,6 +264,23 @@ class ColorProjectionTests(unittest.TestCase):
         ]
         self.assertEqual(fp.page_fields(rows, fp.CAPTURE_FIELDS["shadow"]), rows)
 
+    def test_recorded_long_shadow_list_survives_projection(self):
+        # supabase.com, 9 layers and 346 chars: a list is bounded by layers, not characters.
+        value = (
+            "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, "
+            "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, "
+            "rgba(0, 0, 0, 0.04) 0px 1px 3px 0px, "
+            "rgba(0, 0, 0, 0.027) 0px 1px 0px 0px inset, "
+            "rgba(0, 0, 0, 0.04) 0px 0px 0px 1px inset, "
+            "rgba(0, 0, 0, 0.04) 0px -1px 0px 0px inset, "
+            "rgba(0, 0, 0, 0.067) 0px 0px 0px 1px inset"
+        )
+        self.assertEqual(len(value), 346)
+        row = [{"value": value, "share": 1}]
+        self.assertEqual(fp.page_fields(row, fp.CAPTURE_FIELDS["shadow"]), row)
+        sixteen = ", ".join(["oklch(0 0 none / 0.16) 0px 1px 0px 0px"] * 16)
+        self.assertTrue(fp._valid_css(sixteen, "shadow"))
+
     def test_recorded_css_color_4_values_survive_projection(self):
         shadows = (
             "color(srgb 1 1 1 / 0.8) 0px 0px 0px 2px, rgb(34, 34, 34) 0px 0px 0px 4px",
@@ -317,9 +334,14 @@ class ColorProjectionTests(unittest.TestCase):
             with self.subTest(value=value):
                 anchor = fp.page_fields({"color": value, "background": value}, fp.ANCHOR_FIELDS)
                 self.assertEqual(anchor, {"color": None, "background": None})
-        long_shadow = ", ".join([layer] * 8)
-        self.assertGreater(len(long_shadow), 256)
-        for value in (long_shadow, f"{layer}, url(x) 0px 1px 0px 0px", f"{layer}; x"):
+        junk_past_cap = f"{layer} {'x' * 300}"
+        for value in (
+            ", ".join([layer] * 17),
+            junk_past_cap,
+            f"rgba(0, 0, 0, 0.{'1' * 300}) 0px 1px 0px 0px",
+            f"{layer}, url(x) 0px 1px 0px 0px",
+            f"{layer}; x",
+        ):
             with self.subTest(value=value):
                 row = [{"value": value, "share": 1}]
                 self.assertEqual(

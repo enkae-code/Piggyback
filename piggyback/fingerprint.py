@@ -87,7 +87,7 @@ _C4 = (
     rf"(?:(?:oklch|oklab|lab|lch)\(|color\((?:{_C4_SPACE}) )"
     rf"{_C4_PART}(?: {_C4_PART}){{2}}(?: / {_C4_PART})?\)"
 )
-_COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]+)?|1)\)|{_C4})"
+_COLOR = rf"(?:rgb\({_CHANNELS}\)|rgba\({_CHANNELS}, (?:0(?:\.[0-9]{{1,8}})?|1)\)|{_C4})"
 _SHADOW = rf"{_COLOR}(?: {_LENGTH}){{2,4}}(?: inset)?"
 _CSS = {
     "font_size": _LENGTH,
@@ -98,7 +98,8 @@ _CSS = {
     "color": _COLOR,
     "background": _COLOR,
     "padding": _LENGTH,
-    "shadow": rf"{_SHADOW}(?:, {_SHADOW})*",
+    # Bounded by layers, not characters: real multi-layer shadows exceed 256 (supabase.com: 495).
+    "shadow": rf"{_SHADOW}(?:, {_SHADOW}){{0,15}}",
     "kind": r"animation|transition|waapi",
     "tag": r"[a-z][a-z0-9-]{0,59}",
     "path": _ANCHOR_PATH,
@@ -202,7 +203,7 @@ def _page_scalar(value, spec):
 
 
 def _valid_css(value, spec):
-    return (spec == "path" or len(value) <= 256) and re.fullmatch(_CSS[spec], value)
+    return (spec in ("path", "shadow") or len(value) <= 256) and re.fullmatch(_CSS[spec], value)
 
 
 def _motion_scalar(value, spec):
