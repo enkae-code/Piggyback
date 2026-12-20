@@ -1181,12 +1181,17 @@ class _Scan:
     def object_assign_style(self, args):
         if len(args) < 2 or not self.style_target(args[0]):
             return
-        for a, b in args[1:]:
+        last = len(args) - 1
+        for n, (a, b) in enumerate(args[1:], 1):
             if not self.object(a, b):
                 continue
             for key, value, end in self.items(a):
                 if key in {"transition", "animation"}:
-                    self.css(value, end, key)
+                    # A later argument can replace it (round 42, B12): one unread.
+                    if n == last:
+                        self.css(value, end, key)
+                    else:
+                        self.missed += 1
                     self.css_fields.add(value - 2)
 
     def literal_string(self, a, b):
@@ -1210,8 +1215,9 @@ class _Scan:
         if self.w[i + 1] == "=":
             return self.w[max(0, i - 2) : i] == ["style", "."]
         owner = self.owners.get(i)
-        # A CSS transition is guarded from its own literal, wherever it sits (round 42, B11).
-        css = key == "transition" and self.w[i + 2] != "{"
+        # A CSS transition or animation is guarded from its own literal, wherever it sits
+        # (round 42, B11-B12).
+        css = key in ("transition", "animation") and self.w[i + 2] != "{"
         return (
             owner is not None
             and self.w[owner] == "{"
@@ -1250,7 +1256,9 @@ class _Scan:
         literal's opener, or the `(` of a merge call whose last argument held the value."""
         p = self.parents[c]
         if p is not None and self.w[p] == "[":
-            return p, None
+            # A later element can replace it (style arrays: later entries win; round 42, B12).
+            end = self.ends[p] - (self.w[self.ends[p] - 1] == ",")
+            return (p, None) if self.ends[c] + 1 == end else (None, False)
         if p is not None and self.w[p] == "{":
             held = self.held_safely(p, c)
             if held is not None:

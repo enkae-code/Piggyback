@@ -2968,3 +2968,25 @@ raise SystemExit(main())
         for source in abstained:
             with self.subTest(abstained=source):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
+
+    @unittest.skipIf(sys.platform == "win32", "the recon worker needs POSIX resource limits")
+    def test_real_worker_style_literal_publishes_only_when_nothing_after_it_can_replace_it(self):
+        # Round 42, B12 (round-43/emit/rem.py): an animation in a merged style, an early
+        # style-array entry and an early Object.assign(el.style) argument can all be replaced.
+        T = 'transition:"opacity 300ms ease-in"'
+        css_rows = [("unknown", "duration", 0.3), ("unknown", "ease", "ease-in")]
+        abstained = (
+            'jsx("div",{style:__assign({animation:"spin 1s linear"},base)})',
+            'jsx("div",{style:[{%s},props.style]})' % T,
+            "Object.assign(el.style,{%s},more)" % T,
+        )
+        for source in abstained:
+            with self.subTest(abstained=source):
+                self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        published = (
+            'jsx("div",{style:[props.style,{%s}]})' % T,
+            "Object.assign(el.style,{%s})" % T,
+        )
+        for source in published:
+            with self.subTest(published=source):
+                self.assertEqual(self.worker_rows(source), (css_rows, 0, 0))
