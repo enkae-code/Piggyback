@@ -843,9 +843,12 @@ def _family_snippet_boundary(snippet, index, leading, label_end, lists):
             lists.append((snippet, snippet[label_end:index], label_end))
         return None
     if index == leading or snippet[index - 1] in ";{":
-        match = re.match(r"(?:[A-Za-z]+[ ]+)*font(?:-family)?[ ]*:[ ]*", snippet[index:], re.I)
+        # Match in place: slicing snippet[index:] per label copied the rest of the field (n**2).
+        match = re.compile(r"(?:[A-Za-z]+[ ]+)*font(?:-family)?[ ]*:[ ]*", re.I).match(
+            snippet, index
+        )
         if match:
-            return index + match.end()
+            return match.end()
     return label_end
 
 

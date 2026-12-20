@@ -2038,6 +2038,102 @@ class KitCheckTests(unittest.TestCase):
         self.assertEqual(offset.call_count, 2)
         self.assertEqual(page_text.call_count, 2)
 
+    def test_font_display_helpers_run_once_per_field_with_800_matching_items(self):
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        name = "Overused font: " + "x" * kit.TEXT_MAX + ", Inter" * 800
+        snippet = ";font-family: Inter" * 800
+        with (
+            mock.patch("piggyback.kit._displayed_offset", wraps=kit._displayed_offset) as offset,
+            mock.patch("piggyback.kit._page_text", wraps=kit._page_text) as page_text,
+        ):
+            output = kit._finding({"name": name, "snippet": snippet}, self.root, reference)
+        # Only the snippet's first list is inside the display; all 800 name items are past the cut.
+        self.assertEqual(output.count("Borrow conflict:"), 1)
+        self.assertEqual(offset.call_count, 2)
+        self.assertEqual(page_text.call_count, 2)
+
+    def test_font_quote_scan_visits_linear_characters(self):
+        class Counted(str):
+            visits = 0
+
+            def __getitem__(self, key):
+                part = str.__getitem__(self, key)
+                Counted.visits += len(part)
+                return part
+
+        text = ";font:x" * 8000
+        original = kit._scan_family_snippet
+        reference = {"type": {"families": [{"value": "Inter", "share": 1}]}}
+        with mock.patch.object(
+            kit,
+            "_scan_family_snippet",
+            side_effect=lambda snippet, leading: original(Counted(snippet), leading),
+        ):
+            lists = kit._snippet_family_lists(text)
+            output = kit._finding({"name": "Font report", "snippet": text}, self.root, reference)
+        self.assertEqual([item[1:] for item in lists], [("x", 7 * n + 6) for n in range(8000)])
+        self.assertEqual(output.count("Borrow conflict:"), 0)
+        # Every character read or sliced counts; a prefix rescan or suffix copy per label is n**2.
+        # Two scans ran (the lists above, then _finding): at most 4 x the field length each.
+        self.assertLessEqual(Counted.visits, 2 * 4 * len(text))
+
+    def test_check_font_marks_table_through_the_detector(self):
+        fingerprint = json.loads((self.kit / "fingerprint.json").read_text())
+        fingerprint["type"]["families"] = [{"value": "Inter", "share": 1}]
+        (self.kit / "fingerprint.json").write_text(json.dumps(fingerprint))
+        digests = {
+            name: hashlib.sha256((self.kit / name).read_bytes()).hexdigest()
+            for name in ("fingerprint.json", "DESIGN.md", "BRIEF.md", "MOTION.md")
+        }
+        (self.kit / "kit.json").write_text(
+            json.dumps({"piggyback": __version__, "artifacts": digests})
+        )
+
+        def closing_quote_at(column):
+            name = "Overused font: " + "x" * (column - 24) + ", 'Inter', " + "y" * kit.TEXT_MAX
+            self.assertEqual(name.index("'Inter'") + len("'Inter'"), column)
+            return name
+
+        limit = kit.TEXT_MAX
+        cases = (
+            # Sol S2-R34-01: an unclosed quote or `;` inside quotes abstains; the control marks.
+            ("Font report", 'font-family: Inter, "Display', 0),
+            ("Font report", 'font-family: "Display; Text", Inter', 0),
+            ("Font report", "font-family: Inter, serif", 1),
+            # Sol S2-R34-03 / Opus S2-R34-L01: padding is not a cut.
+            ("Font report", "  font-family: Inter, serif", 1),
+            ("Primary font: Inter ", "", 1),
+            (" Overused font: Inter", "", 1),
+            # A real cut: the item marks only when its closing quote is displayed.
+            (closing_quote_at(limit - 1), "", 1),
+            (closing_quote_at(limit), "", 1),
+            (closing_quote_at(limit + 1), "", 0),
+            # Round 33, unchanged (the full set is in
+            # test_font_borrow_marks_require_plain_complete_family_items).
+            ("Overused font: Inter. Pro", "", 0),
+            ("Font report", "font-family: 'Inter', serif", 1),
+        )
+        items = [
+            {"name": name, "severity": "warning", "file": f"case-{n:02d}.html", "snippet": snippet}
+            for n, (name, snippet, _) in enumerate(cases)
+        ]
+        self.write_engine(
+            f"#!{sys.executable}\nimport json\nprint(json.dumps({json.dumps(items)}))\n"
+        )
+        text = self.check().read_text(encoding="utf-8")
+        starts = [text.find(f" at case-{n:02d}.html:") for n in range(len(cases))]
+        mark = (
+            "Borrow conflict: the reference's frozen fingerprint.json uses this font:\n"
+            "```page-data\nInter\n```"
+        )
+        for n, (name, snippet, expected) in enumerate(cases):
+            with self.subTest(name=name, snippet=snippet):
+                self.assertEqual(text.count(f" at case-{n:02d}.html:"), 1)
+                block = text[starts[n] : starts[n + 1] if n + 1 < len(cases) else len(text)]
+                self.assertEqual(block.count("Borrow conflict:"), expected)
+                self.assertEqual(block.count(mark), expected)
+        self.assertEqual(text.count("Borrow conflict:"), 7)
+
     def test_same_tag_and_text_at_different_paths_is_not_a_fixed_pin(self):
         shared = (
             "Ship faster with one design kit for every page you build, "
