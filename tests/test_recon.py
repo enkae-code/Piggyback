@@ -2771,6 +2771,41 @@ raise SystemExit(main())
                 motion + "animate(el,{x:1},{duration:20})",
                 [("unknown", "duration", 20.0)],
             ),
+            # Round 50, B27: Terser's join_vars puts the UMD binding first in a joined declaration.
+            (
+                "S UMD joined const",
+                "const { animate, scroll } = Motion, cube = makeCube();\n" + quick,
+                quick_rows,
+            ),
+            ("S UMD joined let", "let {animate} = window.Motion,c=1;" + quick, quick_rows),
+            (
+                "S UMD joined var",
+                "var {scroll,animate}=globalThis.Motion,\ncube=makeCube()\n" + quick,
+                quick_rows,
+            ),
+            # Its lower clamp, 0.01 s, plays as written; a tween has no clamp at all.
+            (
+                "S spring 0.01",
+                motion + 'animate(el,{x:1},{type:"spring",duration:0.01})',
+                [("unknown", "duration", 0.01)],
+            ),
+            (
+                "S tween 0.001",
+                motion + "animate(el,{x:1},{duration:0.001})",
+                [("unknown", "duration", 0.001)],
+            ),
+            # Without `type` Motion plays a tween of the stated duration, spring keys or not
+            # (motion-dom 12.43.0 JSAnimation.mjs:63-66, AsyncMotionValueAnimation.mjs:22).
+            (
+                "S bounce tween 20",
+                motion + "animate(el,{x:1},{bounce:0.2,duration:20})",
+                [("unknown", "duration", 20.0)],
+            ),
+            (
+                "S visualDuration tween 20",
+                motion + "animate(el,{x:1},{visualDuration:1,duration:20})",
+                [("unknown", "duration", 20.0)],
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2838,15 +2873,43 @@ raise SystemExit(main())
                 "spring 20",
                 motion + 'animate(el,{filter:"blur(0)"},{type:"spring",duration:20,bounce:0})',
             ),
-            ("bounce spring 20", motion + "animate(el,{x:1},{bounce:0.2,duration:20})"),
-            (
-                "visualDuration spring 20",
-                motion + "animate(el,{x:1},{visualDuration:1,duration:20})",
-            ),
             ("UMD spring 20", 'Motion.animate(el,{x:1},{type:"spring",duration:20})'),
             (
                 "transition spring 20",
                 'jsx(motion.div,{animate:{x:1},transition:{type:"spring",duration:20}})',
+            ),
+            # `inherit` can merge a parent's `type: "spring"` (resolve-transition.mjs:7-9).
+            (
+                "inherit bounce 20",
+                "jsx(motion.div,{animate:{x:1},transition:{inherit:true,bounce:0.3,duration:20}})",
+            ),
+            # Round 50, B27: and to 0.01 s at the bottom (spring.mjs:26,55).
+            ("spring 0.009", motion + 'animate(el,{x:1},{type:"spring",duration:0.009})'),
+            (
+                "transition spring 0.001",
+                'jsx(motion.div,{animate:{x:1},transition:{type:"spring",duration:0.001}})',
+            ),
+            # A comma ends the UMD binding only between declarators of its own declaration.
+            (
+                "UMD joined other global",
+                "const { animate } = Moofx, cube = makeCube();\nanimate(el,{x:1},{duration:10})",
+            ),
+            (
+                "UMD comma in a call",
+                "f({animate} = Motion, cube)\nanimate(el,{x:1},{duration:10})",
+            ),
+            (
+                "UMD comma, no declaration",
+                "x = {animate} = Motion, cube = makeCube();\nanimate(el,{x:1},{duration:10})",
+            ),
+            # `in` and `instanceof` after a line break continue the expression (no ASI).
+            (
+                "UMD continued by instanceof",
+                "const {animate} = Motion\ninstanceof X;animate(el,{x:1},{duration:10})",
+            ),
+            (
+                "UMD continued by in",
+                "const {animate} = Motion\nin X;animate(el,{x:1},{duration:10})",
             ),
             # A Motion animate() whose options are a variable has options this cannot read.
             (
@@ -2858,9 +2921,10 @@ raise SystemExit(main())
         for name, source in abstained:
             with self.subTest(abstained=name):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
-        # Spring keys without `type` are counted too: `mass` is unread, then the clamped duration.
+        # Spring keys without `type` are a tween: `mass` is unread, the duration is not clamped.
         self.assertEqual(
-            self.worker_rows(motion + "animate(el,{x:1},{mass:1,duration:20})"), ([], 2, 0)
+            self.worker_rows(motion + "animate(el,{x:1},{mass:1,duration:20})"),
+            ([("unknown", "duration", 20.0)], 1, 0),
         )
         # Unrecognised callers with an options variable, and no options at all, stay uncounted.
         for source in (
