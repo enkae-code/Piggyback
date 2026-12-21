@@ -697,6 +697,36 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(len(whys), len({pin["concept"] for pin in data["pins"]}))
         self.assertTrue(all(isinstance(text, str) for text in data["not_found"]))
 
+    def use_pages(self, ref, build):
+        def measure_pages(url, *, allow_loopback=False, screenshot=None, **_):
+            Path(str(screenshot)).write_bytes(PNG)
+            data = build if allow_loopback else ref
+            return {**copy.deepcopy(data), "url": url, "screenshot": str(screenshot)}
+
+        self.measure.side_effect = measure_pages
+
+    def test_comparison_limits_are_not_compared_not_missing_on_one_page(self):
+        # The Atlassian replay's shape (round 48, F2): a cut motion row on both captures.
+        ref = fp.load(FIXTURES / "ref.json")
+        ref["motion"] = [{"kind": "transition", "props": ["opacity"], "count": 4, "lossy": True}]
+        build = copy.deepcopy(ref)
+        del build["anchors"]["nav"]  # genuinely missing on one page
+        build["anchors"]["body"]["font_size"] = None  # on both pages, size not measured
+        self.use_pages(ref, build)
+        body = {"references": ["https://example.com"], "build": "http://localhost:3000"}
+        _, data = self.post_measure(body)
+        self.assertEqual(data["pins"], [])
+        self.assertEqual(data["not_found"], ["Navigation: not found on the build — can't compare"])
+        self.assertEqual(
+            [text.split(":")[0] for text in data["not_compared"]], ["Body text", "Motion", "Motion"]
+        )
+        self.assertIn("the reference capture has motion", data["not_compared"][1])
+        self.assertIn("the build capture has motion", data["not_compared"][2])
+        # Equal captures with nothing cut: nothing is missing and nothing went uncompared.
+        self.use_pages(fp.load(FIXTURES / "ref.json"), fp.load(FIXTURES / "ref.json"))
+        _, equal = self.post_measure(body)
+        self.assertEqual((equal["pins"], equal["not_found"], equal["not_compared"]), ([], [], []))
+
     def clear_build(self):
         build = fp.load(FIXTURES / "build.json")
         build["effects"] = {"gradient_text": 0, "tinted_icon_squares": 0}

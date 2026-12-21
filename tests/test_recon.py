@@ -2678,6 +2678,12 @@ raise SystemExit(main())
         # Round 46, B22: animate()'s own options take B6's tiers. An `animate` imported from
         # Motion is tier S (seconds, no cutoff); any other animate() is tier W (< 10 only).
         moofx = "moofx(nodes).animate('background-color', '#ffa', {duration: 500})"
+        motion = "import { animate } from 'motion';"
+        quick = (  # motion.dev/docs/quick-start
+            "animate(cube.rotation,{ y: rad(360), z: rad(360) },"
+            '{ duration: 10, repeat: Infinity, ease: "linear" })'
+        )
+        quick_rows = [("unknown", "duration", 10.0), ("unknown", "ease", "linear")]
         published = (
             (
                 "S framer-motion 500",
@@ -2725,6 +2731,46 @@ raise SystemExit(main())
                 [("unknown", "duration", 0.4)],
             ),
             ("W bare 9.5", "animate(el,{x:1},{duration:9.5})", [("unknown", "duration", 9.5)]),
+            # Round 49, B25: Motion's other documented bindings are tier S too: the UMD
+            # global destructured, called as a member, or imported as a namespace.
+            ("S UMD Motion newline", "const { animate, scroll } = Motion\n" + quick, quick_rows),
+            ("S UMD window.Motion", "const { animate } = window.Motion;" + quick, quick_rows),
+            (
+                "S UMD globalThis.Motion EOF",
+                f"function f(){{{quick}}}\nvar {{ animate }} = globalThis.Motion",
+                quick_rows,
+            ),
+            ("S Motion.animate", "Motion." + quick, quick_rows),
+            ("S window.Motion.animate", "window.Motion." + quick, quick_rows),
+            ("S globalThis.Motion.animate", "globalThis.Motion." + quick, quick_rows),
+            ("S namespace motion", 'import * as M from "motion";M.' + quick, quick_rows),
+            (
+                "S namespace CDN",
+                'import * as Motion2 from "https://cdn.jsdelivr.net/npm/motion@latest/+esm";'
+                "Motion2." + quick,
+                quick_rows,
+            ),
+            (
+                "S namespace framer-motion",
+                "import * as fm from 'framer-motion';fm." + quick,
+                quick_rows,
+            ),
+            # motion-dom 12.43.0 clamps a spring's duration to 10 s; a tween's is not clamped.
+            (
+                "S spring 0.8",
+                motion + 'animate(el,{x:1},{type:"spring",duration:0.8,bounce:0})',
+                [("unknown", "duration", 0.8)],
+            ),
+            (
+                "S spring 10",
+                motion + 'animate(el,{x:1},{type:"spring",duration:10})',
+                [("unknown", "duration", 10.0)],
+            ),
+            (
+                "S tween 20",
+                motion + "animate(el,{x:1},{duration:20})",
+                [("unknown", "duration", 20.0)],
+            ),
         )
         for name, source, expected in published:
             with self.subTest(published=name):
@@ -2757,10 +2803,73 @@ raise SystemExit(main())
             ),
             ("renamed", "import {animate as a} from 'motion'; animate(el,{x:1},{duration:500})"),
             ("re-export", "export {animate} from 'motion'; animate(el,{x:1},{duration:500})"),
+            # Round 49, B25: look-alikes of the Motion bindings stay tier W.
+            ("UMD other global", "const {animate} = Moofx;animate(el,{x:1},{duration:10})"),
+            (
+                "UMD member of Motion",
+                "const {animate} = Motion.foo;animate(el,{x:1},{duration:10})",
+            ),
+            (
+                "UMD continued on the next line",
+                "const {animate} = Motion\n.foo\nanimate(el,{x:1},{duration:10})",
+            ),
+            ("member of another global", "Moofx.animate(el,{x:1},{duration:10})"),
+            ("member of xMotion", "xMotion.animate(el,{x:1},{duration:10})"),
+            ("member of foo.Motion", "foo.Motion.animate(el,{x:1},{duration:10})"),
+            (
+                "private field Motion",
+                "class A{#Motion;f(){this.#Motion.animate(el,{x:1},{duration:10})}}",
+            ),
+            (
+                "namespace as a member",
+                'import * as M from "motion";foo.M.animate(el,{x:1},{duration:10})',
+            ),
+            (
+                "namespace other module",
+                'import * as M from "moofx";M.animate(el,{x:1},{duration:10})',
+            ),
+            (
+                "namespace other name",
+                'import * as M from "motion";N.animate(el,{x:1},{duration:10})',
+            ),
+            ("MOOFX 3.2.0 bare", "animate(t,{x:1},{duration:500})"),
+            # A spring's duration above 10 s is clamped by Motion, so it is not what plays.
+            (
+                "spring 20",
+                motion + 'animate(el,{filter:"blur(0)"},{type:"spring",duration:20,bounce:0})',
+            ),
+            ("bounce spring 20", motion + "animate(el,{x:1},{bounce:0.2,duration:20})"),
+            (
+                "visualDuration spring 20",
+                motion + "animate(el,{x:1},{visualDuration:1,duration:20})",
+            ),
+            ("UMD spring 20", 'Motion.animate(el,{x:1},{type:"spring",duration:20})'),
+            (
+                "transition spring 20",
+                'jsx(motion.div,{animate:{x:1},transition:{type:"spring",duration:20}})',
+            ),
+            # A Motion animate() whose options are a variable has options this cannot read.
+            (
+                "options variable",
+                motion + 'const transition = { duration: 0.8 };animate(".box",{x:100},transition)',
+            ),
+            ("options variable member", "Motion.animate(el,{x:1},transition)"),
         )
         for name, source in abstained:
             with self.subTest(abstained=name):
                 self.assertEqual(self.worker_rows(source), ([], 1, 0))
+        # Spring keys without `type` are counted too: `mass` is unread, then the clamped duration.
+        self.assertEqual(
+            self.worker_rows(motion + "animate(el,{x:1},{mass:1,duration:20})"), ([], 2, 0)
+        )
+        # Unrecognised callers with an options variable, and no options at all, stay uncounted.
+        for source in (
+            'const transition = { duration: 0.8 };animate(".box",{x:100},transition)',
+            "Moofx.animate(el,{x:1},transition)",
+            motion + "animate(el,keyframes)",
+        ):
+            with self.subTest(uncounted=source):
+                self.assertEqual(self.worker_rows(source), ([], 0, 0))
         # The Motion import vouches for the bare call only, never a member `.animate(`.
         self.assertEqual(
             self.worker_rows(

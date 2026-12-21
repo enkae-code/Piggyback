@@ -518,12 +518,17 @@ function compareView(data) {
     row.classList.add("done");
     return row;
   });
-  const missing = data.not_found.length;
-  const notFound = missing
-    ? specRow({ name: `Not found (${count(missing, "item")} missing on one page, so there is nothing to compare)` },
-      [el("ul", {}, ...data.not_found.map((text) => el("li", { text })))], "–", false)
-    : null;
-  if (notFound) notFound.classList.add("notfound");
+  // Unnumbered lists: items missing on one page, then items both pages have that couldn't be compared.
+  const listRow = (items, name) => {
+    if (!items.length) return null;
+    const row = specRow({ name }, [el("ul", {}, ...items.map((text) => el("li", { text })))], "–", false);
+    row.classList.add("notfound");
+    return row;
+  };
+  const notFound = listRow(data.not_found,
+    `Not found (${count(data.not_found.length, "item")} missing on one page, so there is nothing to compare)`);
+  const notCompared = listRow(data.not_compared,
+    `Not compared (${count(data.not_compared.length, "item")} couldn't be compared, so check them by hand)`);
   // Page-level defaults sit under the differences in their own group, unnumbered: a default is never pinned.
   // Nothing is shown when the build is clear.
   const defaults = data.defaults.length ? el("section", { class: "defaults-group" },
@@ -538,11 +543,12 @@ function compareView(data) {
     "A tag says why a screenshot has no pin; page-level entries have no position at all.", data.note]
     .filter(Boolean).join(" ");
   return el("div", { class: "comparison" },
-    head("Comparison", open ? count(open, "difference") : "No differences found",
+    head("Comparison", open ? count(open, "difference")
+      : data.not_compared.length ? "No differences found in what could be compared" : "No differences found",
       `${bare(data.build.url)} against ${bare(data.reference.url)}. Values read your build → reference.`),
     el("div", { class: "compare" }, ...figures),
     open ? el("p", { class: "note", text: note }) : null,
-    el("ol", { class: "sheet", "aria-label": "Differences" }, ...rows, ...ticked, notFound),
+    el("ol", { class: "sheet", "aria-label": "Differences" }, ...rows, ...ticked, notFound, notCompared),
     defaults);
 }
 

@@ -38,6 +38,7 @@ class Pin:
     detail: str
     ref_box: dict | None
     build_box: dict | None
+    limit: bool = False  # unnumbered only: a comparison limit (couldn't compare), not an absence
 
 
 def _absent(label, ref_value, build_value):
@@ -136,16 +137,16 @@ def anchor_refused(build):
 
 
 def _anchor_rows(ref, build):
-    """Type gaps on anchors both pages have, and (None, text) not-found entries for the rest."""
+    """Type gaps on anchors both pages have, and (limit, text) unnumbered entries for the rest."""
     rows, absent = [], []
     for name, (label, concept) in ANCHORS.items():
         ref_anchor, build_anchor = fp.anchor(ref, name), fp.anchor(build, name)
         if ref_anchor is None or build_anchor is None:
-            absent.append((None, _absent(label, ref_anchor, build_anchor)))
+            absent.append((False, _absent(label, ref_anchor, build_anchor)))
             continue
         rf, bf = fp.px(ref_anchor.get("font_size")), fp.px(build_anchor.get("font_size"))
         if rf is None or bf is None or rf <= 0 or bf <= 0:
-            absent.append((None, f"{label}: font size not measured — can't compare"))
+            absent.append((True, f"{label}: font size not measured — can't compare"))
             continue
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
@@ -164,14 +165,14 @@ def _page_rows(ref, build):
     rows, absent = [], []
     ref_share, build_share = (fp.share(fp.get(d, "palette", "accent_share")) for d in (ref, build))
     if ref_share is None or build_share is None:
-        absent.append((None, _absent("Accent share", ref_share, build_share)))
+        absent.append((False, _absent("Accent share", ref_share, build_share)))
     elif abs(round(ref_share - build_share, 4)) > SHARE_TOLERANCE:
         now, target = round(build_share * 100, 1), round(ref_share * 100, 1)
         rows.append(("accent", f"accent share at first screen: {now:g}% → {target:g}%", None, None))
 
     ref_width, build_width = (fp.number(fp.get(d, "container_width")) for d in (ref, build))
     if ref_width is None or build_width is None:
-        absent.append((None, _absent("Container width", ref_width, build_width)))
+        absent.append((False, _absent("Container width", ref_width, build_width)))
     elif abs(ref_width - build_width) > PX_TOLERANCE:
         rows.append(
             (
@@ -438,13 +439,14 @@ def gap(ref, build):
     page_rows, page_absent = _page_rows(ref, build)
     motion = _motion_rows(ref, build)
     motion_rows = [(concept, detail, None, None) for concept, detail in motion if concept]
-    not_found = (
-        anchor_absent + page_absent + [(None, detail) for concept, detail in motion if not concept]
+    # Motion's unnumbered rows are all comparison limits: cut rows and the 20-type cap.
+    unnumbered = (
+        anchor_absent + page_absent + [(True, detail) for concept, detail in motion if not concept]
     )
     pins = [
         Pin(number, *row) for number, row in enumerate(anchor_rows + page_rows + motion_rows, 1)
     ]
-    return pins + [Pin(None, None, text, None, None) for _, text in not_found]
+    return pins + [Pin(None, None, text, None, None, limit) for limit, text in unnumbered]
 
 
 def _sized(page, name):

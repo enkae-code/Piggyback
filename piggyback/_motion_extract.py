@@ -20,6 +20,8 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
+# Any of these makes Motion options a spring for its 10 s duration clamp, `type` or not (B25).
+_SPRING_KEYS = _SPRING | {"bounce", "visualDuration"}
 # Keys only Motion components take; a `transition` object is Motion only beside or under one.
 _MOTION_STATE = re.compile(r"animate|initial|exit|while[A-Z]\w*")
 _MOTION_PROP = re.compile(_MOTION_STATE.pattern + r"|variants|layoutId|drag")
@@ -815,13 +817,21 @@ class _Scan:
             type_option is not None,
             any(key in options for key in _SPRING),
             "visualDuration" in options,
-        )
+        ) - self.clamped_duration(motion_type, options)
         for p, a, b in items:
             if p in _MOTION:
                 if p in allowed:
                     self.prop(t, p, a, b, "motion" if p == "ease" else None)
                 else:
                     self.missed += 1
+
+    def clamped_duration(self, motion_type, options):
+        """motion-dom 12.43.0 clamps a spring's duration to 10 s, so a longer one is not what
+        plays: withhold it (round 49, B25)."""
+        spring = motion_type == "spring" or any(key in options for key in _SPRING_KEYS)
+        duration = options.get("duration")
+        long = spring and duration and (self.numeric_value(duration) or 0) > 10
+        return {"duration"} if long else set()
 
     def props(self, g, t, allowed, library=None):
         for p, a, b in self.items(g):
@@ -1105,38 +1115,89 @@ class _Scan:
         return {self.field_key(start, end) for start, end in self.fields(a)} - {None}
 
     def motion_animate(self, i, args):
-        # B6's tiers for the options too (round 46, B22): only a bare `animate` imported from
-        # Motion is tier S; moofx's `.animate(prop, value, {duration:500})` is milliseconds.
-        bare = i == 0 or self.w[i - 1] not in (".", "#")
-        tier = "S" if bare and self.imports_motion_animate() else "W"
+        # B6's tiers for the options too (round 46, B22): only Motion's own `animate` is tier S;
+        # moofx's `.animate(prop, value, {duration:500})` is milliseconds.
+        tier = "S" if self.motion_animate_binding(i) else "W"
         if not self.seconds(tier, args[2][0]):
             self.missed += 1
             return
         animated_keys = self.motion_keyframe_keys(args[1])
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
 
-    def imports_motion_animate(self):
-        """Whether `import {…, animate, …} from` motion, framer-motion or motion/react (or a
-        CDN URL for motion or framer-motion) binds `animate` unrenamed.
-        ponytail: a local `animate` shadowing that import still counts."""
+    def motion_animate_binding(self, i):
+        """Whether the `animate` at word i is Motion's (rounds 46-49, B22/B25): a bare call
+        bound by a Motion import or the UMD `Motion` global destructured, or a member call on
+        `Motion`, `window.Motion`, `globalThis.Motion` or a Motion namespace import.
+        ponytail: a local `animate` or namespace name shadowing that binding still counts."""
+        bare, namespaces = self.motion_bindings()
+        if i == 0 or self.w[i - 1] not in (".", "#"):
+            return bare
+        if self.w[i - 1] != "." or i < 2:
+            return False
+        receiver = i - 2
+        if self.w[receiver] in namespaces and (receiver == 0 or self.w[receiver - 1] != "."):
+            return True
+        return self.motion_global(receiver)
+
+    def motion_global(self, j):
+        """`Motion`, `window.Motion` or `globalThis.Motion` at word j, not itself a member."""
+        if self.w[j] != "Motion":
+            return False
+        if j >= 2 and self.w[j - 1] == "." and self.w[j - 2] in ("window", "globalThis"):
+            j -= 2
+        return j == 0 or self.w[j - 1] not in (".", "#")
+
+    def motion_bindings(self):
+        """(whether a bare `animate` is bound to Motion's, the Motion namespace import names)."""
         if self.motion_import is None:
-            self.motion_import = any(
-                self.motion_import_clause(k)
-                for k, word in enumerate(self.w[:-1])
-                if word == "from" and _motion_module(_string(self.w[k + 1]))
-            )
+            namespaces = set()
+            bare = [self.binds_motion(k, word, namespaces) for k, word in enumerate(self.w[:-1])]
+            self.motion_import = any(bare), namespaces
         return self.motion_import
+
+    def binds_motion(self, k, word, namespaces):
+        """Whether word k binds a bare `animate` to Motion's; collects Motion namespace names."""
+        if word == "from" and _motion_module(_string(self.w[k + 1])):
+            if k >= 4 and self.w[k - 4 : k - 1] == ["import", "*", "as"]:
+                namespaces.add(self.w[k - 1])
+            return self.motion_import_clause(k)
+        return word == "=" and k > 0 and self.w[k - 1] == "}" and self.motion_destructure(k)
+
+    def binds_animate(self, o, close):
+        names = [",", *self.w[o + 1 : close], ","]
+        return any(names[j - 1 : j + 2] == [",", "animate", ","] for j in range(1, len(names)))
 
     def motion_import_clause(self, k):
         o = self.openers.get(k - 1)
         if o is None or self.w[k - 1] != "}":
             return False
-        names = [",", *self.w[o + 1 : k - 1], ","]
-        bound = any(names[j - 1 : j + 2] == [",", "animate", ","] for j in range(1, len(names)))
         default = (
             o >= 3 and self.w[o - 2].isidentifier() and self.w[o - 3 : o : 2] == ["import", ","]
         )
-        return bound and (self.w[o - 1 : o] == ["import"] or default)
+        return self.binds_animate(o, k - 1) and (self.w[o - 1 : o] == ["import"] or default)
+
+    def motion_destructure(self, k):
+        """Motion's UMD include, `const {…, animate, …} = Motion` (or `window.`/`globalThis.`),
+        ending at `;`, the end of the source or a line break before the next statement."""
+        o = self.openers.get(k - 1)
+        if o is None:
+            return False
+        end = k + 2 if self.w[k + 1] == "Motion" else k + 4
+        if end == k + 4 and not (
+            self.w[k + 1 : k + 3] in (["window", "."], ["globalThis", "."])
+            and self.w[k + 3 : k + 4] == ["Motion"]
+        ):
+            return False
+        return self.statement_ends(end) and self.binds_animate(o, k - 1)
+
+    def statement_ends(self, end):
+        """Whether the expression before word `end` ends there: `;`, the end of the source, or
+        a line break before a name, which cannot continue it (automatic semicolon insertion).
+        ponytail: other line terminators and `$`-names abstain; add them if a real site needs."""
+        if end >= len(self.w) or self.w[end] == ";":
+            return True
+        gap = self.text[self.at[end - 1] + len(self.w[end - 1]) : self.at[end]]
+        return "\n" in gap and self.w[end][:1].isidentifier()
 
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
@@ -1216,6 +1277,8 @@ class _Scan:
             return
         elif self.call_has_options(name, args):
             self.call_method(i, name, args)
+        elif name == "animate" and len(args) == 3 and self.motion_animate_binding(i):
+            self.missed += 1  # Motion's options in a variable are unread (round 49, B25)
 
     def css_literal(self, i, end):
         if end != i + 1:

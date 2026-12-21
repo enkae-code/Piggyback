@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 import tempfile
 import threading
@@ -96,6 +97,75 @@ class ScreenSharedLinesTests(unittest.TestCase):
                                 self.assertRegex(
                                     lines.inner_text(), r"animation: spin[^\n]*\nanimation: pulse"
                                 )
+                                page.close()
+                    finally:
+                        browser.close()
+            finally:
+                screen.shutdown()
+                screen.server_close()
+
+
+@offline_dns
+class ScreenNotComparedTests(unittest.TestCase):
+    def test_comparison_limits_are_not_labelled_missing_and_qualify_the_headline(self):
+        # The Atlassian replay's shape (round 48, F2): a cut motion row on both captures.
+        cut = fp.load(FIXTURES / "ref.json")
+        cut["motion"] = [{"kind": "transition", "props": ["opacity"], "count": 4, "lossy": True}]
+        no_nav = copy.deepcopy(cut)
+        del no_nav["anchors"]["nav"]
+        equal = fp.load(FIXTURES / "ref.json")
+        cases = {  # name: (reference, build, headline, Not found items, Not compared items)
+            "only notices": (cut, cut, "No differences found in what could be compared", 0, 2),
+            "one-page item": (cut, no_nav, "No differences found in what could be compared", 1, 2),
+            "equal": (equal, equal, "No differences found", 0, 0),
+        }
+        pages = {}
+
+        def measure(url, *, allow_loopback=False, screenshot=None, **_):
+            Path(str(screenshot)).write_bytes(PNG)
+            data = pages["build" if allow_loopback else "ref"]
+            return {**copy.deepcopy(data), "url": url, "screenshot": str(screenshot)}
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(server, "measure", side_effect=measure),
+        ):
+            screen = server.Screen(0, tmp, tmp)
+            threading.Thread(target=screen.serve_forever, daemon=True).start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch()
+                    try:
+                        for name, (ref, build, headline, missing, limits) in cases.items():
+                            with self.subTest(name):
+                                pages.update(ref=ref, build=build)
+                                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                                page.goto(f"http://127.0.0.1:{screen.port}/?t={screen.token}")
+                                page.fill("#ref-input", "https://example.com")
+                                page.click("#ref-add")
+                                page.fill("#build-input", "http://localhost:3000")
+                                page.click("#measure")
+                                page.wait_for_selector(".comparison h2.title", timeout=20000)
+                                self.assertEqual(page.inner_text(".comparison h2.title"), headline)
+                                sheet = page.locator('ol[aria-label="Differences"]')
+                                text = sheet.inner_text()
+                                rows = sheet.locator(":scope > li")
+                                found = rows.filter(has_text="missing on one page")
+                                self.assertEqual(found.count(), 1 if missing else 0)
+                                if missing:
+                                    self.assertEqual(
+                                        found.locator("ul > li").all_inner_texts(),
+                                        ["Navigation: not found on the build — can't compare"],
+                                    )
+                                noted = rows.filter(has=page.locator("h3", has_text="Not compared"))
+                                self.assertEqual(noted.count(), 1 if limits else 0)
+                                if limits:
+                                    self.assertIn("check them by hand", noted.inner_text())
+                                    items = noted.locator("ul > li").all_inner_texts()
+                                    self.assertEqual(len(items), limits)
+                                    self.assertTrue(all(i.startswith("Motion:") for i in items))
+                                # Each notice is shown once, in the Not compared row only.
+                                self.assertEqual(text.count("weren't compared"), limits)
                                 page.close()
                     finally:
                         browser.close()
