@@ -2684,10 +2684,30 @@ raise SystemExit(main())
                 "import {animate} from 'framer-motion'; animate(el,{opacity:1},{duration:500})",
                 [("unknown", "duration", 500.0)],
             ),
+            # 10 or more, so a fall to tier W fails (round 47, Sol S1-R47-MOTION-IMPORT-CONTROL).
             (
-                "S motion 0.5",
-                "import {animate} from 'motion'; animate(el,{opacity:1},{duration:0.5})",
-                [("unknown", "duration", 0.5)],
+                "S motion 12",
+                "import {animate} from 'motion'; animate(el,{opacity:1},{duration:12})",
+                [("unknown", "duration", 12.0)],
+            ),
+            # Round 47, B23: Motion's quick-start (motion.dev/docs/quick-start) imports from a CDN.
+            (
+                "S jsdelivr quick-start",
+                'import { animate, scroll } from "https://cdn.jsdelivr.net/npm/motion@latest/+esm";'
+                "animate(cube.rotation,{ y: 1, z: 1 },"
+                '{ duration: 10, repeat: Infinity, ease: "linear" })',
+                [("unknown", "duration", 10.0), ("unknown", "ease", "linear")],
+            ),
+            (
+                "S unpkg framer-motion dist",
+                "import {animate} from 'https://unpkg.com/framer-motion@11.0.3/dist/es/index.mjs';"
+                "animate(el,{x:1},{duration:300})",
+                [("unknown", "duration", 300.0)],
+            ),
+            (
+                "S esm.sh motion version",
+                "import {animate} from 'https://esm.sh/motion@12.23.0';animate(el,{x:1},{duration:20})",
+                [("unknown", "duration", 20.0)],
             ),
             (
                 "S motion/react minified 120",
@@ -2716,6 +2736,25 @@ raise SystemExit(main())
             ("W bare repeatDelay 10", "animate(el,{x:1},{duration:0.3,repeatDelay:10})"),
             ("W motion.animate 500", "motion.animate(el,{x:1},{duration:500})"),
             ("other module", "import {animate} from 'moofx'; animate(el,{x:1},{duration:500})"),
+            (
+                "CDN other package",
+                "import {animate} from 'https://cdn.jsdelivr.net/npm/moofx/+esm';"
+                "animate(el,{x:1},{duration:500})",
+            ),
+            (
+                "CDN look-alike motion-foo",
+                "import {animate} from 'https://cdn.jsdelivr.net/npm/motion-foo/+esm';"
+                "animate(el,{x:1},{duration:500})",
+            ),
+            (
+                "CDN look-alike motionx",
+                "import {animate} from 'https://esm.sh/motionx@1.0.0';animate(el,{x:1},{duration:500})",
+            ),
+            (
+                "CDN other host",
+                "import {animate} from 'https://cdn.example/npm/motion/+esm';"
+                "animate(el,{x:1},{duration:500})",
+            ),
             ("renamed", "import {animate as a} from 'motion'; animate(el,{x:1},{duration:500})"),
             ("re-export", "export {animate} from 'motion'; animate(el,{x:1},{duration:500})"),
         )

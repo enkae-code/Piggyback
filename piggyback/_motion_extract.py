@@ -55,6 +55,11 @@ _ELEMENT_FACTORIES = frozenset(
 _MOTION_TIMES = {"duration", "delay", "repeatDelay"}
 # The modules whose imported `animate` is Motion's: options in seconds (round 46, B22).
 _MOTION_MODULES = {"motion", "framer-motion", "motion/react"}
+# The same packages from a CDN, as in Motion's quick-start (round 47, B23). No nested quantifiers.
+_MOTION_CDN = re.compile(
+    r"https://(?:cdn\.jsdelivr\.net/npm/|unpkg\.com/|esm\.sh/)(?:framer-)?motion"
+    r"(?:@[\w.^~-]+)?(?:/\+esm|/dist/[\w./-]+)?"
+)
 # The shorthand component each timing longhand sets, camelCase or kebab (round 44, B16).
 _TIMING_LONGHANDS = {
     shorthand: {
@@ -495,6 +500,10 @@ def _decode_key(word):
 
 def _string(word):
     return word[1:-1] if word.startswith(('"', "'")) else None
+
+
+def _motion_module(name):
+    return name is not None and (name in _MOTION_MODULES or bool(_MOTION_CDN.fullmatch(name)))
 
 
 def _vector(raw):
@@ -1107,13 +1116,14 @@ class _Scan:
         self.motion_props(args[2][0], self.target(*args[0]), animated_keys)
 
     def imports_motion_animate(self):
-        """Whether `import {…, animate, …} from` motion, framer-motion or motion/react binds
-        `animate` unrenamed. ponytail: a local `animate` shadowing that import still counts."""
+        """Whether `import {…, animate, …} from` motion, framer-motion or motion/react (or a
+        CDN URL for motion or framer-motion) binds `animate` unrenamed.
+        ponytail: a local `animate` shadowing that import still counts."""
         if self.motion_import is None:
             self.motion_import = any(
                 self.motion_import_clause(k)
                 for k, word in enumerate(self.w[:-1])
-                if word == "from" and _string(self.w[k + 1]) in _MOTION_MODULES
+                if word == "from" and _motion_module(_string(self.w[k + 1]))
             )
         return self.motion_import
 
