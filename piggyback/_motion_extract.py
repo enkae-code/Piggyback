@@ -1276,7 +1276,30 @@ class _Scan:
             or (name != "create" and self.object(*args[-1]))
         )
 
+    def on_unverified_timeline(self, i):
+        """Whether the member call at word i is, or is chained on, a `.timeline` whose receiver
+        is not `gsap` (round 50, B28): Anime.js `anime.timeline` options are milliseconds.
+        ponytail: a renamed `gsap` (`const g = gsap`) also abstains; add binding resolution if
+        real sites need it."""
+        j = i
+        while j is not None and j >= 0:
+            if j and self.w[j - 1 : j + 1] == [".", "timeline"] and self.receiver(j) != "gsap":
+                return True
+            j, verdict = self.receiver_step(j)
+            if verdict is not None:
+                return False
+        return False
+
     def call(self, i, name, group):
+        rows, missed = len(self.rows), self.missed
+        self.read_call(i, name, group)
+        read = len(self.rows) > rows or self.missed > missed
+        # `fromTo` is GSAP's own signature (see tween_options), so it needs no timeline receiver.
+        if read and name in ("timeline", "to", "from") and self.on_unverified_timeline(i):
+            del self.rows[rows:]
+            self.missed = missed + 1
+
+    def read_call(self, i, name, group):
         args = list(self.fields(group))
         if name == "useScroll":
             if len(args) == 1 and self.object(*args[0]):
