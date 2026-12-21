@@ -56,11 +56,13 @@ def _type_gap(label, location, ref_anchor, build_anchor, sizes):
     """
     rf, bf = sizes
     rl, bl = fp.px(ref_anchor.get("line_height")), fp.px(build_anchor.get("line_height"))
-    rt = fp.px(ref_anchor.get("letter_spacing")) or 0.0
-    bt = fp.px(build_anchor.get("letter_spacing")) or 0.0
+    rt, bt = fp.px(ref_anchor.get("letter_spacing")), fp.px(build_anchor.get("letter_spacing"))
     size_differs = abs(rf - bf) > PX_TOLERANCE
+    # A metric either page left unmeasured is never compared; `_lost` notices the build's.
     line_differs = rl is not None and bl is not None and abs(rl - bl) > PX_TOLERANCE
-    tracking_differs = abs(rt / rf - bt / bf) > TRACKING_TOLERANCE
+    tracking_differs = (
+        rt is not None and bt is not None and abs(rt / rf - bt / bf) > TRACKING_TOLERANCE
+    )
     if not (size_differs or line_differs or tracking_differs):
         return None
 
@@ -144,10 +146,10 @@ def _anchor_rows(ref, build):
         if ref_anchor is None or build_anchor is None:
             absent.append((False, _absent(label, ref_anchor, build_anchor)))
             continue
-        rf, bf = fp.px(ref_anchor.get("font_size")), fp.px(build_anchor.get("font_size"))
-        if rf is None or bf is None or rf <= 0 or bf <= 0:
+        if not (_sized(ref, name) and _sized(build, name)):
             absent.append((True, f"{label}: font size not measured — can't compare"))
             continue
+        rf, bf = fp.px(ref_anchor.get("font_size")), fp.px(build_anchor.get("font_size"))
         detail = _type_gap(label, name + " anchor", ref_anchor, build_anchor, (rf, bf))
         if detail:
             tag = build_anchor.get("tag") or "unknown tag"
@@ -157,6 +159,10 @@ def _anchor_rows(ref, build):
             )
             boxes = (fp.box(ref_anchor.get("box")), fp.box(build_anchor.get("box")))
             rows.append((concept, detail, *boxes))
+        absent += [
+            (True, f"{label}: {metric.replace('_', ' ')} not measured on the build — can't compare")
+            for metric in _lost(ref, build, name)
+        ]
     return rows, absent
 
 
@@ -546,15 +552,15 @@ def _both_uncapped(ref, build):
     return not _motion_capped(ref) and not _motion_capped(build)
 
 
-def _kept(ref, build, name):
-    """Every line-height and letter-spacing the reference reports is still reported by the build.
+def _lost(ref, build, name):
+    """The line-height and letter-spacing the reference reports and the build no longer does.
     A metric that went missing is not comparable, so a difference it hid is never counted fixed."""
     ref_anchor, build_anchor = fp.anchor(ref, name), fp.anchor(build, name)
-    return all(
-        fp.px(build_anchor.get(metric)) is not None
+    return [
+        metric
         for metric in ("line_height", "letter_spacing")
-        if fp.px(ref_anchor.get(metric)) is not None
-    )
+        if fp.px(ref_anchor.get(metric)) is not None and fp.px(build_anchor.get(metric)) is None
+    ]
 
 
 def compared(ref, build):
@@ -562,7 +568,7 @@ def compared(ref, build):
     found = {
         concept
         for name, (_, concept) in ANCHORS.items()
-        if _sized(ref, name) and _sized(build, name) and _kept(ref, build, name)
+        if _sized(ref, name) and _sized(build, name) and not _lost(ref, build, name)
     }
     if fp.share(fp.get(ref, "palette", "accent_share")) is not None:
         if fp.share(fp.get(build, "palette", "accent_share")) is not None:

@@ -263,7 +263,9 @@ class Tools(unittest.TestCase):
         session = mcp.Session([REF_URL], BUILD_URL, measure)
         first, second = [self.text(exchange(session, call("check", rid=n))[0]) for n in (1, 2)]
         self.assertIn("## Differences", first)
-        self.assertIn("No differences above the thresholds.", second)
+        # B30: the lost line height is a notice, never an empty "no differences" result.
+        self.assertIn("- Heading: line height not measured on the build — can't compare", second)
+        self.assertNotIn("No differences above the thresholds.", second)
         self.assertIn("Uncomparable: heading_type", second)
         self.assertNotIn("## Fixed since the last check", second)
 

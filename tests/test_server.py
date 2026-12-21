@@ -727,6 +727,32 @@ class ScreenTests(unittest.TestCase):
         _, equal = self.post_measure(body)
         self.assertEqual((equal["pins"], equal["not_found"], equal["not_compared"]), ([], [], []))
 
+    def test_a_measured_line_height_that_turns_normal_is_not_compared_and_not_fixed(self):
+        # B30 (round 52): Stripe's measured heading line height against docs.python.org's
+        # `normal` gave every list empty, so the screen said "No differences found".
+        ref = fp.load(FIXTURES / "ref.json")
+
+        def build(line_height):
+            page = copy.deepcopy(ref)
+            page["anchors"]["heading"]["line_height"] = line_height
+            page["container_width"] = 1100  # a difference that stays comparable
+            return page
+
+        body = {"references": ["https://example.com"], "build": "http://localhost:3000"}
+        notice = "Heading: line height not measured on the build — can't compare"
+        for fix, ticked, not_compared in (("normal", [], [notice]), ("58px", ["heading_type"], [])):
+            with self.subTest(fix):
+                self.use_pages(ref, build("36px"))
+                _, opened = self.post_measure(body)
+                self.assertEqual(
+                    sorted(pin["concept"] for pin in opened["pins"]), ["container", "heading_type"]
+                )
+                self.use_pages(ref, build(fix))
+                _, data = self.post_measure({**body, "rerun": True})
+                self.assertEqual([pin["concept"] for pin in data["pins"]], ["container"])
+                self.assertEqual([pin["concept"] for pin in data["ticked"]], ticked)
+                self.assertEqual((data["not_found"], data["not_compared"]), ([], not_compared))
+
     def clear_build(self):
         build = fp.load(FIXTURES / "build.json")
         build["effects"] = {"gradient_text": 0, "tinted_icon_squares": 0}
