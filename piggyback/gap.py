@@ -56,11 +56,13 @@ def _type_gap(label, location, ref_anchor, build_anchor, sizes):
     """
     rf, bf = sizes
     rl, bl = fp.px(ref_anchor.get("line_height")), fp.px(build_anchor.get("line_height"))
-    rt = fp.px(ref_anchor.get("letter_spacing")) or 0.0
-    bt = fp.px(build_anchor.get("letter_spacing")) or 0.0
+    rt, bt = fp.px(ref_anchor.get("letter_spacing")), fp.px(build_anchor.get("letter_spacing"))
     size_differs = abs(rf - bf) > PX_TOLERANCE
+    # A metric either page left unmeasured is never compared; `_lost` notices the build's.
     line_differs = rl is not None and bl is not None and abs(rl - bl) > PX_TOLERANCE
-    tracking_differs = abs(rt / rf - bt / bf) > TRACKING_TOLERANCE
+    tracking_differs = (
+        rt is not None and bt is not None and abs(rt / rf - bt / bf) > TRACKING_TOLERANCE
+    )
     if not (size_differs or line_differs or tracking_differs):
         return None
 

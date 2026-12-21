@@ -275,6 +275,47 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
         for pair in ((heading(56, None), heading(56, 58)), (heading(56, None), heading(56, None))):
             self.assertEqual(entries(*pair), [])
 
+    def test_the_pin_compares_tracking_only_when_both_pages_measured_it(self):
+        # B30: the real Stripe heading against docs.python.org's pinned "tracking 0.00em →
+        # -0.02em" beside the notice saying letter spacing was not measured on the build.
+        def heading_entries(ref, build):
+            return [
+                (p.number, p.limit, p.detail.partition(gap_mod.MATCHED_IN_BUILD)[0])
+                for p in gap_mod.gap(ref, build)
+                if p.detail[:7] == "Heading"
+            ]
+
+        def page(size, line, letter):
+            anchor = {"font_size": size, "line_height": line, "letter_spacing": letter}
+            return {"anchors": {"heading": {k: v for k, v in anchor.items() if v is not None}}}
+
+        stripe = page("48px", "55.2px", "-0.96px")  # -0.02em
+        unmeasured = [
+            (None, True, f"Heading: {metric} not measured on the build — can't compare")
+            for metric in ("line height", "letter spacing")
+        ]
+        for letter in ("normal", None):
+            with self.subTest(build_letter_spacing=letter):
+                self.assertEqual(
+                    heading_entries(stripe, page("32px", "normal", letter)),
+                    [(1, False, "Heading at heading anchor: 32/normal → 48/55.2"), *unmeasured],
+                )
+                # Tracking alone differed: the notice stands alone, with no numbered pin.
+                self.assertEqual(
+                    heading_entries(stripe, page("48px", "55.2px", letter)), unmeasured[1:]
+                )
+                # The reference unmeasured gives no target, as a reference `normal` line height.
+                self.assertEqual(heading_entries(page("48px", "55.2px", letter), stripe), [])
+        # Control: both pages measured it and differ beyond tolerance, so tracking is pinned.
+        self.assertEqual(
+            heading_entries(stripe, page("32px", "36px", "0px")),
+            [(1, False, "Heading at heading anchor: 32/36 → 48/55.2, tracking 0.00em → -0.02em")],
+        )
+        self.assertEqual(
+            heading_entries(page("48px", "55.2px", "0px"), page("48px", "55.2px", "-1.6px")),
+            [(1, False, "Heading at heading anchor: 48/55.2 → 48/55.2, tracking -0.03em → 0.00em")],
+        )
+
     def test_anchor_render_names_matched_element_inside_page_data(self):
         ref = {"anchors": {"body": {"font_size": "16px", "text": "reference"}}}
         build = {"anchors": {"body": {"font_size": "12px", "tag": "body", "text": "CANARY <b>"}}}
