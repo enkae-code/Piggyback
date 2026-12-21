@@ -1335,6 +1335,68 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_reads_timelines_only_on_a_gsap_receiver(self):
+        # Anime.js timeline options are milliseconds (round 50, B28): without a `gsap`
+        # receiver a timeline, and any call chained on it, is withheld and counted once.
+        withheld = (
+            (
+                'anime.timeline({delay:1000,easing:"easeOutExpo"}).add({targets:".card",opacity:1});',
+                1,
+            ),
+            ('const a = anime; a.timeline({delay:1000,duration:800}).add({targets:".x"});', 1),
+            ('anime.timeline({defaults:{duration:800}}).add({targets:".x",opacity:1});', 1),
+            ('anime.timeline({duration:750}).add({targets:".a",duration:500,delay:200});', 1),
+            ("window.anime?.timeline({delay:1000})", 1),
+            ("anime.timeline({scrollTrigger:{trigger:'.a',scrub:1}})", 1),
+            ("e.timeline({delay:1})", 1),
+            ('anime.timeline().to(".x",{duration:800});', 1),
+            ('anime.timeline({delay:1000}).to(".a",{x:1}).from(".b",{duration:2});', 2),
+            ('a.timeline({delay:1000})\n.from(".b",{duration:2});', 2),
+        )
+        for source, unread in withheld:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(result["values"], [])
+                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (unread, 0))
+                section = motion_report.recon_section(result)
+                self.assertNotIn(" s; capture", section)
+                self.assertIn(f"Values that couldn't be validated: {unread}.", section)
+        published = (
+            ('gsap.timeline({delay:1}).to(".x",{opacity:1});', [("delay", 1.0)]),
+            ('gsap.timeline({defaults:{duration:0.5}}).to(".x",{opacity:1});', [("duration", 0.5)]),
+            (
+                'const tl = gsap.timeline(); tl.to(".x",{opacity:1,duration:0.6});',
+                [("duration", 0.6)],
+            ),
+            ("window.gsap?.timeline({delay:1})", [("delay", 1.0)]),
+            (
+                'gsap.timeline({delay:1}).to(".x",{x:1}).from(".y",{duration:2})',
+                [("delay", 1.0), ("duration", 2.0)],
+            ),
+            ("gsap.timeline().to('.box',{duration:2})", [("duration", 2.0)]),
+            ("tl[0].to('.box',{duration:2})", [("duration", 2.0)]),
+            ("e.to(t,{duration:.8})", [("duration", 0.8)]),
+            # `fromTo` is GSAP's own signature; only the unverified timeline's options abstain.
+            ('e.timeline({delay:1}).fromTo(".b",{x:0},{duration:2})', [("duration", 2.0)], 1),
+        )
+        for source, expected, *unread in published:
+            with self.subTest(control=source):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"]) for row in result["values"]], expected
+                )
+                self.assertEqual(
+                    (result["unvalidated"], result["unmeasured_scripts"]), (sum(unread), 0)
+                )
+        section = motion_report.recon_section(recon.recover([published[0][0]], CAPTURE))
+        self.assertIn("unknown delay: 1.0 s; capture", section)
+        self.assertIn("Values that couldn't be validated: 0.", section)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_rejects_non_identifier_indirect_use_scroll_receivers(self):
         calls = (
             '(0,{receiver}.useScroll)?.({{offset:["start end","end start"]}})',
