@@ -1278,13 +1278,19 @@ class _Scan:
         )
 
     def non_gsap_timeline(self, j):
-        """Whether word j is a `.timeline` not on `gsap`: Anime.js `anime.timeline` options are
-        milliseconds (round 50, B28). ponytail: a renamed `gsap` (`const g = gsap`) also
-        abstains; add binding resolution if real sites need it."""
-        return j > 0 and self.w[j - 1 : j + 1] == [".", "timeline"] and self.receiver(j) != "gsap"
+        """Whether word j is an invoked `.timeline(` not on `gsap`: Anime.js `anime.timeline`
+        options are milliseconds (round 50, B28). An uninvoked `this.timeline` is a name that
+        the binding rule resolves (round 51, B29). ponytail: a renamed `gsap`
+        (`const g = gsap`) also abstains; add binding resolution if real sites need it."""
+        return (
+            j > 0
+            and self.w[j - 1 : j + 1] == [".", "timeline"]
+            and (self.w[j + 1 : j + 2] == ["("] or self.w[j + 1 : j + 4] == ["?", ".", "("])
+            and self.receiver(j) != "gsap"
+        )
 
     def timeline_bindings(self):
-        """Names assigned from a chain holding a non-GSAP `.timeline` (round 51, B28b).
+        """Names assigned from a chain holding a non-GSAP `.timeline(` (round 51, B28b).
         ponytail: any binding of the name anywhere taints it in the whole script, and aliases
         (`const b = tl`) are not followed; add scope or alias tracking if real sites need it."""
         names = set()
