@@ -485,13 +485,64 @@ class ReconTests(unittest.TestCase):
                 "animate('.box', {x: 100}, {default: {type: 'spring'}, duration: 1.5, delay: 0.3})",
                 2,
             ),
-            ("new Lenis({lerp: .12, duration: 1.6})", 1),
+            (
+                "import Lenis from 'https://esm.sh/lenis@1.3.4'\n"
+                "new Lenis({lerp: .12, duration: 1.6})",
+                1,
+            ),
         ):
             with self.subTest(source=source):
                 result = recon.recover([source], CAPTURE)
-                expected = (
-                    [("unknown", "duration", 1.6, "s")] if source.startswith("new Lenis") else []
+                expected = [("unknown", "duration", 1.6, "s")] if "Lenis" in source else []
+                self.assertEqual(
+                    [(v["target"], v["property"], v["value"], v["unit"]) for v in result["values"]],
+                    expected,
                 )
+                self.assertEqual(result["unvalidated"], unread)
+                self.assertEqual(result["unmeasured_scripts"], 0)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_lenis_precedence_needs_an_established_version(self):
+        # Round 53, B31: with both options the wheel takes lerp in @studio-freight/lenis and
+        # lenis <=1.1.2, duration from lenis 1.1.3 (published bundles, r54a-lenis-versions.out).
+        both = "new Lenis({ duration: 1.2, lerp: 0.1, smoothWheel: true });"
+        lerp, duration = [("unknown", "lerp", 0.1, "number")], [("unknown", "duration", 1.2, "s")]
+        legacy = "import Lenis from '@studio-freight/lenis';\n"
+        cases = (
+            (legacy + "const lenis = " + both, lerp, 1),  # Stack Overflow 79424183
+            ("const Lenis = require('@studio-freight/lenis');\n" + both, lerp, 1),
+            ("const {default: Lenis} = await import('lenis@1.0.43');\n" + both, lerp, 1),
+            ("import Lenis from 'https://esm.sh/@studio-freight/lenis@1.0.42';\n" + both, lerp, 1),
+            (
+                "import Lenis from 'https://cdn.jsdelivr.net/npm/lenis@1.1.2/+esm';\n" + both,
+                lerp,
+                1,
+            ),
+            (
+                "import Lenis from 'https://unpkg.com/lenis@1.1.3/dist/lenis.mjs';\n" + both,
+                duration,
+                1,
+            ),
+            ("import Lenis from 'https://esm.sh/lenis@1.1.10';\n" + both, duration, 1),
+            ("import Lenis from 'https://esm.sh/lenis@1.3.4';\n" + both, duration, 1),
+            (legacy + "new Lenis({ duration: 1.2, lerp: 0 });", [], 2),
+            ("import Lenis from 'lenis';\n" + both, [], 2),
+            ("import Lenis from 'https://cdn.jsdelivr.net/npm/lenis@1/+esm';\n" + both, [], 2),
+            (legacy + "import 'https://esm.sh/lenis@1.3.4';\n" + both, [], 2),
+            (both, [], 2),  # global / UMD
+            ("new f({ duration: 1.2, lerp: 0.1, smoothWheel: true });", [], 2),  # bundler alias
+            (legacy + "new Lenis({ duration: 1.2 });", duration, 0),
+            (legacy + "new Lenis({ lerp: 0.1 });", lerp, 0),
+            ("new Lenis({ duration: 1.2 });", duration, 0),
+            ("new Lenis({ lerp: 0.1 });", lerp, 0),
+        )
+        for source, expected, unread in cases:
+            with self.subTest(source=source):
+                result = recon.recover([source], CAPTURE)
                 self.assertEqual(
                     [(v["target"], v["property"], v["value"], v["unit"]) for v in result["values"]],
                     expected,
@@ -2029,7 +2080,12 @@ export default class Transition {
                 self.assertEqual(self.worker_rows(source), ([], missed, 0))
         controls = (
             ("let a\n[gsap.to('.box',{duration:2})]", [(".box", "duration", 2.0)], 0),
-            ("a?.(new Lenis({lerp:.1,duration:1.6}))", [("unknown", "duration", 1.6)], 1),
+            (
+                "import Lenis from 'https://esm.sh/lenis@1.3.4'\n"
+                "a?.(new Lenis({lerp:.1,duration:1.6}))",
+                [("unknown", "duration", 1.6)],
+                1,
+            ),
             (
                 "a?.(el.style.transition='opacity 1s ease-in')",
                 [("unknown", "duration", 1.0), ("unknown", "ease", "ease-in")],

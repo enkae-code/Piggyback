@@ -88,6 +88,12 @@ _LENIS_ONLY = set(
     "gestureOrientation touchMultiplier wheelMultiplier virtualScroll autoRaf "
     "allowNestedScroll naiveDimensions stopInertiaOnNavigate respectReducedMotion".split()
 )
+# Given both, the wheel takes lerp in every @studio-freight/lenis and in lenis <=1.1.2, and
+# duration from lenis 1.1.3 (published bundles; round 53, B31). Only an exact version counts.
+_LENIS_SPECIFIER = re.compile(
+    r"(?:https://(?:cdn\.jsdelivr\.net/npm/|unpkg\.com/|esm\.sh/))?"
+    r"(?:(@studio-freight/)lenis(?:@[\w.^~-]+)?|lenis@(\d+)\.(\d+)\.(\d+))(?:/[\w./+-]*)?"
+)
 _MOTION_EASE = set(
     "linear easeIn easeOut easeInOut circIn circOut circInOut backIn backOut backInOut "
     "anticipate".split()
@@ -508,6 +514,14 @@ def _motion_module(name):
     return name is not None and (name in _MOTION_MODULES or bool(_MOTION_CDN.fullmatch(name)))
 
 
+def _lenis_version(name):
+    """'legacy' or 'current' when a module specifier establishes Lenis's precedence, else None."""
+    m = _LENIS_SPECIFIER.fullmatch(name) if name is not None else None
+    if m is None:
+        return None
+    return "legacy" if m[1] or tuple(map(int, m.groups()[1:])) < (1, 1, 3) else "current"
+
+
 def _vector(raw):
     m = _VECTOR.fullmatch(raw)
     if m:
@@ -684,6 +698,7 @@ class _Scan:
         self.rows = []
         self.missed = 0
         self.motion_import = None
+        self.lenis_versions = None
         self.objects = {}
         self.chains = {}
         self.held = {}
@@ -1053,6 +1068,8 @@ class _Scan:
         duration, lerp = options.get("duration"), options.get("lerp")
         if duration is not None and self.numeric_value(duration) == 0:
             self.lenis_zero_duration(lerp)
+        elif duration is not None and lerp is not None and self.lenis_import() != "current":
+            self.lenis_unestablished(g, lerp)
         else:
             self.lenis_other_mode(g, options, duration, lerp)
 
@@ -1062,6 +1079,28 @@ class _Scan:
             return
         if self.numeric_argument(lerp) and self.numeric_value(lerp) != 0:
             self.prop("unknown", "lerp", *lerp)
+        else:
+            self.missed += 1
+
+    def lenis_import(self):
+        """The precedence this script's Lenis import or require establishes; None if none or
+        they disagree. ponytail: script-wide, like Motion's import (a shadowing name counts)."""
+        if self.lenis_versions is None:
+            self.lenis_versions = {
+                _lenis_version(_string(self.w[k + 1]))
+                for k, word in enumerate(self.w[:-1])
+                if word in ("from", "import")
+                or word == "("
+                and self.w[k - 1 : k] in (["require"], ["import"])
+            } - {None}
+        return next(iter(self.lenis_versions)) if len(self.lenis_versions) == 1 else None
+
+    def lenis_unestablished(self, g, lerp):
+        """Both options without lenis>=1.1.3: the wheel may take lerp, so duration is unread;
+        legacy Lenis takes a nonzero lerp, as when it is alone (round 53, B31)."""
+        self.missed += 1
+        if self.lenis_import() == "legacy" and self.numeric_value(lerp) != 0:
+            self.props(g, "unknown", {"lerp"})
         else:
             self.missed += 1
 
