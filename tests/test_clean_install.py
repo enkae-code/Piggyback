@@ -195,7 +195,8 @@ class CleanInstallParsingTests(unittest.TestCase):
 
             outside = temp / "external-npm-cache"
             outside.mkdir()
-            result = clean_install.component_footprints(root, uv, browsers, prefix, outside)
+            files = clean_install.file_snapshot(root)
+            result = clean_install.component_footprints(root, files, uv, browsers, prefix, outside)
 
             self.assertEqual(result["uv_cache"], {"path": str(uv), "size_bytes": 3})
             self.assertEqual(result["browsers"], {"path": str(browsers), "size_bytes": 5})
@@ -211,7 +212,10 @@ class CleanInstallParsingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             missing = root / "home/.cache/uv"
-            result = clean_install.component_footprints(root, missing, missing, missing, missing)
+            files = clean_install.file_snapshot(root)
+            result = clean_install.component_footprints(
+                root, files, missing, missing, missing, missing
+            )
             self.assertEqual(
                 result["uv_cache"], {"path": str(missing), "size_bytes": None, "missing": True}
             )
@@ -2802,6 +2806,107 @@ Stop: no actionable gaps remain.
             self.assertEqual(steps[f"kit-{label}"] + steps[f"check-{label}"], kit_s + check_s)
             self.assertEqual(summary["spans_seconds"][label], kit_s + check_s)
         self.assertEqual(list(summary["spans_seconds"]), ["setup", "cold", "warm"])
+
+    @unittest.skipIf(os.name == "nt", "symlinks require Windows privileges")
+    def test_main_counts_each_footprint_byte_once_from_one_snapshot(self):
+        import json
+        import sys
+        import tempfile
+
+        def run(argv, **kwargs):
+            home = Path(kwargs["env"]["HOME"])
+            if argv[0].endswith("npx"):
+                installed = Path(kwargs["cwd"]) / ".claude/skills/piggyback/SKILL.md"
+                installed.parent.mkdir(parents=True)
+                installed.write_bytes(
+                    (SCRIPT.parents[1] / "skills/piggyback/SKILL.md").read_bytes()
+                )
+            elif argv[1:] == ["cache", "dir"]:
+                return SimpleNamespace(returncode=0, stdout=str(home / ".cache/uv"))
+            elif argv[1:] == ["config", "get", "cache"]:
+                (home / ".npm/_logs").mkdir(parents=True, exist_ok=True)
+                (home / ".npm/_logs/probe.log").write_bytes(b"p" * 852)  # npm writes as it answers
+                return SimpleNamespace(returncode=0, stdout=str(home / ".npm"))
+            elif "kit" in argv and "check" in argv:
+                kit = Path(argv[argv.index("--kit") + 1])
+                url = argv[argv.index("--build") + 1]
+                (kit / "CHECK.md").write_text(_valid_check(url, HOST_IMPECCABLE), encoding="utf-8")
+            elif argv[0].endswith("uvx") and "--out" in argv:
+                kit = Path(argv[argv.index("--out") + 1])
+                kit.mkdir()
+                artifacts = _kit_images(kit)
+                (kit / "kit.json").write_text(
+                    json.dumps({"piggyback": __version__, "stages": {}, "artifacts": artifacts})
+                )
+                wheel = home / ".cache/uv/wheels/pkg.so"
+                if not wheel.exists():  # the cold pass fills the caches
+                    wheel.parent.mkdir(parents=True)
+                    wheel.write_bytes(b"w" * 1000)
+                    env_copy = home / ".cache/uv/archive-v0/env/pkg.so"
+                    env_copy.parent.mkdir(parents=True)
+                    os.link(wheel, env_copy)  # uv hard-links unpacked wheels
+                    (home / ".cache/uv/env-link").symlink_to(
+                        env_copy.parent, target_is_directory=True
+                    )
+                    (home / ".cache/uv/outside-link").symlink_to(
+                        outside.parent, target_is_directory=True
+                    )
+                    cli = home / ".npm-global/lib/node_modules/rea/cli.js"
+                    cli.parent.mkdir(parents=True)
+                    cli.write_bytes(b"c" * 200)
+                    (home / ".npm-global/bin").mkdir()
+                    (home / ".npm-global/bin/rea").symlink_to("../lib/node_modules/rea/cli.js")
+                    (home / ".npm-global/bin/outside").symlink_to(outside)
+                    (home / ".npm/_cacache").mkdir(parents=True)
+                    (home / ".npm/_cacache/entry").write_bytes(b"n" * 300)
+                    os.link(wheel, home / ".npm/_cacache/wheel")  # one file in two HOME entries
+            return SimpleNamespace(returncode=0, stdout="stubbed subprocess ran")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            outside = root / "outside-the-clean-root/big"
+            outside.parent.mkdir()
+            outside.write_bytes(b"o" * 5000)
+            wheel_dir = root / "wheels"
+            wheel_dir.mkdir()
+            (wheel_dir / f"piggyback_design-{__version__}-py3-none-any.whl").touch()
+            out = root / "out"
+            with (
+                patch.object(
+                    clean_install.shutil, "which", side_effect=lambda name, **_kw: f"/stub/{name}"
+                ),
+                patch.object(clean_install.subprocess, "run", side_effect=run),
+                patch.object(clean_install.platform, "platform", return_value="stub"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(SCRIPT),
+                        "--repo",
+                        str(SCRIPT.parents[1]),
+                        "--wheel-dir",
+                        str(wheel_dir),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+            ):
+                clean_install.main()
+            summary = json.loads((out / "clean-install.json").read_text())
+            markdown = (out / "clean-install.md").read_text()
+
+        home = summary["home_sizes_bytes"]
+        components = summary["component_footprints_bytes"]
+        self.assertEqual(home["entries"][".cache"], 1000)  # the hard link counts once
+        self.assertEqual(home["entries"][".npm-global"], 200)  # links are skipped, not followed
+        self.assertEqual(home["entries"][".npm"], 300 + 852 + 1000)
+        self.assertEqual(components["uv_cache"]["size_bytes"], home["entries"][".cache"])
+        self.assertEqual(components["npm_prefix"]["size_bytes"], home["entries"][".npm-global"])
+        self.assertEqual(components["npm_cache"]["size_bytes"], home["entries"][".npm"])
+        self.assertEqual(home["total"], sum(home["entries"].values()) - 1000)  # the wheel once
+        self.assertEqual(home["label"], clean_install.FOOTPRINT_LABEL)
+        self.assertIn("unique file bytes", home["label"])
+        self.assertIn(clean_install.FOOTPRINT_LABEL, markdown)
 
     def test_main_does_not_record_cold_browser_after_doctor_exit_failure(self):
         self._main_runs_every_engine_call_from_candidate_wheel(
