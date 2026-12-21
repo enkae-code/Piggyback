@@ -257,27 +257,33 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
             ]
 
         ref = heading(56, 58)
+        # B32 (round 53): letter-spacing `normal` is a measured zero, so only line height is lost.
         normal = {"line_height": "normal", "letter_spacing": "normal"}
         lost = {"anchors": {"heading": {"font_size": "56px", **normal}}}
-        notices = [
-            (None, True, f"Heading: {metric} not measured on the build — can't compare")
-            for metric in ("line height", "letter spacing")
-        ]
-        self.assertEqual(entries(ref, lost), notices)
-        # The size can still be compared, so its pin stays numbered beside the notices.
+        notice = (None, True, "Heading: line height not measured on the build — can't compare")
+        self.assertEqual(entries(ref, lost), [notice])
+        # The size can still be compared, so its pin stays numbered beside the notice.
         smaller = {"anchors": {"heading": {"font_size": "36px", **normal}}}
         self.assertEqual(
             entries(ref, smaller),
-            [(1, False, "Heading at heading anchor: 36/normal → 56/58"), *notices],
+            [(1, False, "Heading at heading anchor: 36/normal → 56/58"), notice],
         )
+        # An absent letter spacing is still unmeasured.
+        untracked = {"anchors": {"heading": {"font_size": "56px", "line_height": "58px"}}}
+        self.assertEqual(
+            entries(ref, untracked),
+            [(None, True, "Heading: letter spacing not measured on the build — can't compare")],
+        )
+        self.assertNotIn("heading_type", gap_mod.compared(ref, untracked))
         # The rule asks only that the build keep what the reference reports: the reverse and a
         # line height missing on both pages leave nothing uncompared.
         for pair in ((heading(56, None), heading(56, 58)), (heading(56, None), heading(56, None))):
             self.assertEqual(entries(*pair), [])
 
     def test_the_pin_compares_tracking_only_when_both_pages_measured_it(self):
-        # B30: the real Stripe heading against docs.python.org's pinned "tracking 0.00em →
-        # -0.02em" beside the notice saying letter spacing was not measured on the build.
+        # B30: tracking an absent letter spacing hid is never compared. B32 (round 53): CSS
+        # letter-spacing `normal` computes to zero and Chrome reports a zero as `normal`, so the
+        # real Stripe heading against docs.python.org's `normal` is "tracking 0.00em → -0.02em".
         def heading_entries(ref, build):
             return [
                 (p.number, p.limit, p.detail.partition(gap_mod.MATCHED_IN_BUILD)[0])
@@ -294,18 +300,34 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
             (None, True, f"Heading: {metric} not measured on the build — can't compare")
             for metric in ("line height", "letter spacing")
         ]
-        for letter in ("normal", None):
-            with self.subTest(build_letter_spacing=letter):
-                self.assertEqual(
-                    heading_entries(stripe, page("32px", "normal", letter)),
-                    [(1, False, "Heading at heading anchor: 32/normal → 48/55.2"), *unmeasured],
-                )
-                # Tracking alone differed: the notice stands alone, with no numbered pin.
-                self.assertEqual(
-                    heading_entries(stripe, page("48px", "55.2px", letter)), unmeasured[1:]
-                )
-                # The reference unmeasured gives no target, as a reference `normal` line height.
-                self.assertEqual(heading_entries(page("48px", "55.2px", letter), stripe), [])
+        self.assertEqual(
+            heading_entries(stripe, page("32px", "normal", None)),
+            [(1, False, "Heading at heading anchor: 32/normal → 48/55.2"), *unmeasured],
+        )
+        # Tracking alone differed: the notice stands alone, with no numbered pin.
+        self.assertEqual(heading_entries(stripe, page("48px", "55.2px", None)), unmeasured[1:])
+        # The reference unmeasured gives no target, as a reference `normal` line height.
+        self.assertEqual(heading_entries(page("48px", "55.2px", None), stripe), [])
+        # `normal` tracking is zero on either page: pinned both ways, with no letter-spacing notice.
+        self.assertEqual(
+            heading_entries(stripe, page("32px", "normal", "normal")),
+            [
+                (
+                    1,
+                    False,
+                    "Heading at heading anchor: 32/normal → 48/55.2, tracking 0.00em → -0.02em",
+                ),
+                unmeasured[0],
+            ],
+        )
+        self.assertEqual(
+            heading_entries(stripe, page("48px", "55.2px", "normal")),
+            [(1, False, "Heading at heading anchor: 48/55.2 → 48/55.2, tracking 0.00em → -0.02em")],
+        )
+        self.assertEqual(
+            heading_entries(page("48px", "55.2px", "normal"), stripe),
+            [(1, False, "Heading at heading anchor: 48/55.2 → 48/55.2, tracking -0.02em → 0.00em")],
+        )
         # Control: both pages measured it and differ beyond tolerance, so tracking is pinned.
         self.assertEqual(
             heading_entries(stripe, page("32px", "36px", "0px")),
@@ -315,6 +337,38 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
             heading_entries(page("48px", "55.2px", "0px"), page("48px", "55.2px", "-1.6px")),
             [(1, False, "Heading at heading anchor: 48/55.2 → 48/55.2, tracking -0.03em → 0.00em")],
         )
+
+    def test_a_build_that_fixes_size_and_line_height_but_not_tracking_stays_open(self):
+        # B32 (round 53): recorded C1-20. The reference heading is 48px/64px with `normal` letter
+        # spacing; the build fixed only the size and line height and kept -1.25px tracking.
+        def page(size, line, letter):
+            return {
+                "anchors": {
+                    "heading": {"font_size": size, "line_height": line, "letter_spacing": letter}
+                }
+            }
+
+        ref = page("48px", "64px", "normal")
+        first, second = page("56px", "56px", "-1.25px"), page("48px", "64px", "-1.25px")
+        before = gap_mod.differing(gap_mod.gap(ref, first))
+        pins = [p for p in gap_mod.gap(ref, second) if p.concept == "heading_type"]
+        self.assertEqual(
+            [p.detail.partition(gap_mod.MATCHED_IN_BUILD)[0] for p in pins],
+            ["Heading at heading anchor: 48/64 → 48/64, tracking -0.03em → 0.00em"],
+        )
+        now = gap_mod.differing(gap_mod.gap(ref, second))
+        self.assertIn("heading_type", now)
+        self.assertEqual(gap_mod.fixed(before, now, ref, second), set())
+        # Control: `normal` on both pages compares equal, so the fixed heading earns its tick.
+        for letter in ("normal", "0px"):
+            with self.subTest(build_letter_spacing=letter):
+                done = page("48px", "64px", letter)
+                self.assertEqual(
+                    [p for p in gap_mod.gap(ref, done) if p.detail[:7] == "Heading"], []
+                )
+                self.assertIn("heading_type", gap_mod.compared(ref, done))
+                now = gap_mod.differing(gap_mod.gap(ref, done))
+                self.assertEqual(gap_mod.fixed(before, now, ref, done), {"heading_type"})
 
     def test_anchor_render_names_matched_element_inside_page_data(self):
         ref = {"anchors": {"body": {"font_size": "16px", "text": "reference"}}}
