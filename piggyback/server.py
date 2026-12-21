@@ -245,6 +245,12 @@ def _ticked(prev, closed, digests, refused):
     ]
 
 
+def _unnumbered(pins, *, limit):
+    """Unnumbered entries: what couldn't be compared when `limit`, else what one page lacks.
+    The screen must never call a comparison limit "missing on one page"."""
+    return [_plain(pin.detail) for pin in pins if pin.number is None and pin.limit == limit]
+
+
 def _compare(fps, build_fp, seen, before):
     """`before` is the last compare payload of a re-run on the same references, else None."""
     pins = gap_mod.gap(fps[0], build_fp)
@@ -270,7 +276,8 @@ def _compare(fps, build_fp, seen, before):
         "anchors": digests,
         "anchor_refused": sorted(opening_refused),
         "ticked": _ticked(prev, closed, digests, refused),
-        "not_found": [_plain(pin.detail) for pin in pins if pin.number is None],
+        "not_found": _unnumbered(pins, limit=False),
+        "not_compared": _unnumbered(pins, limit=True),
         "defaults": _default_lines(hits, seen),
         "note": NOTE,
     }
