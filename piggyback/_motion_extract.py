@@ -20,7 +20,7 @@ _SPRING = {"stiffness", "mass", "damping"}
 _GSAP = _TIME | {"ease"}
 _SCROLL = {"start", "end", "scrub"}
 _MOTION = {"duration", "delay", "ease"} | _SPRING
-# Any of these makes Motion options a spring for its 10 s duration clamp, `type` or not (B25).
+# With `inherit` and no `type`, any of these may mean an inherited spring's clamp (B25/B27).
 _SPRING_KEYS = _SPRING | {"bounce", "visualDuration"}
 # Keys only Motion components take; a `transition` object is Motion only beside or under one.
 _MOTION_STATE = re.compile(r"animate|initial|exit|while[A-Z]\w*")
@@ -826,12 +826,15 @@ class _Scan:
                     self.missed += 1
 
     def clamped_duration(self, motion_type, options):
-        """motion-dom 12.43.0 clamps a spring's duration to 10 s, so a longer one is not what
-        plays: withhold it (round 49, B25)."""
-        spring = motion_type == "spring" or any(key in options for key in _SPRING_KEYS)
+        """motion-dom 12.43.0 clamps a duration-based spring to 0.01-10 s, so one outside that
+        is not what plays: withhold it (rounds 49-50, B25/B27). Without `type` Motion plays a
+        tween of the stated duration, spring keys or not, unless `inherit` merges a parent's
+        `type` (JSAnimation.mjs:63-66, resolve-transition.mjs:7-9)."""
+        inherited = motion_type is None and "inherit" in options
+        spring = motion_type == "spring" or inherited and any(k in options for k in _SPRING_KEYS)
         duration = options.get("duration")
-        long = spring and duration and (self.numeric_value(duration) or 0) > 10
-        return {"duration"} if long else set()
+        value = self.numeric_value(duration) if spring and duration else None
+        return {"duration"} if value is not None and not 0.01 <= value <= 10 else set()
 
     def props(self, g, t, allowed, library=None):
         for p, a, b in self.items(g):
@@ -1188,16 +1191,21 @@ class _Scan:
             and self.w[k + 3 : k + 4] == ["Motion"]
         ):
             return False
-        return self.statement_ends(end) and self.binds_animate(o, k - 1)
+        # `const {…} = Motion, cube = …` (Terser's join_vars): with the pattern first in its
+        # declaration, a comma after the one-word initializer separates declarators (B27).
+        declares = self.w[o - 1 : o] in (["const"], ["let"], ["var"])
+        return self.statement_ends(end, declares) and self.binds_animate(o, k - 1)
 
-    def statement_ends(self, end):
-        """Whether the expression before word `end` ends there: `;`, the end of the source, or
-        a line break before a name, which cannot continue it (automatic semicolon insertion).
+    def statement_ends(self, end, declarator=False):
+        """Whether the expression before word `end` ends there: `;`, the end of the source, a
+        `,` before the next declarator, or a line break before a name other than `in` or
+        `instanceof`, which cannot continue it (automatic semicolon insertion).
         ponytail: other line terminators and `$`-names abstain; add them if a real site needs."""
-        if end >= len(self.w) or self.w[end] == ";":
+        if end >= len(self.w) or self.w[end] == ";" or declarator and self.w[end] == ",":
             return True
         gap = self.text[self.at[end - 1] + len(self.w[end - 1]) : self.at[end]]
-        return "\n" in gap and self.w[end][:1].isidentifier()
+        continues = self.w[end] in ("in", "instanceof")
+        return "\n" in gap and self.w[end][:1].isidentifier() and not continues
 
     def call_method(self, i, name, args):
         if name in ("to", "from", "fromTo"):
