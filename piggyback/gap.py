@@ -55,8 +55,8 @@ def _type_gap(label, location, ref_anchor, build_anchor, sizes):
     The pin reads current build -> reference target, as the plan's examples do.
     """
     rf, bf = sizes
-    rl, bl = fp.px(ref_anchor.get("line_height")), fp.px(build_anchor.get("line_height"))
-    rt, bt = fp.px(ref_anchor.get("letter_spacing")), fp.px(build_anchor.get("letter_spacing"))
+    rl, bl = _metric(ref_anchor, "line_height"), _metric(build_anchor, "line_height")
+    rt, bt = _metric(ref_anchor, "letter_spacing"), _metric(build_anchor, "letter_spacing")
     size_differs = abs(rf - bf) > PX_TOLERANCE
     # A metric either page left unmeasured is never compared; `_lost` notices the build's.
     line_differs = rl is not None and bl is not None and abs(rl - bl) > PX_TOLERANCE
@@ -552,6 +552,14 @@ def _both_uncapped(ref, build):
     return not _motion_capped(ref) and not _motion_capped(build)
 
 
+def _metric(anchor, metric):
+    """An anchor's line height or letter spacing in px, None when unmeasured. CSS letter-spacing
+    `normal` computes to zero, and Chrome reports a zero as `normal`; line-height `normal` depends
+    on the font, so only it stays unmeasured."""
+    value = anchor.get(metric)
+    return 0.0 if metric == "letter_spacing" and value == "normal" else fp.px(value)
+
+
 def _lost(ref, build, name):
     """The line-height and letter-spacing the reference reports and the build no longer does.
     A metric that went missing is not comparable, so a difference it hid is never counted fixed."""
@@ -559,7 +567,7 @@ def _lost(ref, build, name):
     return [
         metric
         for metric in ("line_height", "letter_spacing")
-        if fp.px(ref_anchor.get(metric)) is not None and fp.px(build_anchor.get(metric)) is None
+        if _metric(ref_anchor, metric) is not None and _metric(build_anchor, metric) is None
     ]
 
 
