@@ -114,10 +114,35 @@ class ScreenNotComparedTests(unittest.TestCase):
         no_nav = copy.deepcopy(cut)
         del no_nav["anchors"]["nav"]
         equal = fp.load(FIXTURES / "ref.json")
-        cases = {  # name: (reference, build, headline, Not found items, Not compared items)
-            "only notices": (cut, cut, "No differences found in what could be compared", 0, 2),
-            "one-page item": (cut, no_nav, "No differences found in what could be compared", 1, 2),
-            "equal": (equal, equal, "No differences found", 0, 0),
+        # B30 (round 52): a measured heading line height re-run against `normal`.
+        lines = {}
+        for line in ("36px", "normal", "58px"):
+            lines[line] = copy.deepcopy(equal)
+            lines[line]["anchors"]["heading"]["line_height"] = line
+        motion, heading = ["Motion", "Motion"], ["Heading"]
+        partial = "No differences found in what could be compared"
+        # name: (reference, [first build, re-run build], headline, Not found items,
+        # Not compared labels, fixed on re-run)
+        cases = {
+            "only notices": (cut, [cut], partial, 0, motion, 0),
+            "one-page item": (cut, [no_nav], partial, 1, motion, 0),
+            "equal": (equal, [equal], "No differences found", 0, [], 0),
+            "line height turns normal": (
+                equal,
+                [lines["36px"], lines["normal"]],
+                partial,
+                0,
+                heading,
+                0,
+            ),
+            "line height fixed": (
+                equal,
+                [lines["36px"], lines["58px"]],
+                "No differences found",
+                0,
+                [],
+                1,
+            ),
         }
         pages = {}
 
@@ -136,9 +161,10 @@ class ScreenNotComparedTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch()
                     try:
-                        for name, (ref, build, headline, missing, limits) in cases.items():
+                        for name, case in cases.items():
+                            ref, builds, headline, missing, limits, fixed = case
                             with self.subTest(name):
-                                pages.update(ref=ref, build=build)
+                                pages.update(ref=ref, build=builds[0])
                                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                                 page.goto(f"http://127.0.0.1:{screen.port}/?t={screen.token}")
                                 page.fill("#ref-input", "https://example.com")
@@ -146,6 +172,11 @@ class ScreenNotComparedTests(unittest.TestCase):
                                 page.fill("#build-input", "http://localhost:3000")
                                 page.click("#measure")
                                 page.wait_for_selector(".comparison h2.title", timeout=20000)
+                                if builds[1:]:
+                                    pages.update(build=builds[1])
+                                    page.click("#rerun")
+                                    status = page.locator("#status", has_text="Re-measured")
+                                    status.wait_for(timeout=20000)
                                 self.assertEqual(page.inner_text(".comparison h2.title"), headline)
                                 sheet = page.locator('ol[aria-label="Differences"]')
                                 text = sheet.inner_text()
@@ -162,10 +193,13 @@ class ScreenNotComparedTests(unittest.TestCase):
                                 if limits:
                                     self.assertIn("check them by hand", noted.inner_text())
                                     items = noted.locator("ul > li").all_inner_texts()
-                                    self.assertEqual(len(items), limits)
-                                    self.assertTrue(all(i.startswith("Motion:") for i in items))
-                                # Each notice is shown once, in the Not compared row only.
-                                self.assertEqual(text.count("weren't compared"), limits)
+                                    self.assertEqual([i.split(":")[0] for i in items], limits)
+                                    # Each notice is shown once, in the Not compared row only.
+                                    self.assertTrue(all(text.count(i) == 1 for i in items))
+                                self.assertEqual(
+                                    text.count("weren't compared"), limits.count("Motion")
+                                )
+                                self.assertEqual(text.count("Fixed on re-run"), fixed)
                                 page.close()
                     finally:
                         browser.close()

@@ -245,6 +245,36 @@ class FixedNeedsEvidenceTests(unittest.TestCase):
         now = gap_mod.differing(gap_mod.gap(ref, heading(56, 58)))
         self.assertEqual(gap_mod.fixed(before, now, ref, heading(56, 58)), {"heading_type"})
 
+    def test_a_metric_the_reference_measured_and_the_build_lost_is_not_compared(self):
+        # B30: the build's `normal` gave neither a pin nor a notice, so callers showed nothing.
+        def entries(ref, build):
+            pins = gap_mod.gap(ref, build)
+            cut = gap_mod.MATCHED_IN_BUILD
+            return [
+                (p.number, p.limit, p.detail.partition(cut)[0])
+                for p in pins
+                if p.detail[:7] == "Heading"
+            ]
+
+        ref = heading(56, 58)
+        normal = {"line_height": "normal", "letter_spacing": "normal"}
+        lost = {"anchors": {"heading": {"font_size": "56px", **normal}}}
+        notices = [
+            (None, True, f"Heading: {metric} not measured on the build — can't compare")
+            for metric in ("line height", "letter spacing")
+        ]
+        self.assertEqual(entries(ref, lost), notices)
+        # The size can still be compared, so its pin stays numbered beside the notices.
+        smaller = {"anchors": {"heading": {"font_size": "36px", **normal}}}
+        self.assertEqual(
+            entries(ref, smaller),
+            [(1, False, "Heading at heading anchor: 36/normal → 56/58"), *notices],
+        )
+        # The rule asks only that the build keep what the reference reports: the reverse and a
+        # line height missing on both pages leave nothing uncompared.
+        for pair in ((heading(56, None), heading(56, 58)), (heading(56, None), heading(56, None))):
+            self.assertEqual(entries(*pair), [])
+
     def test_anchor_render_names_matched_element_inside_page_data(self):
         ref = {"anchors": {"body": {"font_size": "16px", "text": "reference"}}}
         build = {"anchors": {"body": {"font_size": "12px", "tag": "body", "text": "CANARY <b>"}}}
