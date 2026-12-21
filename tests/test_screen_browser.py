@@ -106,6 +106,71 @@ class ScreenSharedLinesTests(unittest.TestCase):
 
 
 @offline_dns
+class ScreenTrackingColumnTests(unittest.TestCase):
+    def test_each_sides_tracking_renders_in_its_own_column(self):
+        # B33 (round 54): the C1-20 heading (Patagonia, recorded 2026-11-19) put the build's
+        # -0.02em under Reference. Then the same build with only its tracking left to fix.
+        ref, c120 = fp.load(FIXTURES / "ref.json"), fp.load(FIXTURES / "build.json")
+        fp.anchor(ref, "heading").update(
+            font_size="48px", line_height="64px", letter_spacing="normal"
+        )
+        fp.anchor(c120, "heading").update(
+            font_size="56px", line_height="56px", letter_spacing="-1.25px"
+        )
+        tracking_only = copy.deepcopy(c120)
+        fp.anchor(tracking_only, "heading").update(font_size="48px", line_height="64px")
+        cases = {
+            "C1-20": (c120, "56/56, tracking -0.02em", "48/64, tracking 0.00em"),
+            "tracking only": (tracking_only, "48/64, tracking -0.03em", "48/64, tracking 0.00em"),
+        }
+        pages = {"ref": ref}
+
+        def measure(url, *, allow_loopback=False, screenshot=None, **_):
+            Path(str(screenshot)).write_bytes(PNG)
+            data = pages["build" if allow_loopback else "ref"]
+            return {**copy.deepcopy(data), "url": url, "screenshot": str(screenshot)}
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(server, "measure", side_effect=measure),
+        ):
+            screen = server.Screen(0, tmp, tmp)
+            threading.Thread(target=screen.serve_forever, daemon=True).start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch()
+                    try:
+                        for name, (build, mine, theirs) in cases.items():
+                            with self.subTest(name):
+                                pages.update(build=build)
+                                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                                page.goto(f"http://127.0.0.1:{screen.port}/?t={screen.token}")
+                                page.fill("#ref-input", "https://example.com")
+                                page.click("#ref-add")
+                                page.fill("#build-input", "http://localhost:3000")
+                                page.click("#measure")
+                                page.wait_for_selector(".delta", timeout=20000)
+                                row = page.locator("li.spec", has_text="Heading at heading anchor")
+                                cells = [
+                                    row.locator(f".side.{side}").inner_text()
+                                    for side in ("before", "after")
+                                ]
+                                self.assertEqual(
+                                    cells,
+                                    [
+                                        f"Your build\nHeading at heading anchor: {mine}",
+                                        f"Reference\n{theirs}",
+                                    ],
+                                )
+                                page.close()
+                    finally:
+                        browser.close()
+            finally:
+                screen.shutdown()
+                screen.server_close()
+
+
+@offline_dns
 class ScreenNotComparedTests(unittest.TestCase):
     def test_comparison_limits_are_not_labelled_missing_and_qualify_the_headline(self):
         # The Atlassian replay's shape (round 48, F2): a cut motion row on both captures.
