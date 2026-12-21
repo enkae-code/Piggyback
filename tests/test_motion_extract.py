@@ -238,7 +238,11 @@ class MotionExtractTests(unittest.TestCase):
 
     def test_lenis_duration_or_easing_takes_precedence_over_lerp(self):
         cases = {
-            "new Lenis({lerp: .12, duration: 1.6})": ([("duration", 1.6, "s")], 1),
+            "import Lenis from 'https://esm.sh/lenis@1.3.4'\nnew Lenis({lerp:.12,duration:1.6})": (
+                [("duration", 1.6, "s")],
+                1,
+            ),
+            "new Lenis({lerp: .12, duration: 1.6})": ([], 2),
             "new Lenis({lerp: .12, easing: t => t})": ([], 1),
             "new Lenis({lerp: .12})": ([("lerp", 0.12, "number")], 0),
         }
@@ -258,7 +262,7 @@ class MotionExtractTests(unittest.TestCase):
             "new Lenis({lerp:0})": ([], 1),
             "new Lenis({duration:0})": ([], 1),
             "new Lenis({lerp:.12})": ([("lerp", 0.12, "number")], 0),
-            "new Lenis({lerp:.12,duration:1.2})": ([("duration", 1.2, "s")], 1),
+            "new Lenis({lerp:.12,duration:1.2})": ([], 2),
         }
         for source, (expected, unread) in cases.items():
             with self.subTest(source=source):
@@ -268,7 +272,7 @@ class MotionExtractTests(unittest.TestCase):
 
     def test_bundler_alias_lenis_duration_or_easing_takes_precedence(self):
         cases = {
-            "new f({lerp: .12, duration: 1.6, smoothWheel: true})": ([("duration", 1.6, "s")], 1),
+            "new f({lerp: .12, duration: 1.6, smoothWheel: true})": ([], 2),
             "new f({lerp: .12, easing: t => t, smoothWheel: true})": ([], 1),
         }
         for source, (expected, unread) in cases.items():
@@ -346,8 +350,9 @@ class MotionExtractTests(unittest.TestCase):
                         found[lib] += len(rows)
                         expected[lib] += len(key)
                     # minified gsap: `e.timeline().fromTo` has no GSAP receiver (round 51, B28b)
-                    unread = lib == "lenis" or (style, lib) == ("minified", "gsap")
-                    self.assertEqual(missed, int(unread))
+                    # a global Lenis with lerp and duration withholds both (round 53, B31)
+                    unread = 2 if lib == "lenis" else int((style, lib) == ("minified", "gsap"))
+                    self.assertEqual(missed, unread)
                     for target, prop, value, unit, *_ in rows:
                         self.assertTrue(motion.valid_target(target))
                         self.assertTrue(motion.valid_value(prop, value, unit))
