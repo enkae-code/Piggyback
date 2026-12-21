@@ -102,7 +102,39 @@ def inherited_plug_findings(output, root):
     ]
 
 
-def component_footprints(root, uv_cache, browsers, npm_prefix, npm_cache):
+FOOTPRINT_LABEL = (
+    "unique file bytes after the cold pass (each hard-linked file once, links not followed), "
+    "not network bytes or allocated disk blocks"
+)
+
+
+def file_snapshot(root):
+    """Every regular file under root as (normcased path, identity, size); links are skipped."""
+    files = []
+    for folder, _dirs, names in os.walk(Path(root).resolve()):  # never enters symlinked dirs
+        for name in names:
+            path = os.path.join(folder, name)
+            info = os.lstat(path)
+            if stat.S_ISREG(info.st_mode):
+                # some Windows filesystems report st_ino 0; such files count by path
+                identity = (info.st_dev, info.st_ino) if info.st_ino else path
+                files.append((os.path.normcase(path), identity, info.st_size))
+    return files
+
+
+def unique_bytes(files, folder):
+    """Bytes of the snapshot's files under the resolved folder, each identity once."""
+    folder = os.path.normcase(str(folder))
+    return sum(
+        {
+            identity: size
+            for path, identity, size in files
+            if path == folder or path.startswith(folder + os.sep)
+        }.values()
+    )
+
+
+def component_footprints(root, files, uv_cache, browsers, npm_prefix, npm_cache):
     components = {}
     for name, folder in (
         ("uv_cache", uv_cache),
@@ -117,12 +149,7 @@ def component_footprints(root, uv_cache, browsers, npm_prefix, npm_cache):
         elif not folder.is_dir():
             item["missing"] = True
         else:
-            root_path = Path(root).resolve()
-            item["size_bytes"] = sum(
-                path.stat().st_size
-                for path in folder.rglob("*")
-                if path.is_file() and path.resolve().is_relative_to(root_path)
-            )
+            item["size_bytes"] = unique_bytes(files, folder)
         components[name] = item
     return components
 
@@ -654,7 +681,7 @@ def _main():
             "platform": platform.platform(),
             "browser_cold": False,
             "home_sizes_bytes": {
-                "label": "on disk after the cold pass, not network bytes",
+                "label": FOOTPRINT_LABEL,
                 "entries": {},
                 "total": 0,
             },
@@ -873,6 +900,7 @@ def _main():
             versions[name] = "missing"
     t = time.monotonic()
     sizes = {}
+    home_total = 0
     components = {}
     cold_manifest_snapshot = None
     cold_check_snapshot = None
@@ -975,14 +1003,6 @@ def _main():
                 else None
             )
             cold_check_snapshot = check_snapshot if check_valid and check_step_passed else None
-            sizes = {
-                item.name: (
-                    sum(path.stat().st_size for path in item.rglob("*") if path.is_file())
-                    if item.is_dir()
-                    else item.stat().st_size
-                )
-                for item in home.iterdir()
-            }
 
             def configured_path(argv, fallback):
                 executable = shutil.which(argv[0], path=env["PATH"])
@@ -1014,7 +1034,11 @@ def _main():
             )
             browser_dirs = list(root.rglob("ms-playwright"))
             browsers = browser_dirs[0] if browser_dirs else root / "ms-playwright-missing"
-            components = component_footprints(root, uv_cache, browsers, prefix, npm_cache)
+            files = file_snapshot(root)  # one walk after the cache probes feeds every total
+            real_home = home.resolve()
+            sizes = {item.name: unique_bytes(files, item) for item in real_home.iterdir()}
+            home_total = unique_bytes(files, real_home)
+            components = component_footprints(root, files, uv_cache, browsers, prefix, npm_cache)
             t = time.monotonic()  # the warm pass starts after cold footprint collection
     server.shutdown()
     server.server_close()
@@ -1033,9 +1057,9 @@ def _main():
         "platform": platform.platform(),
         "browser_cold": browser_is_cold,
         "home_sizes_bytes": {
-            "label": "on disk after the cold pass, not network bytes",
+            "label": FOOTPRINT_LABEL,
             "entries": sizes,
-            "total": sum(sizes.values()),
+            "total": home_total,
         },
         "component_footprints_bytes": components,
         "spans_seconds": spans,
@@ -1071,8 +1095,9 @@ def _main():
     (out / "clean-install.md").write_text(
         "# Clean install\n\nBrowser: "
         + browser_report_text
-        + "\n\nHosted runner images are not bare machines. Sizes are on disk after "
-        "the cold pass, not network bytes. HOME total: "
+        + "\n\nHosted runner images are not bare machines. Sizes are "
+        + FOOTPRINT_LABEL
+        + ". HOME total: "
         + str(summary["home_sizes_bytes"]["total"])
         + " bytes.\n\nComponent footprint:\n"
         + "\n".join(component_lines)
