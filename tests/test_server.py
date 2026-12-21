@@ -822,11 +822,65 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("easing: ease", markdown)
         self.assertIn("```page-data", markdown)
         heading = next(view for view in views if view["concept"] == "heading_type")
-        self.assertEqual(heading["before"], "Heading at heading anchor: 36/44")
+        self.assertEqual(heading["before"], "Heading at heading anchor: 36/44, tracking 0.00em")
 
         markdown = gap_mod.render(gap_mod.gap(ref, build))
         self.assertIn("matched in the build:", markdown)
         self.assertIn('h1 "Build faster"', markdown)
+
+    def test_each_side_of_a_pin_shows_only_its_own_values(self):
+        # B33 (round 54): the anchor pin's tracking pair split at its first arrow put the build's
+        # tracking under Reference. Every arrowed pin shape gap.py numbers, as build | reference.
+        ref = fp.load(FIXTURES / "ref.json")
+        build = fp.load(FIXTURES / "build.json")
+        heading = {k: fp.anchor(ref, "heading")[k] for k in ("font_size", "line_height")}
+        tracking_only, no_tracking = copy.deepcopy(build), copy.deepcopy(build)
+        fp.anchor(tracking_only, "heading").update(heading)
+        fp.anchor(no_tracking, "heading")["letter_spacing"] = "-0.72px"  # -0.02em at 36px
+        at = "Heading at heading anchor: "
+        motion_total = gap_mod.Pin(
+            1, "motion_total", "motion signatures in whole document: 3 → 4", None, None
+        )
+        # name: (build page, pin text, Your build, Reference)
+        cases = {
+            "size and tracking": (
+                build,
+                at + "36/44 → 56/58, tracking 0.00em → -0.02em",
+                at + "36/44, tracking 0.00em",
+                "56/58, tracking -0.02em",
+            ),
+            "tracking only": (
+                tracking_only,
+                at + "56/58 → 56/58, tracking 0.00em → -0.02em",
+                at + "56/58, tracking 0.00em",
+                "56/58, tracking -0.02em",
+            ),
+            "no tracking": (no_tracking, at + "36/44 → 56/58", at + "36/44", "56/58"),
+        }
+        for name, (page, detail, before, after) in cases.items():
+            with self.subTest(name):
+                pins = gap_mod.gap(ref, page)
+                view = next(
+                    view
+                    for view in server._pin_views(pins, set())
+                    if view["concept"] == "heading_type"
+                )
+                # The pin text, which Markdown, the CLI and MCP print, stays as gap.py wrote it.
+                self.assertEqual(view["detail"], detail)
+                self.assertEqual((view["before"], view["after"]), (before, after))
+        views = {
+            view["concept"]: view for view in server._pin_views(gap_mod.gap(ref, build), set())
+        }
+        views.update((view["concept"], view) for view in server._pin_views([motion_total], set()))
+        sides = {
+            "accent": ("accent share at first screen: 19%", "2%"),
+            "container": ("Container width at main content column: 1280px", "1200px"),
+            "motion_total": ("motion signatures in whole document: 3", "4"),
+        }
+        for concept, pair in sides.items():
+            with self.subTest(concept):
+                self.assertEqual((views[concept]["before"], views[concept]["after"]), pair)
+        self.assertNotIn("before", views["motion_only_one_page"])
 
     def test_build_only_payload_and_text_are_unchanged(self):
         build = {**fp.load(FIXTURES / "build.json"), "url": "http://127.0.0.1:9/", "shot": "a" * 32}

@@ -163,8 +163,20 @@ def _line(concept, detail, seen):
     }
 
 
+# gap._type_gap's anchor pin: "<build> → <reference>, tracking <build> → <reference>".
+_TRACKED = re.compile(r"(.*?) → (.*), tracking (\S+) → (\S+)")
+
+
 def _arrow(line):
-    """Split 'build → reference' so the page can show the two values apart."""
+    """Split 'build → reference' so the page can show the two values apart; an anchor pin's
+    tracking pair goes to the same two sides."""
+    if tracked := _TRACKED.fullmatch(line["detail"]):
+        build, ref, build_tracking, ref_tracking = tracked.groups()
+        sides = {
+            "before": f"{build}, tracking {build_tracking}",
+            "after": f"{ref}, tracking {ref_tracking}",
+        }
+        return {**line, **sides}
     before, sep, after = line["detail"].partition(" → ")
     return {**line, "before": before, "after": after} if sep else line
 
