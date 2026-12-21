@@ -1411,6 +1411,58 @@ raise SystemExit(main())
         "the recon worker needs POSIX resource limits; REA, which feeds it, "
         "isn't verified on Windows yet",
     )
+    def test_real_worker_resolves_a_timeline_property_by_its_binding(self):
+        # Round 51 (B29): only an invoked `.timeline(` is a timeline factory. A property named
+        # `timeline` is a name, so it abstains only when bound to a non-GSAP `.timeline(...)`.
+        # Shaped like ThreeJS Starter's src/javascript/World/Transition.js.
+        transition = """import gsap from 'gsap';
+export default class Transition {
+    constructor(_option) {
+        this.camera = _option.camera;
+        this.timeline = gsap.timeline();
+    }
+    firstTransition() {
+        this.timeline.to(this.camera.position, { z: 1, duration: 2 }, 'firstTransition');
+        this.timeline.to(this.light, { intensity: 0.8, duration: 3 }, '<');
+        this.timeline.to(this.ambient, { intensity: 0.8, duration: 3 }, '<');
+        return this.timeline;
+    }
+}"""
+        cases = (
+            (transition, [2.0, 3.0, 3.0], 0),
+            (transition.replace("gsap.timeline()", "anime.timeline()"), [], 3),
+            ('this.timeline=gsap.timeline();this.timeline.to(".x",{duration:2})', [2.0], 0),
+            ('const o={};o.timeline=gsap.timeline();o.timeline.to(".x",{duration:2})', [2.0], 0),
+            (
+                'this.timeline=gsap.timeline();this.timeline.fromTo(".x",{y:0},{duration:1.5})',
+                [1.5],
+                0,
+            ),
+            ('t.timeline.to(".x",{duration:2})', [2.0], 0),
+            (
+                'this.timeline=gsap.timeline();const tl=this.timeline;tl.to(".x",{duration:2})',
+                [2.0],
+                0,
+            ),
+            ('this.timeline=anime.timeline();this.timeline.to(".x",{duration:800})', [], 1),
+            ('o.timeline=e.timeline();o.timeline.fromTo(".x",{y:0},{duration:800})', [], 1),
+            ('anime.timeline?.().to(".x",{duration:800})', [], 1),
+            ('gsap.timeline?.().to(".x",{duration:2})', [2.0], 0),
+        )
+        for case, (source, durations, unread) in enumerate(cases):
+            with self.subTest(case=case):
+                result = recon.recover([source], CAPTURE)
+                self.assertEqual(
+                    [(row["property"], row["value"]) for row in result["values"]],
+                    [("duration", value) for value in durations],
+                )
+                self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (unread, 0))
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
     def test_real_worker_reads_webpack_scrolltrigger_create_options(self):
         # Round 51 (B28b amendment): the property name `ScrollTrigger` is GSAP evidence on its
         # own, so the timeline gate leaves the common webpack form publishing.
