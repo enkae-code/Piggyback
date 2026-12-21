@@ -691,6 +691,7 @@ class _Scan:
         self.arguments = {}
         self.optional = {}
         self.optional_skips = {}
+        self.timeline_names = None
         self.candidate = None
         self.css_fields = set()
         self.style_value_owners = self.mark_style_values()
@@ -1276,14 +1277,38 @@ class _Scan:
             or (name != "create" and self.object(*args[-1]))
         )
 
+    def non_gsap_timeline(self, j):
+        """Whether word j is a `.timeline` not on `gsap`: Anime.js `anime.timeline` options are
+        milliseconds (round 50, B28). ponytail: a renamed `gsap` (`const g = gsap`) also
+        abstains; add binding resolution if real sites need it."""
+        return j > 0 and self.w[j - 1 : j + 1] == [".", "timeline"] and self.receiver(j) != "gsap"
+
+    def timeline_bindings(self):
+        """Names assigned from a chain holding a non-GSAP `.timeline` (round 51, B28b).
+        ponytail: any binding of the name anywhere taints it in the whole script, and aliases
+        (`const b = tl`) are not followed; add scope or alias tracking if real sites need it."""
+        names = set()
+        for k in range(1, len(self.w)):
+            if not self.non_gsap_timeline(k):
+                continue
+            root = end = k
+            while end is not None and end >= 0:
+                root = end
+                end, verdict = self.receiver_step(end)
+                if verdict is not None:
+                    break
+            if root >= 2 and self.w[root - 1] == "=" and _valid_receiver(self.w[root - 2]):
+                names.add(self.w[root - 2])
+        return names
+
     def on_unverified_timeline(self, i):
-        """Whether the member call at word i is, or is chained on, a `.timeline` whose receiver
-        is not `gsap` (round 50, B28): Anime.js `anime.timeline` options are milliseconds.
-        ponytail: a renamed `gsap` (`const g = gsap`) also abstains; add binding resolution if
-        real sites need it."""
+        """The one receiver gate for every member call (rounds 50-51, B28/B28b): the call at
+        word i, or a receiver in its chain, is a non-GSAP `.timeline` or a name bound to one."""
+        if self.timeline_names is None:
+            self.timeline_names = self.timeline_bindings()
         j = i
         while j is not None and j >= 0:
-            if j and self.w[j - 1 : j + 1] == [".", "timeline"] and self.receiver(j) != "gsap":
+            if self.non_gsap_timeline(j) or (j != i and self.w[j] in self.timeline_names):
                 return True
             j, verdict = self.receiver_step(j)
             if verdict is not None:
@@ -1294,8 +1319,7 @@ class _Scan:
         rows, missed = len(self.rows), self.missed
         self.read_call(i, name, group)
         read = len(self.rows) > rows or self.missed > missed
-        # `fromTo` is GSAP's own signature (see tween_options), so it needs no timeline receiver.
-        if read and name in ("timeline", "to", "from") and self.on_unverified_timeline(i):
+        if read and self.on_unverified_timeline(i):
             del self.rows[rows:]
             self.missed = missed + 1
 

@@ -345,7 +345,9 @@ class MotionExtractTests(unittest.TestCase):
                     if lib:
                         found[lib] += len(rows)
                         expected[lib] += len(key)
-                    self.assertEqual(missed, int(lib == "lenis"))
+                    # minified gsap: `e.timeline().fromTo` has no GSAP receiver (round 51, B28b)
+                    unread = lib == "lenis" or (style, lib) == ("minified", "gsap")
+                    self.assertEqual(missed, int(unread))
                     for target, prop, value, unit, *_ in rows:
                         self.assertTrue(motion.valid_target(target))
                         self.assertTrue(motion.valid_value(prop, value, unit))

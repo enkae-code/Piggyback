@@ -1349,9 +1349,18 @@ raise SystemExit(main())
             ("window.anime?.timeline({delay:1000})", 1),
             ("anime.timeline({scrollTrigger:{trigger:'.a',scrub:1}})", 1),
             ("e.timeline({delay:1})", 1),
+            ("gsapx.timeline({delay:1000})", 1),
             ('anime.timeline().to(".x",{duration:800});', 1),
             ('anime.timeline({delay:1000}).to(".a",{x:1}).from(".b",{duration:2});', 2),
             ('a.timeline({delay:1000})\n.from(".b",{duration:2});', 2),
+            # Round 51 (B28b): every tween method, and a variable bound to such a timeline,
+            # goes through the same receiver gate.
+            ('anime.timeline().fromTo(".x",{x:0},{duration:800});', 1),
+            ('e.timeline({delay:1}).fromTo(".b",{x:0},{duration:2})', 2),
+            ('const tl = anime.timeline(); tl.to(".x",{duration:800});', 1),
+            ('let tl; tl = t.timeline(); tl.fromTo(".x",{x:0},{duration:800});', 1),
+            ('const g = gsap.timeline(), tl = anime.timeline(); tl.from(".x",{duration:8});', 1),
+            ('this.tl = anime.timeline(); this.tl.to(".x",{duration:8}).to(".y",{delay:1});', 2),
         )
         for source, unread in withheld:
             with self.subTest(source=source):
@@ -1376,8 +1385,13 @@ raise SystemExit(main())
             ("gsap.timeline().to('.box',{duration:2})", [("duration", 2.0)]),
             ("tl[0].to('.box',{duration:2})", [("duration", 2.0)]),
             ("e.to(t,{duration:.8})", [("duration", 0.8)]),
-            # `fromTo` is GSAP's own signature; only the unverified timeline's options abstain.
-            ('e.timeline({delay:1}).fromTo(".b",{x:0},{duration:2})', [("duration", 2.0)], 1),
+            ('gsap.timeline().fromTo(".b",{x:0},{duration:2})', [("duration", 2.0)]),
+            (
+                'const tl = gsap.timeline(), a = anime.timeline(); tl.to(".x",{duration:0.6});',
+                [("duration", 0.6)],
+            ),
+            ('x == anime.timeline(); x.to(".x",{duration:2});', [("duration", 2.0)]),
+            ('a[0] = anime.timeline(); tl[0].to(".x",{duration:2});', [("duration", 2.0)]),
         )
         for source, expected, *unread in published:
             with self.subTest(control=source):
@@ -1391,6 +1405,20 @@ raise SystemExit(main())
         section = motion_report.recon_section(recon.recover([published[0][0]], CAPTURE))
         self.assertIn("unknown delay: 1.0 s; capture", section)
         self.assertIn("Values that couldn't be validated: 0.", section)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "the recon worker needs POSIX resource limits; REA, which feeds it, "
+        "isn't verified on Windows yet",
+    )
+    def test_real_worker_reads_webpack_scrolltrigger_create_options(self):
+        # Round 51 (B28b amendment): the property name `ScrollTrigger` is GSAP evidence on its
+        # own, so the timeline gate leaves the common webpack form publishing.
+        result = recon.recover(["r.ScrollTrigger.create({trigger:'.a',scrub:1})"], CAPTURE)
+        self.assertEqual(
+            [(row["property"], row["value"]) for row in result["values"]], [("scrub", 1.0)]
+        )
+        self.assertEqual((result["unvalidated"], result["unmeasured_scripts"]), (0, 0))
 
     @unittest.skipIf(
         sys.platform == "win32",
